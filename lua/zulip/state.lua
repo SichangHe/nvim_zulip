@@ -20,7 +20,8 @@ end
 --- Merge the saved settings under `opts` (the user's explicit options) into `config.voice`.
 function M.apply(opts)
     local saved = M.load()
-    M.handsfree = saved.handsfree == true
+    -- not restored from the saved file: a crashed Neovim left it true and voice control then started by itself
+    M.handsfree = false
     for _, field in ipairs(FIELDS) do
         local old_default = (field == "start_word" and saved[field] == "pause") or (field == "end_word" and (saved[field] == "over" or saved[field] == "kangaroo"))
         if saved[field] ~= nil and not old_default and not (opts and opts.voice and opts.voice[field] ~= nil) then

@@ -30,6 +30,28 @@ check("over no longer ends a reply by default", handsfree_p.strip_end_word("it i
 check("default words work", { handsfree_p.after_start_word("Attention, hello"), handsfree_p.strip_end_word("hello Kangaroo.") }, { "hello", "hello" })
 config.voice.end_word = "over"
 check("short words stay exact", { handsfree_p.sounds_like("ever", "over"), handsfree_p.sounds_like("over", "over") }, { false, true })
+-- input mode never switches to command mode; standby does
+do
+    local hf = require("zulip.handsfree")
+    config.voice.start_word, config.voice.end_word, config.voice.command_word = "attention", "tomato", "potato"
+    local buf = vim.api.nvim_create_buf(false, true)
+    hf.on, hf.ctx = true, { compose = function() return buf end, step = function() end }
+    local real_listener = voice.listener
+    hf.heard("Potato.")
+    check("command word alone opens command mode", { hf.reply == nil, hf.command_until ~= nil, hf.label() }, { true, true, "voice control: COMMAND mode" })
+    hf.command_until = nil
+    hf.heard("Attention.")
+    check("start word opens input mode", hf.reply ~= nil, true)
+    hf.heard("Tornado.")
+    check("the cancel word still discards a reply", hf.reply == nil, true)
+    hf.heard("Attention.")
+    hf.heard("Attention hello potato next")
+    check("command word inside a reply stays text", { hf.reply ~= nil, hf.reply and hf.reply.text, hf.command_until }, { true, "hello potato next", nil })
+    check("pace: input long, standby short", { select(2, voice.pace()) >= 4, hf.label() }, { true, "voice control: INPUT mode" })
+    hf.reply = nil
+    check("standby pace", { voice.pace() }, { 450, 4 })
+    hf.on, voice.listener = false, real_listener
+end
 if not vim.env.ZULIPRC then
     os.exit(failures == 0 and 0 or 1)
 end

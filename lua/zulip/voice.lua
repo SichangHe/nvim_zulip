@@ -18,6 +18,12 @@ local M = {
     listener = nil,
     --- Frames before this time count as silence, so our own earcons are not heard as speech.
     mute_until_ms = 0,
+    --- Moving average of speech-to-text time per piece (ms), or `nil`.
+    stt_ms = nil,
+    --- `fn() -> pause_ms, max_piece_s` for the hands-free listener's next cut; `nil` uses `config.voice`.
+    pace = nil,
+    --- `fn(err)` called when the hands-free listener's recorder ended.
+    on_listener_stop = nil,
 }
 local n_requests = 0
 local waiters, ready = {}, nil
@@ -409,6 +415,15 @@ end
 --- Text said in the audio file `path`; `on_done(err, text)`.
 --- `prompt` (optional) biases recognition toward control words.
 function M.stt(path, on_done, prompt)
+    local started_at = vim.uv.now()
+    local inner_done = on_done
+    on_done = function(err, text)
+        if not err then
+            -- moving average of how long one piece takes, to size pieces (`M.pace`)
+            M.stt_ms = M.stt_ms and (M.stt_ms * 0.6 + (vim.uv.now() - started_at) * 0.4) or (vim.uv.now() - started_at)
+        end
+        inner_done(err, text)
+    end
     -- local speech to text with mac_stt (`voice.local_stt`), on this machine or through `via`: the audio goes over standard input, so it works across ssh too
     local local_stt = config.voice.local_stt
     if local_stt and #local_stt > 0 then
@@ -647,6 +662,9 @@ local function close(session)
     session.timer:close()
     if session.on_text then
         M.listener = nil
+        if M.on_listener_stop and not session.stopped_by_user then
+            M.on_listener_stop()
+        end
         return
     end
     M.session = nil
@@ -763,11 +781,13 @@ local function feed_frame(session, frame)
             session.piece, session.preroll = session.preroll, {}
         end
         session.silent_ms = 0
+        session.last_speech_ms = vim.uv.now()
         session.piece[#session.piece + 1] = frame
     elseif #session.piece > 0 then
         session.silent_ms = session.silent_ms + FRAME_MS
         session.piece[#session.piece + 1] = frame
-        if session.silent_ms >= config.voice.pause_ms then
+        local pause_ms = session.on_text and M.pace and M.pace() or config.voice.pause_ms
+        if session.silent_ms >= pause_ms then
             cut(session)
         end
     else
@@ -776,7 +796,12 @@ local function feed_frame(session, frame)
             table.remove(session.preroll, 1)
         end
     end
-    if #session.piece * FRAME_MS >= config.voice.max_piece_s * 1000 then
+    local max_s = config.voice.max_piece_s
+    if session.on_text and M.pace then
+        local _, pace_max = M.pace()
+        max_s = pace_max or max_s
+    end
+    if #session.piece * FRAME_MS >= max_s * 1000 then
         cut(session)
     end
 end
@@ -934,7 +959,7 @@ function M.earcon(kind)
             pcm[#pcm + 1] = le(math.floor(hz > 0 and 15000 * edge * math.sin(2 * math.pi * hz * i / rate) or 0) % 65536, 2)
         end
     end
-    M.mute_until_ms = vim.uv.now() + #notes * note_s * 1000 + 800   -- + the player's start-up delay, during which the tone still arrives late
+    M.mute_until_ms = vim.uv.now() + #notes * note_s * 1000 + 350   -- + the player's start-up delay; kept short so a command spoken right after the beep is not zeroed
     spawn(config.voice.play_cmd, { stdin = wav(table.concat(pcm)), text = false }, function() end)
 end
 
@@ -958,7 +983,7 @@ function M.say(text, then_do)
             if fetch_err or not bundle.bytes or done then
                 return finish()
             end
-            M.mute_until_ms = vim.uv.now() + (bundle.durationMs or 1500) + 800
+            M.mute_until_ms = vim.uv.now() + (bundle.durationMs or 1500) + 350
             spawn(config.voice.play_cmd, { stdin = bundle.bytes, text = false }, function()
                 pcall(function() timer:stop() end)
                 finish()
@@ -984,9 +1009,28 @@ function M.listen(on_text, on_done)
     end)
 end
 
+--- Milliseconds since the hands-free listener last heard speech; 0 while a piece is being spoken, `math.huge` when nobody listens.
+function M.quiet_ms()
+    local l = M.listener
+    if not l then
+        return math.huge
+    end
+    if #l.piece > 0 and l.silent_ms < 300 then
+        return 0
+    end
+    return vim.uv.now() - (l.last_speech_ms or 0)
+end
+
+--- Whether speech is in progress or still being transcribed (a reply must not close or send then).
+function M.busy()
+    local l = M.listener
+    return l ~= nil and (#l.piece > 0 or l.n_sent > l.n_done)
+end
+
 --- Stop the hands-free listener.
 function M.unlisten()
     if M.listener and not M.listener.stopped then
+        M.listener.stopped_by_user = true
         M.listener.recorder:write("q")
     end
 end

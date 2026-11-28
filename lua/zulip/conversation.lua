@@ -670,6 +670,9 @@ function M.open(conversation)
             end
         end
         local state = require("zulip.state")
+        if require("zulip.handsfree").on then
+            require("zulip.handsfree").ctx = handsfree_ctx   -- commands and replies follow the conversation now open
+        end
         if state.handsfree and not require("zulip.handsfree").on then
             state.handsfree = false
             vim.schedule(function()

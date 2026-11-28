@@ -12,7 +12,8 @@ local M = {
     --- The conversation of the buffer that switched it on: `{ compose = fn() -> buf }`.
     ctx = nil,
 }
-local RESUME_SILENCE_MS = 1000
+-- the piece was cut after a pause and transcribed before we get here, so the mic has been quiet already; arm() also waits while speech goes on
+local END_QUIET_MS = 300
 local START_ALIASES = { pause = { "pause", "paws", "pose", "pours", "paused", "pawz", "pulse", "pulls", "polls" } }
 
 local function normalize(text)
@@ -118,19 +119,31 @@ local function cancel_timer(reply)
     end
 end
 
-local function arm(reply, ms, fn)
+local arm
+function arm(reply, ms, fn)
     cancel_timer(reply)
     reply.timer = vim.uv.new_timer()
     reply.timer:start(ms, 0, vim.schedule_wrap(function()
-        if M.reply == reply then
-            fn()
+        if M.reply ~= reply then
+            return
         end
+        -- 🧑 (log 07:03:09) the empty timer closed the reply in the middle of a sentence: a timer only counts quiet time
+        if voice.busy() or voice.quiet_ms() < 300 then
+            return arm(reply, 300, fn)
+        end
+        fn()
     end))
 end
 
 --- Resume reading if the reply paused it.
-local function resume(reply)
+local function resume(reply, waited)
     if reply.paused and player.run and player.run.paused then
+        -- playback resumes only after the mic has been quiet (the human may still be talking), at most 5 s
+        if voice.quiet_ms() < 700 and (waited or 0) < 5000 then
+            return vim.defer_fn(function()
+                resume(reply, (waited or 0) + 200)
+            end, 200)
+        end
         player.toggle_pause()
     end
 end
@@ -174,7 +187,7 @@ end
 local function add(reply, heard)
     reply.text = vim.trim(reply.text .. " " .. (M.after_start_word(heard) or heard))
     show(reply)
-    local ms = M.strip_end_word(reply.text) and RESUME_SILENCE_MS or config.voice.long_silence_s * 1000
+    local ms = M.strip_end_word(reply.text) and END_QUIET_MS or config.voice.long_silence_s * 1000
     if reply.text ~= "" and ms > 0 then
         arm(reply, ms, function()
             finish(reply)
@@ -446,6 +459,31 @@ function M.stop_pulse()
     end
 end
 
+--- Where to cut the listener's speech. Standby needs only a start or command word: short pieces, quick answers. Input mode
+--- (a reply is open) wants long pieces, cut at long pauses, up to 10 s sized by how fast speech to text is (about 5 times its time per piece).
+voice.pace = function()
+    if M.reply then
+        local max_s = config.voice.max_piece_s
+        return 900, math.max(4, math.min(max_s, 5 * (voice.stt_ms or 2000) / 1000))
+    end
+    return 450, 4
+end
+
+voice.on_listener_stop = function()
+    if M.on then
+        voice.log("voice control stopped: the recorder ended")
+        M.on = false
+        M.stop_pulse()
+        if M.reply then
+            cancel_timer(M.reply)
+            M.reply = nil
+        end
+        vim.notify("zulip voice: voice control stopped, the microphone recorder ended (see :ZulipVoiceLog)", vim.log.levels.WARN)
+        voice.earcon("error")
+        player.paint()
+    end
+end
+
 --- Handle one transcribed piece of speech.
 function M.heard(text)
     last_sound_ms = vim.uv.now()
@@ -463,24 +501,29 @@ function M.heard(text)
         end
     end
     -- 🧑 "We are still not at feature parity ... Do it": command mode (command word, then commands) and the cancel word, as in the web app
-    local words, has_command_word = command_words(text)
-    if has_command_word or (M.command_until and vim.uv.now() < M.command_until) then
+    -- 🧑 "enter command mode in the middle of the recognition in input mode, which should never happen": once input mode is open,
+    -- a command word is plain text; only the cancel word still counts (below)
+    local words, has_command_word = {}, false
+    if not M.reply then
+        words, has_command_word = command_words(text)
+    end
+    if not M.reply and (has_command_word or (M.command_until and vim.uv.now() < M.command_until)) then
         M.command_until = nil
         if #words == 0 then
             M.command_until = vim.uv.now() + COMMAND_WINDOW_MS
+            M.command_timer = M.command_timer or vim.uv.new_timer()
+            M.command_timer:stop()
+            M.command_timer:start(COMMAND_WINDOW_MS + 300, 0, vim.schedule_wrap(function()
+                if M.command_until and vim.uv.now() >= M.command_until then
+                    M.command_until = nil
+                    voice.earcon("empty")
+                    player.paint()
+                end
+            end))
             voice.log("voice control: command mode, waiting for a command")
             voice.earcon("command")
             vim.notify("zulip voice: command mode")
             return
-        end
-        if M.reply then
-            cancel_timer(M.reply)
-            local reply = M.reply
-            local parsed = require("zulip.commands").parse(words, config.voice.cancel_word)
-            if not (parsed[1] and parsed[1].kind == "cancel") then
-                M.reply = nil
-                resume(reply)
-            end
         end
         run_commands(words)
         return player.paint()
@@ -524,7 +567,13 @@ function M.label()
     if not M.on then
         return nil
     end
-    return M.reply and "voice control: reply" or "voice control: listening"
+    if M.reply then
+        return "voice control: INPUT mode"
+    end
+    if M.command_until and vim.uv.now() < M.command_until then
+        return "voice control: COMMAND mode"
+    end
+    return "voice control: standby (say " .. config.voice.start_word .. " or " .. config.voice.command_word .. ")"
 end
 
 --- Turn the listener on or off; `ctx.compose()` returns the compose buffer of the conversation.
