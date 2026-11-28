@@ -18,8 +18,9 @@ function M.setup(opts)
         if #v.local_stt == 0 and vim.fn.executable("mac-stt") == 1 then
             v.local_stt = { "mac-stt" }
         end
-        -- mac-tts is not picked automatically: its clips produced no sound in ffplay (2026-11-28 log: 5.8 MB played in 0.4 s);
-        -- set `voice.local_tts = { "mac-tts" }` to use it
+        if #v.local_tts == 0 and vim.fn.executable("mac-tts") == 1 then
+            v.local_tts = { "mac-tts" }
+        end
     end
     local voice = require("zulip.voice")
     local player = require("zulip.player")

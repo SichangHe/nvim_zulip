@@ -365,7 +365,18 @@ local function start_process(run, item, bundle)
     local started_ms = vim.uv.now()
     local speed = config.voice.speed
     local proc_key = {}
-    local cmd = { config.voice.play_cmd[1], "-ss", ("%.3f"):format(offset_ms / 1000) }
+    local bytes = bundle.bytes
+    -- a WAV read from a pipe with `-ss` stops early (ffmpeg plays ~0.4-0.9 s of it, then exits 0: the mac-tts "plays nothing" bug, 2026-11-28),
+    -- so a WAV bundle (local speech) is cut here instead and played without `-ss`
+    local wav = bytes:sub(1, 4) == "RIFF" and require("zulip.local_tts").parse_wav(bytes)
+    local cmd = { config.voice.play_cmd[1] }
+    if wav then
+        local align = #wav.fmt >= 14 and (wav.fmt:byte(13) + 256 * wav.fmt:byte(14)) or 2
+        local skip = math.floor(offset_ms / 1000 * wav.bytes_per_s / align) * align
+        bytes = require("zulip.local_tts").join_wavs({ { fmt = wav.fmt, data = wav.data:sub(skip + 1), bytes_per_s = wav.bytes_per_s } })
+    else
+        vim.list_extend(cmd, { "-ss", ("%.3f"):format(offset_ms / 1000) })
+    end
     if speed ~= 1 then
         -- `atempo` takes 0.5 to 2.0, so faster speeds chain two.
         local filter = speed > 2 and ("atempo=2.0,atempo=%.3f"):format(speed / 2) or ("atempo=%.3f"):format(speed)
@@ -373,8 +384,8 @@ local function start_process(run, item, bundle)
     end
     vim.list_extend(cmd, vim.list_slice(config.voice.play_cmd, 2))
     run.state = "playing"
-    log("player: start %s at chunk %d (+%d ms), %d bytes, %d chunk(s)", cmd[1], run.idx, offset_ms, #bundle.bytes, #bundle.texts)
-    run.proc = voice.spawn(cmd, { stdin = bundle.bytes, text = false }, function(result)
+    log("player: start %s at chunk %d (+%d ms), %d bytes, %d chunk(s)", cmd[1], run.idx, offset_ms, #bytes, #bundle.texts)
+    run.proc = voice.spawn(cmd, { stdin = bytes, text = false }, function(result)
         M.procs[proc_key] = nil
         log("player: exit code %d after %d ms%s", result.code, vim.uv.now() - started_ms, (M.run ~= run or run.gen ~= gen) and " (superseded)" or "")
         if M.run ~= run or run.gen ~= gen then
