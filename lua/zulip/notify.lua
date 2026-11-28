@@ -45,7 +45,7 @@ function M.start()
     })
     local api = require("zulip.api")
     require("zulip.events").start(function(events)
-        for _, event in ipairs(events) do
+        for _, event in ipairs(events or {}) do
             local message = event.message
             if event.type == "message" and message and M.wanted(message, api.account and api.account.user_id) then
                 M.show(("Zulip %s > %s"):format(message.display_recipient, message.subject), message.sender_full_name .. ": " .. message.content)
