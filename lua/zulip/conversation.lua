@@ -72,6 +72,9 @@ end
 M.left = {}
 --- Buffers whose next load restores `M.left` into a window just switched to them.
 M.entering = {}
+--- Buffers first loaded while no window showed them, mapped to where a window should start (the new mark or the end).
+--- Without this, switching to them later (:b, <C-^>, a picker) left the cursor at the top.
+M.unplaced = {}
 
 local function span_at(spans, row)
     local found
@@ -86,6 +89,13 @@ end
 --- Put the window `win` back where the cursor was when it left `buf` (`M.left`), following the message it was in if the buffer was reloaded since.
 local function restore_left(buf, key, win)
     local left, shown = M.left[key], M.shown[buf]
+    if M.unplaced[buf] and shown and vim.api.nvim_win_is_valid(win) then
+        local row = M.unplaced[buf]
+        M.unplaced[buf] = nil
+        if not left then
+            return vim.api.nvim_win_set_cursor(win, { math.max(1, math.min(row, vim.api.nvim_buf_line_count(buf))), 0 })
+        end
+    end
     if not (left and shown and vim.api.nvim_win_is_valid(win)) then
         return
     end
@@ -318,6 +328,9 @@ function M.load(conversation)
         local function moved(span, row)
             local first = span and first_rows[span.id]
             return math.max(1, math.min(first and first + row - span.first or row, #lines))
+        end
+        if not before then
+            M.unplaced[buf] = #vim.fn.win_findbuf(buf) == 0 and math.max(unread[1] and new_row or #lines, 1) or nil
         end
         for _, win in ipairs(vim.fn.win_findbuf(buf)) do
             local kept = views[win]

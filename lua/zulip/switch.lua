@@ -39,17 +39,30 @@ local function score(query, name)
     return d <= math.floor(#q / 4) + 1 and 3 + d or nil
 end
 
---- The conversations of `rows` matching `query`, best first (ties keep the recent-first order).
+--- Whether `query` selects the conversation name `name` (an empty query selects all).
+function M.fits(query, name)
+    return M.squash(query) == "" or score(query, name) ~= nil
+end
+
+--- The conversations of `rows` matching `query`, in the sidebar's order (`sidebar.precedes`; ties keep the order of `rows`).
+--- The query only filters, except that an exact name match goes first.
 function M.matches(query, rows)
     local found = {}
     for i, row in ipairs(rows) do
         local s = score(query, row.topic or row.name)
         if s then
-            found[#found + 1] = { row = row, score = s, order = i }
+            found[#found + 1] = { row = row, exact = s == 0, order = i }
         end
     end
+    local precedes = require("zulip.sidebar").precedes
     table.sort(found, function(a, b)
-        return a.score ~= b.score and a.score < b.score or a.order < b.order
+        if a.exact ~= b.exact then
+            return a.exact
+        end
+        if precedes(a.row, b.row) ~= precedes(b.row, a.row) then
+            return precedes(a.row, b.row)
+        end
+        return a.order < b.order
     end)
     return vim.tbl_map(function(item)
         return item.row
@@ -60,13 +73,70 @@ local function label(row)
     return ("%s%s"):format(row.n_unread > 0 and ("(%d) "):format(row.n_unread) or "", row.name)
 end
 
---- Choose among `rows` with `vim.ui.select` (telescope and fzf-lua replace it when installed) and open the choice.
+local function pick(row)
+    if row then
+        require("zulip.conversation").open(row)
+    end
+end
+
+--- Choose among `rows`, keeping their order while the user types (the query only filters):
+--- telescope or fzf-lua directly when installed, whose own sorters would reorder by score; else `vim.ui.select`.
 local function choose(rows)
-    vim.ui.select(rows, { prompt = "Switch to conversation", format_item = label }, function(row)
-        if row then
-            require("zulip.conversation").open(row)
-        end
+    local prompt = "Switch to conversation"
+    local ok, telescope = pcall(function()
+        return {
+            pickers = require("telescope.pickers"),
+            finders = require("telescope.finders"),
+            sorters = require("telescope.sorters"),
+            actions = require("telescope.actions"),
+            state = require("telescope.actions.state"),
+        }
     end)
+    if ok then
+        telescope.pickers.new({}, {
+            prompt_title = prompt,
+            finder = telescope.finders.new_table({
+                results = rows,
+                entry_maker = function(row)
+                    return { value = row, display = label(row), ordinal = row.name }
+                end,
+            }),
+            sorter = telescope.sorters.Sorter:new({
+                scoring_function = function(_, prompt_text, _, entry)
+                    return M.fits(prompt_text, entry.value.topic or entry.value.name) and entry.index or -1
+                end,
+            }),
+            attach_mappings = function(prompt_buf)
+                telescope.actions.select_default:replace(function()
+                    local entry = telescope.state.get_selected_entry()
+                    telescope.actions.close(prompt_buf)
+                    pick(entry and entry.value)
+                end)
+                return true
+            end,
+        }):find()
+        return
+    end
+    local fzf
+    ok, fzf = pcall(require, "fzf-lua")
+    if ok then
+        local by_label, items = {}, {}
+        for _, row in ipairs(rows) do
+            by_label[label(row)] = row
+            items[#items + 1] = label(row)
+        end
+        fzf.fzf_exec(items, {
+            prompt = prompt .. "> ",
+            fzf_opts = { ["--no-sort"] = true, ["--tiebreak"] = "index" },
+            actions = {
+                default = function(selected)
+                    pick(selected and by_label[selected[1]])
+                end,
+            },
+        })
+        return
+    end
+    vim.ui.select(rows, { prompt = prompt, format_item = label }, pick)
 end
 
 --- `:ZulipSwitch [name]`: with a name open the best match, asking when several match about equally; without, pick from all.
