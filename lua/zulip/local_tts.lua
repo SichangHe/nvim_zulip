@@ -92,7 +92,8 @@ local function start()
                 for line in function() local l, rest = e.buf:match("^(.-)\n(.*)$"); if l then e.buf = rest end; return l end do
                     if line == "ready" then
                         e.ready = true
-                    elseif line ~= "" then
+                    elseif vim.startswith(line, dir() .. "/") then
+                        -- Only output paths answer jobs; the engine's libraries also print (e.g. "Using cached model at: ...").
                         local job = table.remove(e.queue, 1)
                         if job then
                             job.on_path(nil, line)
