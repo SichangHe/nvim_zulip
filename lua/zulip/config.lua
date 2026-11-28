@@ -37,6 +37,12 @@ return {
         --- Transcribe on this machine (or through `via`) instead of the service, e.g. `{ "mac-stt" }` (github.com/SichangHe/mac_stt);
         --- the command must accept `transcribe FILE --no-clipboard` and print the text. Empty uses the service.
         local_stt = {},
+        --- With `mac-stt` as `local_stt`, hands-free control and dictation use its streaming `record` (one long session, warm
+        --- models, partial text every 1.5 s) instead of one `transcribe` per piece; `false` keeps the pieces.
+        stream = true,
+        --- `--language` of the hands-free `record` session, fixed for the whole session such as `"en"`; `false` detects (the
+        --- reply may be Chinese). Dictation always detects.
+        stream_language = false,
         --- Plays the audio on its standard input; must accept `-ss SECONDS` right after the program name.
         play_cmd = { "ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", "-i", "-" },
         --- Microphone: `auto` (macOS: the first real microphone that delivers a signal, skipping BlackHole, Zoom and the like),

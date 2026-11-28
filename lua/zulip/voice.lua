@@ -665,7 +665,8 @@ local function paint(session)
     local seconds = math.floor((vim.uv.now() - session.started_ms) / 1000)
     if not session.stopped then
         local bar = bars[math.min(8, math.floor(session.level / 400) + 1)]
-        vim.wo[win].winbar = ("%%#ErrorMsg# ● Recording %d:%02d %s %%#Comment# <C-g> stop · <CR> stop and send · <Esc> cancel"):format(math.floor(seconds / 60), seconds % 60, bar)
+        local heard = session.partial and (" " .. session.partial:sub(-60):gsub("%%", "%%%%") .. " ") or ""
+        vim.wo[win].winbar = ("%%#ErrorMsg# ● Recording %d:%02d %s%s%%#Comment# <C-g> stop · <CR> stop and send · <Esc> cancel"):format(math.floor(seconds / 60), seconds % 60, bar, heard)
     else
         vim.wo[win].winbar = ("%%#WarningMsg# Transcribing… (%d left)"):format(session.n_sent - session.n_done)
     end
@@ -900,12 +901,53 @@ local function settle(session)
     drain(session)
 end
 
+--- Dictate with `mac-stt record`: it listens and transcribes while you speak; its final text on stop goes in at the cursor.
+local function dictate_stream(buf)
+    local win = vim.fn.bufwinid(buf)
+    local row, col = unpack(vim.api.nvim_win_get_cursor(win == -1 and 0 or win))
+    local line = vim.api.nvim_buf_get_lines(buf, row - 1, row, false)[1]
+    local session = {
+        buf = buf, started_ms = vim.uv.now(), level = 0, n_sent = 0, n_done = 0, next = 1, results = {}, timer = vim.uv.new_timer(),
+        mark = vim.api.nvim_buf_set_extmark(buf, ns, row - 1, line == "" and 0 or math.min(col + 1, #line), { right_gravity = true }),
+    }
+    M.session = session
+    require("zulip.player").hold()
+    session.recorder = require("zulip.stream").start(nil, {
+        on_ready = function(ms)
+            log("stream dictation: recording after %d ms", ms)
+        end,
+        on_partial = function(text)
+            session.partial = text
+            log("stream dictation: partial %q", text)
+        end,
+        on_exit = function(result)
+            local text = vim.trim(result.stdout or "")
+            session.stopped = true
+            if result.code ~= 0 and text == "" and not session.cancelled then
+                fail("mac-stt record failed (exit " .. result.code .. "): " .. vim.trim(result.stderr or "") .. MIC_HINT)
+            end
+            session.n_sent = 1
+            session.results[1] = text
+            log("stream dictation: final %q", text)
+            drain(session)
+        end,
+    })
+    session.timer:start(0, 200, vim.schedule_wrap(function()
+        paint(session)
+    end))
+    vim.keymap.set("n", "<Esc>", cancel, { buffer = buf, desc = "Zulip voice: cancel dictation" })
+    vim.keymap.set("i", "<CR>", M.send_when_done, { buffer = buf, desc = "Zulip voice: stop dictating and send" })
+end
+
 --- Start recording into the compose buffer `buf`, or stop when already recording.
 --- The recorder writes 16 kHz mono 16-bit samples to its standard output and stops on `q` on its standard input.
 --- Speech is cut at pauses and each piece is transcribed into the buffer as it finishes.
 function M.dictate(buf)
     if M.session then
         return M.stop_dictation()
+    end
+    if require("zulip.stream").enabled() then
+        return dictate_stream(buf)
     end
     if M.resolving then
         return
@@ -1025,6 +1067,9 @@ function M.listen(on_text, on_done)
     if M.listener or M.resolving then
         return on_done()
     end
+    if require("zulip.stream").enabled() then
+        return M.listen_stream(on_text, on_done)
+    end
     M.resolving = true
     M.resolve_device(function(device)
         M.resolving = false
@@ -1037,11 +1082,66 @@ function M.listen(on_text, on_done)
     end)
 end
 
+--- A partial that no longer changes for this long counts as the end of an utterance even when no further partial arrives.
+local STALL_MS = 4000
+
+--- The hands-free listener on `mac-stt record`: `on_text(utterance, id, quiet)` gets the words said since the last quiet each
+--- time they change (`quiet` false), then once more when the speech stopped (`quiet` true); a keyword shows up in the first form
+--- about one partial interval (1.5 s) after it is said, the final wording in the second.
+function M.listen_stream(on_text, on_done)
+    local stream = require("zulip.stream")
+    local tr = stream.tracker(vim.uv.now())
+    local listener = { tracker = tr, started_ms = vim.uv.now(), timer = vim.uv.new_timer() }
+    local function ended()
+        local now = vim.uv.now()
+        local utt, id = stream.close(tr, now)
+        log("stream: utterance %d ended: %q", id, utt)
+        on_text(utt, id, true)
+    end
+    listener.timer:start(250, 250, vim.schedule_wrap(function()
+        if stream.is_quiet(tr, vim.uv.now(), STALL_MS) and not listener.stopped then
+            ended()
+        end
+    end))
+    M.listener = listener
+    listener.recorder = stream.start(config.voice.stream_language or nil, {
+        on_ready = function(ms)
+            log("stream: recording after %d ms", ms)
+        end,
+        on_partial = function(text)
+            local utt, id, changed = stream.feed(tr, text, vim.uv.now())
+            log("stream: partial %q -> utterance %d %q%s", text:sub(-200), id, utt, changed and "" or " (same)")
+            if changed and utt ~= "" then
+                on_text(utt, id, false)
+            end
+            if stream.is_quiet(tr, vim.uv.now(), STALL_MS) then
+                ended()
+            end
+        end,
+        on_exit = function(result)
+            listener.stopped = true
+            listener.timer:stop()
+            listener.timer:close()
+            if result.code ~= 0 and not listener.stopped_by_user then
+                log("stream: mac-stt record failed: %s", vim.trim(result.stderr or ""))
+            end
+            M.listener = nil
+            if M.on_listener_stop and not listener.stopped_by_user then
+                M.on_listener_stop()
+            end
+        end,
+    })
+    on_done()
+end
+
 --- Milliseconds since the hands-free listener last heard speech; 0 while a piece is being spoken, `math.huge` when nobody listens.
 function M.quiet_ms()
     local l = M.listener
     if not l then
         return math.huge
+    end
+    if l.tracker then
+        return require("zulip.stream").quiet_ms(l.tracker, vim.uv.now(), STALL_MS)
     end
     if #l.piece > 0 and l.silent_ms < 300 then
         return 0
@@ -1052,6 +1152,9 @@ end
 --- Whether speech is in progress or still being transcribed (a reply must not close or send then).
 function M.busy()
     local l = M.listener
+    if l and l.tracker then
+        return l.tracker.utt ~= "" and not require("zulip.stream").is_quiet(l.tracker, vim.uv.now(), STALL_MS)
+    end
     return l ~= nil and (#l.piece > 0 or l.n_sent > l.n_done)
 end
 

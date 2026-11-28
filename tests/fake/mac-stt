@@ -1,4 +1,20 @@
 #!/bin/sh
-# Stand-in for `mac-stt transcribe FILE --no-clipboard`: prints a fixed text naming the file's size.
-[ "$1" = transcribe ] || exit 2
-echo "heard $(wc -c < "$2" | tr -d ' ') bytes"
+# Stand-in for mac-stt.
+# `transcribe FILE --no-clipboard`: prints a fixed text naming the file's size.
+# `record`: prints what the real one does (mac_stt MacSTTMain.swift): `recording; press Control-C to finish` on stderr, then
+# partials as `\r ESC[2K text` with no newline; on SIGINT `\nspeech_seconds=.. finalize_seconds=..\n` on stderr and the final text on stdout.
+# Each line of $MAC_STT_FAKE_SCRIPT is one partial (the whole take so far, repeated by the real one when nothing new was said);
+# the final text is $MAC_STT_FAKE_FINAL. Every partial is followed by a 150 ms pause.
+case "$1" in
+transcribe) echo "heard $(wc -c < "$2" | tr -d ' ') bytes" ;;
+record)
+    echo "$*" >> "${MAC_STT_FAKE_ARGS:-/dev/null}"
+    trap 'printf "\nspeech_seconds=1.0 finalize_seconds=0.1\n" >&2; printf "%s\n" "$MAC_STT_FAKE_FINAL"; exit 0' INT
+    printf 'recording; press Control-C to finish\n' >&2
+    while IFS= read -r text; do
+        printf '\r\033[2K%s' "$text" >&2
+        sleep 0.15
+    done < "$MAC_STT_FAKE_SCRIPT"
+    while :; do sleep 0.05; done ;;
+*) exit 2 ;;
+esac

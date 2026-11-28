@@ -70,6 +70,8 @@ Uploads: in a compose buffer, `:ZulipUpload PATH` uploads the file and adds its 
 
 Local speech to text: with [mac_stt](https://github.com/SichangHe/mac_stt) installed, `voice.local_stt = { "mac-stt" }` transcribes on the laptop (through `via` too) instead of uploading each piece to the service
 
+With `mac-stt` as `local_stt` (and no `via`), hands-free control and dictation use its streaming `mac-stt record` (one long session with warm models and context, partial text every 1.5 s; the start, command, end and cancel words are recognized in the partials) instead of one `transcribe` per piece; `voice.stream = false` brings the pieces back. `tests/stream.lua` tests it with a stand-in.
+
 Local speech is the default when `mac-stt` / `mac-tts` are on the PATH (and `via` is empty). Otherwise: on a Mac with [mac_tts](https://github.com/SichangHe/mac_tts) installed, `voice.local_tts = { "mac-tts" }` makes the speech on the laptop (through `via` too) instead of downloading it from the service
 
 If Neovim runs on a remote machine without audio, set `voice.via = { "ssh", "-p", "2222", "localhost" }` with `RemoteForward 2222 localhost:22` in the laptop's SSH config, so the audio commands run on the laptop.

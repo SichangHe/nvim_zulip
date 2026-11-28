@@ -1,0 +1,191 @@
+--- Streaming speech to text with `mac-stt record` (github.com/SichangHe/mac_stt): one long-running process that captures the
+--- microphone itself and keeps its models warm, instead of one `mac-stt transcribe FILE` per piece.
+---
+--- What `record` prints (mac_stt `Sources/mac-stt/MacSTTMain.swift` lines 82-115, `Qwen3Session.swift` lines 52-64 and 160-173):
+--- - stderr: `recording; press Control-C to finish\n`, then every 1.5 s or more `\r\27[2K` and the text of the whole take so far
+---   (finished segments, then the unfinished one); no newline between partials, and the same text again when nothing new was said.
+--- - on SIGINT: stderr `\nspeech_seconds=S finalize_seconds=F\n`, stdout the final text of the whole take.
+--- It reports no segment boundaries, so an utterance is cut here: text unchanged for one more partial means quiet.
+local config = require("zulip.config")
+local M = {}
+
+--- Words of `text` as `{ raw, norm }` pairs; `norm` is lower case without punctuation (CJK bytes kept) and never empty.
+local function tokens(text)
+    local out = {}
+    for raw in text:gmatch("%S+") do
+        local norm = raw:lower():gsub("[^%w\128-\255]+", "")
+        if norm ~= "" then
+            out[#out + 1] = { raw = raw, norm = norm }
+        end
+    end
+    return out
+end
+
+local WINDOW = 80
+local function tail(words)
+    return #words > WINDOW and vim.list_slice(words, #words - WINDOW + 1) or words
+end
+
+--- The words of the take `text` that come after those of `base` (the tokens of the take when the last utterance ended),
+--- as one string. Aligned by longest common subsequence over the last `WINDOW` words, so that a segment finishing with
+--- slightly different words, or one briefly missing while it is transcribed (`Qwen3Session.startPartial` lists only
+--- finished segments), does not count as new speech.
+function M.utterance(base, text)
+    local words, base_tail = tail(tokens(text)), tail(base)
+    local n, m = #base_tail, #words
+    local len = {}
+    for i = 0, n do
+        len[i] = { [0] = 0 }
+    end
+    for j = 1, m do
+        len[0][j] = 0
+    end
+    for i = 1, n do
+        for j = 1, m do
+            len[i][j] = base_tail[i].norm == words[j].norm and len[i - 1][j - 1] + 1 or math.max(len[i - 1][j], len[i][j - 1])
+        end
+    end
+    local last_i, last_j, i, j = 0, 0, n, m
+    while i > 0 and j > 0 do
+        if base_tail[i].norm == words[j].norm then
+            last_i, last_j = last_i == 0 and i or last_i, last_j == 0 and j or last_j
+            i, j = i - 1, j - 1
+        elseif len[i - 1][j] >= len[i][j - 1] then
+            i = i - 1
+        else
+            j = j - 1
+        end
+    end
+    local from, edit = last_j + 1, require("zulip.handsfree").edit_distance
+    -- a word right after the last match that only differs from the old text's word there is that word revised
+    local k = 1
+    while words[from] and base_tail[last_i + k] and edit(words[from].norm, base_tail[last_i + k].norm) <= 2 do
+        from, k = from + 1, k + 1
+    end
+    return table.concat(vim.tbl_map(function(w) return w.raw end, vim.list_slice(words, from)), " ")
+end
+
+--- A tracker of the take: `{ base, text, utt, id, same, changed_ms }`.
+function M.tracker(now_ms)
+    return { base = {}, text = "", utt = "", id = 1, same = 0, changed_ms = now_ms or 0 }
+end
+
+--- Take one partial. Returns the utterance so far and its id, and whether it changed.
+function M.feed(tr, text, now_ms)
+    local utt = M.utterance(tr.base, text)
+    tr.text = text
+    local changed = utt ~= tr.utt
+    if changed then
+        tr.utt, tr.same, tr.changed_ms = utt, 0, now_ms
+    else
+        tr.same = tr.same + 1
+    end
+    return tr.utt, tr.id, changed
+end
+
+--- Whether the utterance has ended: some words, then a repeated partial, or no change for `stall_ms`.
+function M.is_quiet(tr, now_ms, stall_ms)
+    return tr.utt ~= "" and (tr.same >= 1 or now_ms - tr.changed_ms >= stall_ms)
+end
+
+--- Close the utterance: what the take says now is the base of the next one.
+function M.close(tr, now_ms)
+    local utt, id = tr.utt, tr.id
+    tr.base, tr.utt, tr.id, tr.same, tr.changed_ms = tail(tokens(tr.text)), "", tr.id + 1, 0, now_ms
+    return utt, id
+end
+
+--- Milliseconds since the human last changed what was heard; 0 while an utterance is going on, `math.huge` before any.
+function M.quiet_ms(tr, now_ms, stall_ms)
+    if tr.utt ~= "" and not M.is_quiet(tr, now_ms, stall_ms) then
+        return 0
+    end
+    return now_ms - tr.changed_ms
+end
+
+--- A parser for what `record` writes to stderr, one `feed(data)` call per chunk read. Returns the items of the chunk:
+--- `{ kind = "ready" | "stats" | "error" | "partial", text }`. A partial has no terminator (the next one, or `\n`, ends it) and
+--- is one write, so it normally arrives in one chunk: it is reported at once, again with its rest when a long one is split.
+function M.parser()
+    local MARK, mode, buf = "\r\27[2K", "note", ""
+    return function(data)
+        local items, pos = {}, 1
+        while pos <= #data do
+            local mark, newline = data:find(MARK, pos, true), data:find("\n", pos, true)
+            local at, len = newline, 1
+            if mark and (not newline or mark < newline) then
+                at, len = mark, #MARK
+            end
+            local piece = data:sub(pos, (at or #data + 1) - 1)
+            buf = buf .. piece
+            if mode == "partial" and piece ~= "" then
+                items[#items + 1] = { kind = "partial", text = buf }
+            end
+            if not at then
+                break
+            end
+            if mode == "note" and buf ~= "" then
+                local kind = buf:match("^recording;") and "ready" or buf:match("^streaming input") and "ready" or buf:match("^speech_seconds=") and "stats" or "error"
+                items[#items + 1] = { kind = kind, text = buf }
+            end
+            buf, mode, pos = "", len == #MARK and "partial" or "note", at + len
+        end
+        return items
+    end
+end
+
+--- Whether `voice.local_stt` is `mac-stt` and streaming is not turned off with `voice.stream = false`.
+function M.enabled()
+    local program = config.voice.local_stt and config.voice.local_stt[1]
+    -- through `via` (ssh) a signal would not reach `record`, so the pieces stay there
+    return config.voice.stream ~= false and #config.voice.via == 0 and program ~= nil and vim.fs.basename(program) == "mac-stt"
+end
+
+--- Start `record`; `on_partial(text)` gets each partial, `on_exit(result)` the end (`result.stdout` is the final text).
+--- The returned object takes `write("q")` (SIGINT: finish and print the final text) and `kill(signal)` like the recorder of
+--- the ffmpeg path, so the callers stop it the same way.
+function M.start(language, handlers)
+    local cmd = vim.list_extend(vim.deepcopy(config.voice.local_stt), { "record", "--no-clipboard" })
+    if language then
+        vim.list_extend(cmd, { "--language", language })
+    end
+    local log = require("zulip.voice").log
+    log("stream: starting %s", table.concat(cmd, " "))
+    local started, parse = vim.uv.now(), M.parser()
+    local proc = require("zulip.voice").spawn(cmd, {
+        text = true,
+        stderr = function(_, data)
+            if not data then
+                return
+            end
+            vim.schedule(function()
+                for _, item in ipairs(parse(data)) do
+                    if item.kind == "partial" then
+                        handlers.on_partial(item.text)
+                    else
+                        log("stream: %s: %s", item.kind, item.text)
+                        if item.kind == "ready" then
+                            handlers.on_ready(vim.uv.now() - started)
+                        end
+                    end
+                end
+            end)
+        end,
+    }, function(result)
+        log("stream: exited %d; final text %q; stderr tail %q", result.code, vim.trim(result.stdout or ""), (result.stderr or ""):sub(-200))
+        handlers.on_exit(result)
+    end)
+    return {
+        proc = proc,
+        write = function(self, text)
+            if text == "q" then
+                self.proc:kill(2)
+            end
+        end,
+        kill = function(self, signal)
+            self.proc:kill(signal)
+        end,
+    }
+end
+
+return M

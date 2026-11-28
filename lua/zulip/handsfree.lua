@@ -36,6 +36,8 @@ local function edit_distance(a, b)
     return d[#a][#b]
 end
 
+M.edit_distance = edit_distance
+
 --- A rough sound of `text`: c, q, ck as k, ph as f, z as s, x as ks, h dropped, vowels merged, doubled letters collapsed.
 function M.phonetic(text)
     local s = text:lower():gsub("[^a-z]", "")
@@ -190,13 +192,18 @@ local function finish(reply)
         vim.api.nvim_buf_call(reply.buf, function()
             vim.cmd("silent write")
         end)
+        voice.log("voice control: reply sent: %q", text)
+        vim.notify("zulip voice: reply sent: " .. text)
+    else
+        voice.log("voice control: end word with nothing to send")
+        vim.notify("zulip voice: nothing to send")
     end
     resume(reply)
     player.paint()
 end
 
-local function add(reply, heard)
-    reply.text = vim.trim(reply.text .. " " .. (M.after_start_word(heard) or heard))
+--- Show the reply and arm its timers: the end word sends once quiet, else `long_silence_s`; nothing said closes it after `empty_s`.
+local function after_text(reply)
     show(reply)
     local ms = M.strip_end_word(reply.text) and END_QUIET_MS or config.voice.long_silence_s * 1000
     if reply.text ~= "" and ms > 0 then
@@ -209,6 +216,18 @@ local function add(reply, heard)
         end)
     end
     player.paint()
+end
+
+--- Add the piece `heard` to the reply. Once a piece ended with the end word, later pieces are ignored: the human
+--- meant to send, and what follows is the end word repeated, misheard or noise (log 2026-11-28 10:36: "Tomato, tomato, ..."
+--- then "过减速。" restarted the long-silence timer instead of sending).
+local function add(reply, heard)
+    if reply.end_seen then
+        return voice.log("voice control: %q ignored, the end word was already said", heard)
+    end
+    reply.text = vim.trim(reply.text .. " " .. (M.after_start_word(heard) or heard))
+    reply.end_seen = M.strip_end_word(reply.text) ~= nil
+    after_text(reply)
 end
 
 local ORDINALS = { first = 1, one = 1, ["1"] = 1, second = 2, two = 2, ["2"] = 2, third = 3, three = 3, ["3"] = 3 }
@@ -251,8 +270,13 @@ function M.navigation(text)
     end
 end
 
+--- The conversation name in "switch to X", "go to X" or "open X", else `nil`.
+local function switch_target(rest)
+    return normalize(rest):match("^switch to (.+)$") or normalize(rest):match("^go to (.+)$") or normalize(rest):match("^open (.+)$")
+end
+
 local function open(rest)
-    local target = normalize(rest):match("^switch to (.+)$") or normalize(rest):match("^go to (.+)$") or normalize(rest):match("^open (.+)$")
+    local target = switch_target(rest)
     if target then
         return switch_to(target)
     end
@@ -287,7 +311,8 @@ end
 local COMMAND_WINDOW_MS = 8000
 local CANCEL_PHRASES = { cancel = true, ["cancel that"] = true, ["never mind"] = true, ["scratch that"] = true, ["forget it"] = true }
 
---- Whether `text`'s last sentence is a cancel: a fixed phrase, or only the cancel word (the web app's `endsWithCancel`).
+--- Whether `text` ends in a cancel: its last sentence is a fixed phrase or only the cancel word (the web app's `endsWithCancel`),
+--- or its last word is the cancel word even without a sentence break ("wrong words tornado": speech to text often puts no full stop there).
 function M.ends_with_cancel(text)
     local last
     for sentence in text:gmatch("[^.!?]+") do
@@ -302,12 +327,7 @@ function M.ends_with_cancel(text)
     if CANCEL_PHRASES[table.concat(words, " ")] then
         return true
     end
-    for _, w in ipairs(words) do
-        if not M.sounds_like(w, config.voice.cancel_word) then
-            return false
-        end
-    end
-    return #words > 0
+    return #words > 0 and M.sounds_like(words[#words], config.voice.cancel_word)
 end
 
 --- `words` without a leading start word and command word, and whether the command word was there.
@@ -329,7 +349,8 @@ local function cancel_reply(reply)
     reply.text = ""
     show(reply)
     voice.earcon("cancel")
-    vim.notify("zulip voice: reply discarded")
+    voice.log("voice control: reply discarded, compose buffer back to %q", reply.base)
+    vim.notify("zulip voice: reply cancelled, back to standby")
     resume(reply)
     player.paint()
 end
@@ -446,8 +467,7 @@ local function pulse_tick()
     if player.run and not player.run.paused and player.run.state == "playing" then
         return
     end
-    local listener = voice.listener
-    if listener and listener.piece and #listener.piece > 0 then   -- the human is talking
+    if voice.busy() then   -- the human is talking
         last_sound_ms = vim.uv.now()
         return
     end
@@ -493,6 +513,18 @@ voice.on_listener_stop = function()
         voice.earcon("error")
         player.paint()
     end
+end
+
+--- A navigation command said inside a reply: keep the draft unsent and move.
+local function leave_for_navigation(reply, command)
+    voice.log("voice control: navigation %s %d inside a reply; draft kept, not sent", command[1], command[2])
+    cancel_timer(reply)
+    M.reply = nil
+    if reply.paused and player.run and player.run.paused then
+        player.toggle_pause()
+    end
+    voice.earcon("done")
+    return reply.ctx.step(command[1], command[2])
 end
 
 --- Handle one transcribed piece of speech.
@@ -547,15 +579,7 @@ function M.heard(text)
     end
     local command = M.reply and M.navigation(text)
     if command then
-        voice.log("voice control: navigation %s %d inside a reply; draft kept, not sent", command[1], command[2])
-        local reply = M.reply
-        cancel_timer(reply)
-        M.reply = nil
-        if reply.paused and player.run and player.run.paused then
-            player.toggle_pause()
-        end
-        voice.earcon("done")
-        return reply.ctx.step(command[1], command[2])
+        return leave_for_navigation(M.reply, command)
     end
     if M.reply then
         voice.log("voice control: reply open, adding %q", text)
@@ -571,6 +595,98 @@ function M.heard(text)
         end
         open(rest)
     end
+end
+
+--- Whether the words of `new` are fewer and are the end of `old`: a segment of the take was briefly missing from the partial.
+local function is_tail_of(old, new)
+    local o, n = words_of(normalize(old)), words_of(normalize(new))
+    if #n >= #o then
+        return false
+    end
+    for i = 1, #n do
+        if o[#o - #n + i] ~= n[i] then
+            return false
+        end
+    end
+    return true
+end
+
+--- Handle the utterance so far from the streaming listener (`mac-stt record`, see `zulip.stream`): `utt` is everything said since
+--- the last quiet and changes with each partial (about every 1.5 s); `quiet` is true when the speech stopped, and `utt` is then final.
+--- Keywords act on the partials: the start word opens a reply, a lone command word opens command mode, the end word marks the reply
+--- to be sent once quiet, the cancel word discards it. The reply text is the latest wording of the utterance, so the final one.
+--- Anything else (a command with its words, a choice, "attention next") is handled by `M.heard` once quiet.
+function M.stream(utt, id, quiet)
+    last_sound_ms = vim.uv.now()
+    if not M.on or voice.session or utt == "" then
+        return
+    end
+    voice.log("voice control: stream %s, utterance %d: %q", quiet and "final" or "partial", id, utt)
+    local reply = M.reply
+    if not reply then
+        local rest = M.after_start_word(utt)
+        if #words_of(utt) == 1 and M.is_command_word(utt, true) then
+            if M.early_id ~= id then   -- once per utterance: the command word alone opens command mode now, not after the pause
+                M.early_id = id
+                M.heard(utt)
+            end
+            return
+        elseif M.command_until and vim.uv.now() < M.command_until or M.choice or not rest or M.navigation(rest) or switch_target(rest) or M.ends_with_cancel(rest) then
+            if quiet then
+                M.heard(utt)
+                reply = M.reply
+                if reply then   -- opened by `heard` with the first words
+                    reply.done, reply.live, reply.utt_id = reply.text, "", id
+                end
+            end
+            return
+        end
+        open("")
+        reply = M.reply
+        reply.done, reply.live, reply.utt_id = "", "", id
+    end
+    if reply.utt_id ~= id then
+        reply.done, reply.live, reply.utt_id = vim.trim(reply.done .. " " .. reply.live), "", id
+    end
+    if M.ends_with_cancel(utt) then
+        voice.log("voice control: cancel word, reply discarded")
+        return cancel_reply(reply)
+    end
+    local command = M.navigation(utt)
+    if command and reply.done == "" then
+        return leave_for_navigation(reply, command)
+    end
+    local live = M.after_start_word(utt) or utt
+    local target = quiet and reply.done == "" and switch_target(live)
+    if target then   -- "attention switch to X": the reply opened on the first words is dropped
+        cancel_timer(reply)
+        M.reply = nil
+        reply.text = ""
+        show(reply)
+        resume(reply)
+        return switch_to(target)
+    end
+    if is_tail_of(reply.live, live) then
+        return voice.log("voice control: partial lost its beginning (a segment is being transcribed), kept the longer text")
+    end
+    local text = vim.trim(reply.done .. " " .. live)
+    if reply.end_seen and not M.strip_end_word(text) then
+        return voice.log("voice control: %q ignored, the end word was already said", live)
+    end
+    reply.live, reply.text = live, text
+    reply.end_seen = M.strip_end_word(text) ~= nil
+    if reply.end_seen then
+        voice.log("voice control: end word heard in %q, sending once quiet", text)
+    end
+    after_text(reply)
+end
+
+--- What the listener calls: a piece of speech (`M.heard`), or from the streaming listener the utterance so far.
+function M.on_text(text, id, quiet)
+    if id then
+        return M.stream(text, id, quiet)
+    end
+    return M.heard(text)
 end
 
 --- Short state for the status line, or `nil` when off.
@@ -603,7 +719,7 @@ function M.toggle(ctx)
         return vim.notify("zulip voice: voice control off")
     end
     M.ctx = ctx
-    voice.listen(M.heard, function(err)
+    voice.listen(M.on_text, function(err)
         if err then
             return vim.notify("zulip voice: " .. err, vim.log.levels.ERROR)
         end
