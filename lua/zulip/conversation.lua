@@ -705,19 +705,32 @@ function M.open(conversation)
         -- 🧑 "fix the problem where using buffer switching lands me at the top of each buffer instead of where I was": a reload while the buffer was
         -- hidden (a reply arriving after you switched away) replaces every line, which resets Neovim's remembered cursor to the top. Coming back
         -- to the buffer by any means (:b, :bnext, a picker, <C-^>) now restores the spot saved when you left it.
+        local function floating(win)
+            return vim.api.nvim_win_get_config(win).relative ~= ""
+        end
         vim.api.nvim_create_autocmd("BufWinEnter", {
             buffer = buf,
             callback = function()
-                if M.entering[buf] ~= vim.api.nvim_get_current_win() then
-                    restore_left(buf, conversation.key, vim.api.nvim_get_current_win())
+                local win = vim.api.nvim_get_current_win()
+                if M.entering[buf] ~= win and not floating(win) then
+                    restore_left(buf, conversation.key, win)
+                    -- fzf-lua's buffer picker runs `:buffer N` and then sets the cursor to the line Neovim remembers for the buffer,
+                    -- which a reload while hidden reset to 1; so after the switch finishes, a cursor left on line 1 is put back again
+                    vim.schedule(function()
+                        if vim.api.nvim_win_is_valid(win) and vim.api.nvim_win_get_buf(win) == buf and vim.api.nvim_win_get_cursor(win)[1] == 1 then
+                            restore_left(buf, conversation.key, win)
+                        end
+                    end)
                 end
             end,
         })
-        vim.api.nvim_create_autocmd("BufLeave", {
+        -- 🧑 switching with fzf-lua still landed at the top: its buffer previewer shows this buffer in a floating window at line 1, and that
+        -- window's position overwrote the saved spot. Only normal (non-floating) windows save or restore the spot.
+        vim.api.nvim_create_autocmd({ "BufLeave", "BufWinLeave" }, {
             buffer = buf,
             callback = function()
                 local shown = M.shown[buf]
-                if shown then
+                if shown and vim.api.nvim_get_current_buf() == buf and not floating(0) then
                     local view = vim.fn.winsaveview()
                     M.left[conversation.key] = {
                         lnum = view.lnum,

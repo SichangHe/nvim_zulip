@@ -23,6 +23,8 @@ local methods = {
   ["C-^"] = function(b) vim.cmd("buffer "..b) end,
   ["e #"] = function(b) vim.cmd("edit #") end,
   ["picker/open"] = function(b, c) conv.open(c) end,
+  -- fzf-lua's buffer picker: `:buffer N`, then the cursor goes to the line Neovim remembers (1 after a reload while hidden)
+  ["fzf-lua"] = function(b) vim.cmd("buffer "..b) vim.api.nvim_win_set_cursor(0, {1, 0}) end,
 }
 for name, go in pairs(methods) do
   served = { ["1"]=msgs(20,10), ["2"]=msgs(20,20) }
@@ -35,14 +37,16 @@ for name, go in pairs(methods) do
   vim.api.nvim_win_set_cursor(0, {30,0})
   if name=="bnext/prev" then vim.cmd("buffer "..ba) elseif name=="C-^" then vim.cmd("execute \"normal! \\<C-^>\"") elseif name=="e #" then vim.cmd("edit #") else go(ba, A) end
   flush()
+  vim.wait(20)
   ck(name.." plain", row(), 40)
   -- reload delivered while hidden
   conv.open(B) flush()
   conv.load(A) flush()
   served["1"] = msgs(21,10)
   conv.load(A); conv.open(B); flush()   -- request in flight while leaving... 
-  if name=="picker/open" then conv.open(A) else vim.cmd("buffer "..ba) end
+  if name=="picker/open" then conv.open(A) elseif name=="fzf-lua" then go(ba) else vim.cmd("buffer "..ba) end
   flush()
+  vim.wait(20)
   ck(name.." reload-hidden/inflight", row(), 40)
 end
 -- first load pending while leaving
