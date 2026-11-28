@@ -437,7 +437,10 @@ function M.stt(path, on_done, prompt)
         end
         local ext = path:match("%.(%w+)$") or "wav"
         local program = table.concat(vim.tbl_map(vim.fn.shellescape, local_stt), " ")
-        local script = ('d="$(mktemp -d)"; f="$d/piece.%s"; cat > "$f"; %s transcribe "$f" --no-clipboard; s=$?; rm -rf "$d"; exit $s'):format(ext, program)
+        -- hands-free standby listens only for the English control words: mac-stt's language detection heard "attention" as Chinese
+        -- ("我听懂。") or nothing, so force English there; an open reply keeps detection (it may be Chinese)
+        local lang = (prompt and not require("zulip.handsfree").reply) and " --language en" or ""
+        local script = ('d="$(mktemp -d)"; f="$d/piece.%s"; cat > "$f"; %s transcribe "$f" --no-clipboard%s; s=$?; rm -rf "$d"; exit $s'):format(ext, program, lang)
         local started = vim.uv.now()
         return M.spawn({ "sh", "-c", script }, { stdin = bytes, text = true }, function(result)
             if result.code ~= 0 then
