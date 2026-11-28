@@ -33,6 +33,19 @@ local heard
 voice.stt(wav, function(err, text) heard = err or text end)
 vim.wait(10000, function() return heard ~= nil end)
 check("local stt runs the program with the audio", heard == "heard 8 bytes", vim.inspect(heard))
+-- a hung engine: the job times out and the clip falls back to the service (not configured here, so it errors, but it must answer)
+require("zulip.local_tts").stop()
+local hang = vim.fn.tempname()
+vim.fn.writefile({ "#!/bin/sh", "echo ready; sleep 30" }, hang)
+vim.fn.setfperm(hang, "rwxr-xr-x")
+config.voice.local_tts = { hang }
+require("zulip.local_tts").TIMEOUT_MS = 500
+local hung
+voice.tts({ "hello" }, 0, function(err) hung = err or "ok" end)
+vim.wait(5000, function() return hung ~= nil end)
+check("hung engine falls back instead of waiting", hung ~= nil)
+local fell = vim.iter(voice.log_lines()):any(function(l) return l:find("falling back to the voice service", 1, true) end)
+check("fallback is logged", fell)
 require("zulip.local_tts").stop()
 print(failures == 0 and "local_tts ok" or ("%d failures"):format(failures))
 os.exit(failures == 0 and 0 or 1)

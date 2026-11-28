@@ -22,9 +22,17 @@ local DEBOUNCE_MS = 250
 local TICK_MS = 100
 vim.api.nvim_set_hl(0, "ZulipReading", { default = true, link = "Visual" })
 
+local function log(...)
+    voice.log(...)
+end
+
 local function fail(err)
+    log("player: error: %s", err)
     vim.notify("zulip voice: " .. err, vim.log.levels.ERROR)
 end
+
+--- Loading audio longer than this ends the reading with an error instead of waiting forever.
+M.LOAD_TIMEOUT_MS = 30000
 
 --- The status line text: dictation, offline, reading state and autoplay.
 function M.status_line()
@@ -365,15 +373,17 @@ local function start_process(run, item, bundle)
     end
     vim.list_extend(cmd, vim.list_slice(config.voice.play_cmd, 2))
     run.state = "playing"
+    log("player: start %s at chunk %d (+%d ms), %d bytes, %d chunk(s)", cmd[1], run.idx, offset_ms, #bundle.bytes, #bundle.texts)
     run.proc = voice.spawn(cmd, { stdin = bundle.bytes, text = false }, function(result)
         M.procs[proc_key] = nil
+        log("player: exit code %d after %d ms%s", result.code, vim.uv.now() - started_ms, (M.run ~= run or run.gen ~= gen) and " (superseded)" or "")
         if M.run ~= run or run.gen ~= gen then
             return
         end
         halt(run)
         if result.code ~= 0 then
             M.stop()
-            return fail("player: " .. vim.trim(result.stderr or ""))
+            return fail("player (" .. cmd[1] .. ") exited with code " .. result.code .. ": " .. vim.trim(result.stderr or ""))
         end
         local next_idx = bundle.firstIdx + #bundle.texts
         if next_idx < item.n or voice.bundle_for(item.message.id, next_idx) then
@@ -436,13 +446,28 @@ function play(run)
     M.last[run.key] = { id = item.message.id, idx = run.idx }
     highlight(run, true)
     M.paint()
+    log("player: play message %s chunk %d of %d (%s)", tostring(item.message.id), run.idx, item.n, require("zulip.local_tts").enabled() and "local speech, service as fallback" or "voice service")
+    local loaded = false
+    local timeout = vim.uv.new_timer()
+    timeout:start(M.LOAD_TIMEOUT_MS, 0, vim.schedule_wrap(function()
+        timeout:close()
+        if not loaded and M.run == run and run.gen == gen then
+            M.stop()
+            fail("no speech after " .. M.LOAD_TIMEOUT_MS / 1000 .. " s; reading stopped")
+        end
+    end))
     get_bundle(item, run.idx, function(err, bundle)
+        loaded = true
+        if not timeout:is_closing() then
+            timeout:stop()
+            timeout:close()
+        end
         if M.run ~= run or run.gen ~= gen then
             return
         end
         if err then
             M.stop()
-            return fail(err)
+            return fail("could not get speech for the message: " .. tostring(err))
         end
         start_process(run, item, bundle)
     end)

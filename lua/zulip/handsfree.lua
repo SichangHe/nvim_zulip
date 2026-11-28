@@ -56,6 +56,17 @@ function M.sounds_like(heard, wanted)
     return edit_distance(a, b) <= math.min(2, math.floor(#b / 3))
 end
 
+-- heard instead of a short command word: "potato" said alone came out as "Poor." (log 2026-11-28 10:25:43)
+local COMMAND_ALIASES = { potato = { "poor", "pour", "tato", "potatoes", "potatos", "potado", "patato", "podado", "pertato" } }
+
+--- Whether `heard` is the command word, a known mishearing of it, or sounds like it.
+--- A mishearing that is also an ordinary word ("poor") counts only when `alone`: the whole piece was that one word.
+function M.is_command_word(heard, alone)
+    local want = normalize(config.voice.command_word)
+    local w = normalize(heard)
+    return w ~= "" and (M.sounds_like(w, want) or (alone and vim.list_contains(COMMAND_ALIASES[want] or {}, w)) or false)
+end
+
 local function words_of(text)
     return vim.split(vim.trim(text), "%s+", { trimempty = true })
 end
@@ -304,7 +315,7 @@ local function command_words(text)
     local commands = require("zulip.commands")
     local words = commands.split(M.after_start_word(text) or text)
     local found = false
-    while words[1] and M.sounds_like(words[1], config.voice.command_word) do
+    while words[1] and M.is_command_word(words[1], #words == 1) do
         table.remove(words, 1)
         found = true
     end

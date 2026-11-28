@@ -369,18 +369,33 @@ local spawn = M.spawn
 --- Speech for `texts` (a few chunks) in one request, as a bundle starting at chunk `first_idx`; `on_done(err, bundle)`.
 function M.tts(texts, first_idx, on_done)
     local local_tts = require("zulip.local_tts")
-    if local_tts.enabled() then
-        return local_tts.tts(texts, first_idx, on_done)
-    end
-    with_relay(on_done, function()
-        call("tts", { texts = texts }, function(err, result)
-            if err then
-                return on_done(err)
-            end
-            result.firstIdx, result.arrived_ms = first_idx, os.time() * 1000
-            on_done(nil, result)
+    local function from_server()
+        log("tts: %d chunk(s) from the voice service", #texts)
+        local started = vim.uv.now()
+        with_relay(on_done, function()
+            call("tts", { texts = texts }, function(err, result)
+                if err then
+                    log("tts: voice service failed: %s", tostring(err))
+                    return on_done(err)
+                end
+                log("tts: voice service answered in %d ms", vim.uv.now() - started)
+                result.firstIdx, result.arrived_ms = first_idx, os.time() * 1000
+                on_done(nil, result)
+            end)
         end)
-    end)
+    end
+    if local_tts.enabled() then
+        log("tts: %d chunk(s) from local speech (%s)", #texts, table.concat(config.voice.local_tts, " "))
+        return local_tts.tts(texts, first_idx, function(err, bundle)
+            if err then
+                -- local speech must never leave play silent: the service renders this clip instead
+                log("tts: local speech failed (%s), falling back to the voice service", tostring(err))
+                return from_server()
+            end
+            on_done(nil, bundle)
+        end)
+    end
+    from_server()
 end
 
 --- How many chunks one on-demand speech request holds.
@@ -473,6 +488,7 @@ end
 
 local FRAME_MS = 100
 local PREROLL_FRAMES = 12
+local MIN_PIECE_FRAMES = 20
 local SILENT_MIC = "the microphone delivers only silence; on macOS grant Microphone permission to your terminal app in System Settings > Privacy & Security > Microphone and restart it, or pick another device with :ZulipVoiceDevice"
 
 --- Root mean square of the 16-bit samples in `frame`.
@@ -742,7 +758,16 @@ end
 local function cut(session)
     log("cut: %d frames", #session.piece)
     if #session.piece > 0 then
-        send_piece(session, table.concat(session.piece))
+        -- a short word alone ("potato", 12 frames in the log) was transcribed as "Poor.": pad with silence to MIN_PIECE_FRAMES, a third before and the rest after
+        local audio = table.concat(session.piece)
+        local missing = MIN_PIECE_FRAMES - #session.piece
+        if missing > 0 and session.on_text then
+            local frame = ("\0"):rep(#session.piece[1])
+            local before = math.floor(missing / 3)
+            audio = frame:rep(before) .. audio .. frame:rep(missing - before)
+            log("padded the short piece (%d frames) with %d frames of silence", #session.piece, missing)
+        end
+        send_piece(session, audio)
     end
     session.piece, session.silent_ms = {}, 0
 end

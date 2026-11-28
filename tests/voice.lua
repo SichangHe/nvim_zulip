@@ -40,6 +40,12 @@ do
     hf.heard("Potato.")
     check("command word alone opens command mode", { hf.reply == nil, hf.command_until ~= nil, hf.label() }, { true, true, "voice control: COMMAND mode" })
     hf.command_until = nil
+    hf.heard("Poor.")
+    check("a known mishearing of the command word opens command mode", hf.command_until ~= nil, true)
+    hf.command_until = nil
+    hf.heard("Pot.")
+    hf.command_until = nil
+    check("ordinary words do not", { hf.is_command_word("pool"), hf.is_command_word("poor"), hf.is_command_word("poor", true), hf.is_command_word("potato.") }, { false, false, true, true })
     hf.heard("Attention.")
     check("start word opens input mode", hf.reply ~= nil, true)
     hf.heard("Tornado.")

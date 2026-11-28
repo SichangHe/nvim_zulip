@@ -60,9 +60,17 @@ local function spawn(cmd, opts, on_exit)
     return require("zulip.voice").spawn(cmd, opts, on_exit)
 end
 
+--- A job (or the engine loading) taking longer than this makes the clip fall back to the voice service.
+M.TIMEOUT_MS = 8000
+
+local function log(...)
+    require("zulip.voice").log(...)
+end
+
 local function fail_all(why)
     local e = engine
     engine = nil
+    log("local tts: %s", why)
     if e then
         for _, job in ipairs(e.queue) do
             job.on_path(why)
@@ -78,9 +86,10 @@ local function start()
     if engine then
         return engine
     end
-    local e = { queue = {}, buf = "", ready = false }
+    local e = { queue = {}, buf = "", ready = false, started = vim.uv.now() }
     engine = e
     local cmd = vim.list_extend(vim.deepcopy(config.voice.local_tts), { "--lines", dir() })
+    log("local tts: starting engine: %s", table.concat(cmd, " "))
     e.proc = spawn(cmd, {
         stdin = true,
         stdout = function(_, chunk)
@@ -92,12 +101,18 @@ local function start()
                 for line in function() local l, rest = e.buf:match("^(.-)\n(.*)$"); if l then e.buf = rest end; return l end do
                     if line == "ready" then
                         e.ready = true
+                        log("local tts: engine ready after %d ms", vim.uv.now() - e.started)
                     elseif vim.startswith(line, dir() .. "/") then
                         -- Only output paths answer jobs; the engine's libraries also print (e.g. "Using cached model at: ...").
                         local job = table.remove(e.queue, 1)
-                        if job then
+                        log("local tts: %s -> %s%s", job and ("job " .. job.n) or "no job waiting", line, job and job.late and " (late, dropped)" or "")
+                        if job and job.late then
+                            spawn({ "rm", "-f", line }, {}, function() end)
+                        elseif job then
                             job.on_path(nil, line)
                         end
+                    else
+                        log("local tts: engine says %q", line)
                     end
                 end
             end)
@@ -111,10 +126,32 @@ local function start()
 end
 
 --- Render one line of text on the laptop; `on_done(err, wav)`.
+local jobs = 0
 local function render(text, on_done)
     local e = start()
-    table.insert(e.queue, {
+    jobs = jobs + 1
+    local job
+    local timer = vim.uv.new_timer()
+    timer:start(M.TIMEOUT_MS, 0, vim.schedule_wrap(function()
+        timer:close()
+        job.late = true
+        local why = e.ready and "the engine did not answer" or "the engine is still loading"
+        log("local tts: job %d timed out after %d ms (%s)", job.n, M.TIMEOUT_MS, why)
+        job.on_path(why .. " within " .. M.TIMEOUT_MS / 1000 .. " s")
+        if e.ready then
+            M.stop() -- hung: the next request starts a fresh engine
+        end
+    end))
+    job = {
+        n = jobs,
         on_path = function(err, path)
+            if not timer:is_closing() then
+                timer:stop()
+                timer:close()
+            elseif not job.late then
+                return
+            end
+            job.on_path = function() end
             if err then
                 return on_done(err)
             end
@@ -130,7 +167,9 @@ local function render(text, on_done)
                 on_done(nil, wav)
             end)
         end,
-    })
+    }
+    table.insert(e.queue, job)
+    log("local tts: job %d (%d chars, engine %s)", job.n, #text, e.ready and "ready" or "loading")
     e.proc:write(text:gsub("[\r\n]+", " ") .. "\n")
 end
 
