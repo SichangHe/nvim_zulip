@@ -53,6 +53,15 @@ function M.lib()
             void rate_pause(uint32_t h, double until);
             uint32_t outbox_step(uint32_t tag, double attempt, double not_before, double x, uint32_t ev, double a, double now);
             double ob_out(uint32_t i);
+            uint32_t play_new(void);
+            uint32_t play_step(uint32_t h, uint32_t tag, double a, double b, uint32_t may_play, double now);
+            uint32_t pl_pause_audio(void);
+            uint32_t pl_interrupt(void);
+            double pl_ended(void);
+            double pl_started(void);
+            uint32_t pl_status(uint32_t h);
+            double pl_index(uint32_t h);
+            double pl_gen(uint32_t h);
         ]])
     end
     local _, path = files()

@@ -1,12 +1,18 @@
 --- Reading messages aloud, modeled on the web client (`agent_managers/zulip-voice/v2/design.md`).
 --- A run is a queue of messages read one after another; the audio of a message arrives as bundles
 --- (several chunks in one file) and each bundle plays in one process that starts at its chunk.
+--- What happens when is decided by the voice core's playback state machine (`zulip-voice/core/src/play.rs`), as in the web app:
+--- `feed` gives it each event and performs the actions it returns (silence, chunk ended, chunk started, load, start).
 local config = require("zulip.config")
+local core = require("zulip.core")
 local voice = require("zulip.voice")
 local M = {
     --- The reading in progress, or `nil`: `{ buf, key, items, i, idx, state, auto, paused, held, gen, proc, mark }`.
-    --- `i` is the item and `idx` the 0-based chunk being read; `state` is `loading`, `playing` or `paused`.
+    --- `i` is the item and `idx` the 0-based chunk being read; `state` (`loading`, `playing`, `paused` or `error`) comes from the core;
+    --- `paused` (by the human) and `held` (dictation) are why it is paused; `gen` makes callbacks of killed audio stale.
     run = nil,
+    --- The core's player handle, reused by every reading.
+    h = nil,
     --- Where reading stopped, by conversation key: `{ id, idx }`.
     last = {},
     --- Runs once when the reading ends without being stopped.
@@ -31,7 +37,7 @@ local function fail(err)
     vim.notify("zulip voice: " .. err, vim.log.levels.ERROR)
 end
 
---- Loading audio longer than this ends the reading with an error instead of waiting forever.
+--- Loading audio longer than this counts as a failed load, which the core retries after a backoff.
 M.LOAD_TIMEOUT_MS = 30000
 
 --- The status line text: dictation, offline, reading state and autoplay.
@@ -44,7 +50,7 @@ function M.status_line()
     elseif dictation == "transcribing" then
         parts[1] = "Transcribing…"
     elseif run then
-        parts[1] = ({ loading = "… Loading", playing = "▶ Playing", paused = "⏸ Paused" })[run.state]
+        parts[1] = ({ loading = "… Loading", playing = "▶ Playing", paused = "⏸ Paused", error = "⚠ Retrying" })[run.state] or "… Loading"
         parts[1] = ("%s %d/%d"):format(parts[1], run.i, #run.items)
     else
         parts[1] = "Idle"
@@ -321,15 +327,18 @@ function M.refollow(buf, was_following)
     end
 end
 
-local function halt(run)
-    run.gen = run.gen + 1
-    for _, name in ipairs({ "timer", "debounce" }) do
-        if run[name] then
-            run[name]:stop()
-            run[name]:close()
-            run[name] = nil
-        end
+local function close_timer(run, name)
+    if run[name] then
+        run[name]:stop()
+        run[name]:close()
+        run[name] = nil
     end
+end
+
+--- Silence the audio: kill the player process and drop a pending restart; `run.gen` makes their callbacks stale.
+local function halt(run)
+    run.gen, run.play = run.gen + 1, nil
+    close_timer(run, "debounce")
     if run.proc then
         run.proc:kill(15)
         run.proc = nil
@@ -342,6 +351,7 @@ function M.stop()
     M.run, M.on_idle = nil, nil
     if run then
         halt(run)
+        close_timer(run, "ticker")
         if vim.api.nvim_buf_is_valid(run.buf) then
             vim.api.nvim_buf_clear_namespace(run.buf, ns, 0, -1)
         end
@@ -351,6 +361,8 @@ end
 
 local function finish(run)
     M.run = nil
+    halt(run)
+    close_timer(run, "ticker")
     local on_idle = M.on_idle
     M.on_idle = nil
     if vim.api.nvim_buf_is_valid(run.buf) then
@@ -401,27 +413,69 @@ local function get_bundle(item, idx, on_done, now)
     end)
 end
 
-local play
+--- Event tags of the core's `play_step` (`src/ffi.rs`); the core's items are the chunks of all messages of the run in a row.
+local PLAY, APPEND, PAUSE, RESUME, LOADED, STARTED, BOUNDARY, ENDED, TICK = 0, 1, 3, 4, 7, 8, 9, 10, 11
+--- `run.state` by the core's status; blocked does not occur here (nothing asks for a tap).
+local STATES = { "idle", "loading", "playing", "paused", "paused", "error" }
 
---- The message of the item just read has ended: mark it read and go to the next.
-local function item_done(run)
-    local item = run.items[run.i]
-    if run.following and item.n > 0 then
-        cursor_to_end_of(run, item, item.n - 1)
+--- The item and 0-based chunk of the core's item `k`; past the end, `#run.items + 1`, 0.
+local function pos_of(run, k)
+    for i, item in ipairs(run.items) do
+        if k < item.n then
+            return i, k
+        end
+        k = k - item.n
     end
-    if run.mark then
-        run.mark(item.message.id)
-    end
-    run.i, run.idx = run.i + 1, 0
-    if run.i > #run.items then
-        return finish(run)
-    end
-    play(run)
+    return #run.items + 1, 0
 end
 
---- Play the bundle from the current chunk on; the chunk tracked follows the elapsed time.
-local function start_process(run, item, bundle)
-    local gen = run.gen
+--- The core's item of chunk `idx` of item `i`.
+local function flat_of(run, i, idx)
+    for j = 1, i - 1 do
+        idx = idx + run.items[j].n
+    end
+    return idx
+end
+
+local feed
+
+--- Get the audio of the core's current item and report it loaded under the core's generation `gen`.
+local function load(run, gen)
+    run.i, run.idx = pos_of(run, core.lib().pl_index(M.h))
+    local item = run.items[run.i]
+    if not item then
+        return feed(run, LOADED, gen, 0)
+    end
+    M.last[run.key] = { id = item.message.id, idx = run.idx }
+    highlight(run, true)
+    M.paint()
+    log("player: load message %s chunk %d of %d (%s)", tostring(item.message.id), run.idx, item.n, require("zulip.local_tts").enabled() and "local speech, service as fallback" or "voice service")
+    local done = false
+    local timeout = vim.uv.new_timer()
+    local function report(err, bundle)
+        if done then
+            return
+        end
+        done = true
+        timeout:stop()
+        timeout:close()
+        if M.run == run and core.lib().pl_gen(M.h) == gen then
+            run.bundle, run.error = bundle, err
+            feed(run, LOADED, gen, err and 0 or 1)
+        end
+    end
+    timeout:start(M.LOAD_TIMEOUT_MS, 0, vim.schedule_wrap(function()
+        report("no speech after " .. M.LOAD_TIMEOUT_MS / 1000 .. " s")
+    end))
+    get_bundle(item, run.idx, function(err, bundle)
+        report(err and "could not get speech for the message: " .. tostring(err), bundle)
+    end, true)
+end
+
+--- Play `run.bundle` from the current chunk on, then report it started under the core's generation `gen`.
+local function start_process(run, gen)
+    local item, bundle = run.items[run.i], run.bundle
+    local epoch = run.gen
     local k = run.idx - bundle.firstIdx
     local offset_ms = run.resume_ms or bundle.offsetsMs[k + 1] or 0
     run.resume_ms = nil
@@ -446,12 +500,23 @@ local function start_process(run, item, bundle)
         vim.list_extend(cmd, { "-af", filter })
     end
     vim.list_extend(cmd, vim.list_slice(config.voice.play_cmd, 2))
-    run.state = "playing"
     log("player: start %s at chunk %d (+%d ms), %d bytes, %d chunk(s)", cmd[1], run.idx, offset_ms, #bytes, #bundle.texts)
     run.proc = voice.spawn(cmd, { stdin = bytes, text = false }, function(result)
         M.procs[proc_key] = nil
-        log("player: exit code %d after %d ms%s", result.code, vim.uv.now() - started_ms, (M.run ~= run or run.gen ~= gen) and " (superseded)" or "")
-        if M.run ~= run or run.gen ~= gen then
+        log("player: exit code %d after %d ms%s", result.code, vim.uv.now() - started_ms, (M.run ~= run or run.gen ~= epoch) and " (superseded)" or "")
+        if M.run ~= run or run.gen ~= epoch then
+            return
+        end
+        -- chunks the ticker had no time to report (short ones, a busy editor) end here, so the core does not replay them
+        local last = bundle.firstIdx + #bundle.texts - 1
+        while result.code == 0 and M.run == run and run.state == "playing" and run.idx < last do
+            local idx = run.idx
+            feed(run, BOUNDARY, 1)
+            if run.idx == idx then
+                break
+            end
+        end
+        if M.run ~= run then
             return
         end
         halt(run)
@@ -459,105 +524,126 @@ local function start_process(run, item, bundle)
             M.stop()
             return fail("player (" .. cmd[1] .. ") exited with code " .. result.code .. ": " .. vim.trim(result.stderr or ""))
         end
-        local next_idx = bundle.firstIdx + #bundle.texts
-        if next_idx < item.n or voice.bundle_for(item.message.id, next_idx) then
-            run.idx = next_idx
-            return play(run)
-        end
-        item_done(run)
+        feed(run, ENDED)
     end)
     M.procs[proc_key] = run.proc
-    run.timer = vim.uv.new_timer()
-    run.timer:start(TICK_MS, TICK_MS, vim.schedule_wrap(function()
-        if run.gen ~= gen then
-            return
-        end
-        local position_ms, at = offset_ms + (vim.uv.now() - started_ms) * speed, k
-        run.position_ms = position_ms
-        for j, start_ms in ipairs(bundle.offsetsMs) do
-            if start_ms <= position_ms then
-                at = j - 1
-            end
-        end
-        -- the sentence inside the chunk, estimated from the elapsed share of the chunk's audio by characters
-        local from_ms = bundle.offsetsMs[at + 1] or 0
-        local to_ms = bundle.offsetsMs[at + 2] or bundle.durationMs or from_ms
-        local sentence = M.sentence_at(item.chunks[bundle.firstIdx + at + 1] or "", to_ms > from_ms and (position_ms - from_ms) / (to_ms - from_ms) or 0)
-        if bundle.firstIdx + at ~= run.idx then
-            run.idx = bundle.firstIdx + at
-            run.sentence, run.sentence_for = sentence, run.idx
-            M.last[run.key] = { id = item.message.id, idx = run.idx }
-            highlight(run, true)
-        elseif sentence ~= run.sentence or run.sentence_for ~= run.idx then
-            run.sentence, run.sentence_for = sentence, run.idx
-            highlight(run, false)
-        end
-    end))
+    run.play = { item = item, bundle = bundle, offset_ms = offset_ms, started_ms = started_ms, speed = speed }
     local next_idx = bundle.firstIdx + #bundle.texts
     if next_idx < item.n then
         get_bundle(item, next_idx, function() end)
     elseif run.items[run.i + 1] then
         get_bundle(run.items[run.i + 1], 0, function() end)
     end
-    M.paint()
+    feed(run, STARTED, gen, 0)
 end
 
---- Play from the current item and chunk unless paused or dictating.
-function play(run)
+--- Every `TICK_MS` of a reading: report crossing into the bundle's next chunk, highlight the sentence being spoken, and let the core
+--- check for stalls and retry errors.
+local function tick(run)
+    local p = run.play
+    if p then
+        local position_ms, at = p.offset_ms + (vim.uv.now() - p.started_ms) * p.speed, 0
+        run.position_ms = position_ms
+        for j, start_ms in ipairs(p.bundle.offsetsMs) do
+            if start_ms <= position_ms then
+                at = j - 1
+            end
+        end
+        if p.bundle.firstIdx + at > run.idx then
+            -- the process plays the bundle's chunks one after another, so the next chunk's audio always follows
+            return feed(run, BOUNDARY, 1)
+        end
+        -- the sentence inside the chunk, estimated from the elapsed share of the chunk's audio by characters
+        local from_ms = p.bundle.offsetsMs[run.idx - p.bundle.firstIdx + 1] or 0
+        local to_ms = p.bundle.offsetsMs[run.idx - p.bundle.firstIdx + 2] or p.bundle.durationMs or from_ms
+        local sentence = M.sentence_at(p.item.chunks[run.idx + 1] or "", to_ms > from_ms and (position_ms - from_ms) / (to_ms - from_ms) or 0)
+        if sentence ~= run.sentence or run.sentence_for ~= run.idx then
+            run.sentence, run.sentence_for = sentence, run.idx
+            highlight(run, false)
+        end
+    end
+    feed(run, TICK, p and 1 or 0)
+end
+
+--- 🧑 "the Rust core should call. An interface. And adding the [actions] or some sort of. Channel message send to force things to happen."
+--- Step the core with an event (`tag`, `a`, `b`) and perform what it returns, in its order: silence, ended, started, request.
+function feed(run, tag, a, b)
+    local lib = core.lib()
+    local req = lib.play_step(M.h, tag, a or 0, b or 0, run.held and 0 or 1, core.now())
+    local gen, ended, started, before = lib.pl_gen(M.h), lib.pl_ended(), lib.pl_started(), run.state
+    run.state = STATES[lib.pl_status(M.h) + 1]
+    if lib.pl_pause_audio() == 1 then
+        halt(run)
+    end
+    if lib.pl_interrupt() == 1 then
+        log("player: interrupted (%s); the core retries", run.error or "stalled")
+        if not run.warned then
+            run.warned = true
+            fail((run.error or "playback stalled") .. "; retrying")
+        end
+    end
+    if ended == ended then
+        -- 🧑 "When a chunk of audio has been played, it should teleport the cursor. To the end of that."
+        local i, idx = pos_of(run, ended)
+        if run.following then
+            cursor_to_end_of(run, run.items[i], idx)
+        end
+        for j = i, pos_of(run, ended + 1) - 1 do
+            if run.mark then
+                run.mark(run.items[j].message.id)
+            end
+        end
+    end
     if M.run ~= run then
         return
     end
-    if run.paused or run.held then
-        run.state = "paused"
-        return M.paint()
+    if started == started then
+        run.i, run.idx = pos_of(run, started)
+        run.warned = false
+        M.last[run.key] = { id = run.items[run.i].message.id, idx = run.idx }
+        highlight(run, false)
     end
-    local item = run.items[run.i]
-    if item.n == 0 then
-        return item_done(run)
+    if run.state == "idle" then
+        return finish(run)
+    elseif req == 1 then
+        return load(run, gen)
+    elseif req == 2 then
+        return start_process(run, gen)
     end
-    local gen = run.gen
-    run.state = "loading"
-    M.last[run.key] = { id = item.message.id, idx = run.idx }
-    highlight(run, true)
-    M.paint()
-    log("player: play message %s chunk %d of %d (%s)", tostring(item.message.id), run.idx, item.n, require("zulip.local_tts").enabled() and "local speech, service as fallback" or "voice service")
-    local loaded = false
-    local timeout = vim.uv.new_timer()
-    timeout:start(M.LOAD_TIMEOUT_MS, 0, vim.schedule_wrap(function()
-        timeout:close()
-        if not loaded and M.run == run and run.gen == gen then
-            M.stop()
-            fail("no speech after " .. M.LOAD_TIMEOUT_MS / 1000 .. " s; reading stopped")
-        end
-    end))
-    get_bundle(item, run.idx, function(err, bundle)
-        loaded = true
-        if not timeout:is_closing() then
-            timeout:stop()
-            timeout:close()
-        end
-        if M.run ~= run or run.gen ~= gen then
-            return
-        end
-        if err then
-            M.stop()
-            return fail("could not get speech for the message: " .. tostring(err))
-        end
-        start_process(run, item, bundle)
-    end, true)
+    if run.state ~= before or tag ~= TICK then
+        M.paint()
+    end
 end
 
 --- Read `messages` (`{ id, sender_full_name, content }`) of the conversation buffer `buf` with key `key`
 --- from `idx` of the first one, replacing any reading; `mark(id)` is called as each message ends.
 function M.read(buf, key, messages, idx, mark)
     M.stop()
-    local run = { buf = buf, key = key, following = config.voice.follow, i = 1, idx = idx or 0, gen = 0, items = vim.tbl_map(item_of, messages), mark = mark }
+    local ok, lib = pcall(core.lib)
+    if not ok then
+        return fail(lib)
+    end
+    M.h = M.h or lib.play_new()
+    local run = { buf = buf, key = key, following = config.voice.follow, i = 1, idx = idx or 0, gen = 0, state = "loading", items = vim.tbl_map(item_of, messages), mark = mark }
     for _, message in ipairs(messages) do
         queued[message.id] = true
     end
     if #run.items > 0 then
         M.run = run
-        play(run)
+        run.ticker = vim.uv.new_timer()
+        run.ticker:start(TICK_MS, TICK_MS, vim.schedule_wrap(function()
+            if M.run == run then
+                tick(run)
+            end
+        end))
+        local start = flat_of(run, 1, run.idx)
+        -- messages with nothing to say before the first chunk never end in the core: they are done now
+        for j = 1, pos_of(run, start) - 1 do
+            if run.mark and run.items[j].n == 0 then
+                run.mark(run.items[j].message.id)
+            end
+        end
+        feed(run, PLAY, flat_of(run, #run.items + 1, 0), start)
     end
 end
 
@@ -576,15 +662,28 @@ function M.autoplay(buf, key, messages, mark)
         return
     end
     if run and run.buf == buf then
+        local more = 0
         for _, message in ipairs(fresh) do
             queued[message.id] = true
             run.items[#run.items + 1] = item_of(message)
+            more = more + run.items[#run.items].n
         end
-        return M.paint()
+        return feed(run, APPEND, more)
     end
     M.read(buf, key, fresh, 0, mark)
     if M.run then
         M.run.auto = true
+    end
+end
+
+--- Play on: from the chunk moved to when a move is pending (`run.moved`), else where the core paused.
+local function resume(run)
+    close_timer(run, "debounce")
+    if run.moved then
+        run.moved = false
+        feed(run, PLAY, flat_of(run, #run.items + 1, 0), flat_of(run, run.i, run.idx))
+    else
+        feed(run, RESUME)
     end
 end
 
@@ -596,20 +695,19 @@ function M.toggle_pause()
     end
     if run.paused then
         run.paused, run.following = false, config.voice.follow
-        play(run)
+        resume(run)
     else
         run.paused = true
-        run.resume_ms = run.state == "playing" and run.position_ms or nil
-        halt(run)
-        run.state = "paused"
-        M.paint()
+        run.resume_ms = run.state == "playing" and run.position_ms or run.resume_ms
+        feed(run, PAUSE, 0)
     end
 end
 
 --- Restart playing soon at the current position; repeated moves within the delay add up.
 local function restart(run)
+    feed(run, PAUSE, 0) -- a load still pending must not start the old position during the delay
     halt(run)
-    run.resume_ms = nil
+    run.resume_ms, run.moved = nil, true
     run.paused, run.state = false, "loading"
     highlight(run, true)
     M.paint()
@@ -617,7 +715,9 @@ local function restart(run)
     run.debounce:start(DEBOUNCE_MS, 0, vim.schedule_wrap(function()
         run.debounce:close()
         run.debounce = nil
-        play(run)
+        if not run.held and not run.paused then
+            resume(run)
+        end
     end))
 end
 
@@ -722,8 +822,9 @@ function M.hold()
     local run = M.run
     if run then
         run.held = true
+        run.resume_ms = run.state == "playing" and run.position_ms or run.resume_ms
+        feed(run, PAUSE, 0)
         halt(run)
-        run.state = "paused"
     end
     M.paint()
 end
@@ -733,7 +834,9 @@ function M.release()
     local run = M.run
     if run then
         run.held = false
-        play(run)
+        if not run.paused then
+            resume(run)
+        end
     end
     M.paint()
 end

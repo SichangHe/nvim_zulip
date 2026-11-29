@@ -104,6 +104,9 @@ local marked = {}
 player.read(buf, "k", messages, 0, function(id) marked[#marked + 1] = id end)
 check("reading highlights and follows", wait(function() return player.run and player.run.state == "playing" end) and vim.api.nvim_win_get_cursor(0)[1], spans[1].first + 3)
 check("reading ends", wait(function() return player.run == nil end), true)
+-- 🧑 "When a chunk of audio has been played, it should teleport the cursor. To the end of that."
+local last_row = vim.fn.search("Second message here", "nw")
+check("cursor at the end of the last chunk played", vim.api.nvim_win_get_cursor(0), { last_row, vim.fn.getline(last_row):find("here") + 3 })
 check("messages marked in order as they end", marked, { 1, 2 })
 check("audio played", seconds(dir .. "/played.wav") > 0.5, true)
 local full = seconds(dir .. "/played.wav")

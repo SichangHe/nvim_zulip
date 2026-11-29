@@ -27,13 +27,18 @@
 
 `lua/zulip/player.lua`: reading
 - run: queue of items (message, blocks, chunks); `i` item, `idx` 0-based chunk, `state`
-- a bundle plays in one `play_cmd` process started with `-ss` at the chunk's offset; a 100 ms timer maps elapsed time to the chunk for highlight and `last`
+- decisions: the core's `play` machine (as the web `player.mjs`); its items are all chunks of the run in a row (`pos_of`, `flat_of`)
+    - 🧑 "the Rust core should call. An interface. And adding the [actions] ... to force things to happen"
+    - `feed` steps it and runs its actions: silence → `halt`; chunk ended → cursor to that chunk's end, `mark` messages finished; chunk started → highlight; load → `get_bundle`; start → `play_cmd`
+    - failed or timed-out load: core retries with backoff (status `⚠ Retrying`), one notification per chunk
+    - `paused` (human) vs `held` (dictation, `may_play` 0) kept in Lua; a step while paused/held stays pending (`moved`) until resume
+- a bundle plays in one `play_cmd` process started with `-ss` at the chunk's offset; a 100 ms ticker maps elapsed time to the chunk: crossing into the next one is a core `boundary`, else sentence highlight
     - next bundle (or the next message's first) is fetched while one plays; with no pre-rendered bundle one `tts` request covers up to 6 chunks
 - message end calls `mark(id)`, which marks it and earlier unread messages read (forward only)
 - `autoplay`: unread messages of others, queued once per message id; ignored while dictating
 - steps (`step_chunk`, `step_message`) move the position at once and restart after 250 ms, so quick presses add up
 - speed: `atempo` filters (two chained above 2.0) passed with `-ss`; elapsed time scales by speed; changing it restarts the chunk
-- follow: each chunk change moves the cursor to its block when `run.following`; a `CursorMoved` not caused by the player turns it off
+- follow: when `run.following`, a chunk's end moves the cursor there, and a load moves it to the new position; a `CursorMoved` not caused by the player turns it off
 - keys: one table in `conversation.open`; voice actions sit on insert/change keys (`i o O a A s S c p r x I`) that do nothing in the read-only buffer, rare ones on `gv` + letter; `tests/run.lua` feeds the real keys; compose buffers only get `<C-g>` (normal), `<C-c>`, and `<CR>`/`<Esc>` while recording
 - status line: winbar of conversation windows from `status_line`
 - `after_reading` runs `conversation.switch_to` once the queue ends; `stop` cancels it
