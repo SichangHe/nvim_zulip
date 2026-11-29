@@ -73,20 +73,31 @@ do -- 🧑 "using buffer switching lands me at the top of each buffer instead of
 end
 do -- offline outbox, as in the web app: a send with no connection is queued and sent when the server answers
     local real = api.request
-    local online, posted = false, {}
+    -- `lose`: the next post arrives but its answer is lost (as when the connection drops mid-request)
+    local online, lose, posted = false, false, {}
     api.request = function(method, path, params, on_done)
-        if path == "/messages" and method == "POST" then
+        if path == "/messages" and (method == "POST" or params.narrow) then
             if not online then
                 return vim.schedule(function() on_done("Could not resolve host", nil, true) end)
             end
+            if method == "GET" then
+                local messages = vim.tbl_map(function(content)
+                    return { id = 1, sender_id = (api.account or {}).user_id, content = content, timestamp = os.time() }
+                end, posted)
+                return vim.schedule(function() on_done(nil, { result = "success", messages = messages }) end)
+            end
             posted[#posted + 1] = params.content
-            return vim.schedule(function() on_done(nil, { result = "success" }) end)
+            if lose then
+                lose = false
+                return vim.schedule(function() on_done("Operation timed out", nil, true) end)
+            end
+            return vim.schedule(function() on_done(nil, { result = "success", id = #posted }) end)
         end
         return real(method, path, params, on_done)
     end
     local notify = vim.notify
     vim.notify = function() end
-    conversation.outbox_add({ type = "stream", to = 1, topic = "t", content = "queued hello" }, "t")
+    conversation.outbox_add({ params = { type = "stream", to = 1, topic = "t", content = "queued hello" }, name = "t", sent_at = os.time() })
     conversation.outbox_flush()
     vim.wait(200)
     check("still queued while offline", conversation.outbox_count(), 1)
@@ -94,6 +105,15 @@ do -- offline outbox, as in the web app: a send with no connection is queued and
     conversation.outbox_flush()
     vim.wait(2000, function() return conversation.outbox_count() == 0 end)
     check("sent when back online", { conversation.outbox_count(), posted[1] }, { 0, "queued hello" })
+    -- 🧑 "TeamTypeV and ltxp should be made bullet-proof / Also try to do so with amh web app and nvim_zulip": a post whose answer was lost is looked for, never posted twice
+    lose = true
+    conversation.outbox_add({ params = { type = "stream", to = 1, topic = "t", content = "lost answer" }, name = "t", sent_at = os.time() })
+    conversation.outbox_flush()
+    vim.wait(200)
+    check("unknown outcome stays queued", conversation.outbox_count(), 1)
+    conversation.outbox_flush()
+    vim.wait(2000, function() return conversation.outbox_count() == 0 end)
+    check("found instead of posted again", { conversation.outbox_count(), #vim.tbl_filter(function(c) return c == "lost answer" end, posted) }, { 0, 1 })
     vim.notify, api.request = notify, real
 end
 do -- command mode and cancel word, the web app's grammar

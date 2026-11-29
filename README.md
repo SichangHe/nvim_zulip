@@ -4,7 +4,7 @@
 
 Read and answer [Zulip](https://zulip.com) messages from Neovim: a sidebar of recent conversations with unread counts, each conversation as a Markdown buffer, and a normal buffer for writing replies.
 
-Needs Neovim 0.11+ and `curl`.
+Needs Neovim 0.11+ (built with LuaJIT, the default) and `curl`, on macOS (Apple silicon or Intel) or Linux x86-64: connection, call cap and sending run in a native library of Verus-checked state machines, downloaded on install from [agent_manager's releases](https://github.com/SichangHe/agent_manager/releases) (lazy.nvim runs `build.lua`).
 
 ## Install
 

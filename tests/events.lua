@@ -61,6 +61,8 @@ local function route(peer, method, path)
     elseif path == "/api/v1/events" and method == "DELETE" then
         deleted = deleted + 1
         respond(peer, { result = "success" })
+    elseif path:match("^/api/v1/get_stream_id") then
+        respond(peer, { result = "error", msg = "no voice channel here" }) -- the voice module stays offline: no second queue
     elseif path == "/api/v1/users/me/subscriptions" then
         respond(peer, { result = "success", subscriptions = {} })
     elseif path:match("^/api/v1/messages") then
@@ -140,14 +142,15 @@ await("event during snapshot is not lost", function() return sidebar.rows[1].new
 respond(table.remove(polls, 1), { result = "error", code = "BAD_EVENT_QUEUE_ID", msg = "expired queue" })
 newest = 4
 await("reconnect refreshes missed messages", function() return registrations == 2 and sidebar.rows[1].newest_id == 4 and #polls == 1 end)
-check("reconnect reports the failure once", notices, { "zulip: expired queue; reconnecting" })
+check("an expired queue is replaced silently", notices, {})
 await("conversation catches up after reconnect", function() return vim.b[buf].zulip_newest_id == 4 end)
 fail_conversation, newest = true, 5
 event("message")
 await("failed conversation refresh retries without another event", function() return vim.b[buf].zulip_newest_id == 5 end)
-check("conversation failure reported", notices[2], "zulip: temporary conversation failure")
+check("conversation failure reported", notices[1], "zulip: temporary conversation failure")
+local deleted_before_hide = deleted
 sidebar.toggle()
-await("queue released on hide", function() return deleted >= 2 end)
+await("queue released on hide", function() return deleted > deleted_before_hide end)
 polls = {}
 hold_register = true
 sidebar.toggle()

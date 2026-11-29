@@ -1,5 +1,6 @@
 --- Calls to the Zulip server. Every call is asynchronous;
---- `on_done(err, result)` runs on the main loop with `err` a string or `nil`.
+--- `on_done(err, result, offline, code)` runs on the main loop with `err` a string or `nil`;
+--- `offline`: no answer from the server; `code`: Zulip's error code (e.g. `BAD_EVENT_QUEUE_ID`, `RATE_LIMIT_HIT`).
 local M = {
     --- `{ email, key, site, user_id }` once `connect` succeeded.
     account = nil,
@@ -48,7 +49,7 @@ local function request(account, method, path, params, on_done, timeout_seconds)
             return on_done(reply)
         end
         if reply.result ~= "success" then
-            return on_done(reply.msg)
+            return on_done(reply.msg, nil, false, reply.code)
         end
         on_done(nil, reply)
     end))
@@ -78,8 +79,44 @@ function M.connect(zuliprc, on_done)
 end
 
 --- Send a request as the connected account.
+-- 🧑 "make it so that there's never a chance that the web app hits the rate limit ever": the key's 200 calls a minute are shared;
+-- Neovim's share is 60 (web page 100, voice relay 20), held by the voice core's Verus-checked cap.
+local CALLS_PER_MIN = 60
+local rate
+--- Send a request as the connected account, once the call cap has a slot (it waits otherwise).
+--- Returns a job whose `kill(signal)` stops it, waiting or running; a stopped job answers `cancelled`.
 function M.request(method, path, params, on_done, timeout_seconds)
-    return request(M.account, method, path, params, on_done, timeout_seconds)
+    local core = require("zulip.core")
+    local loaded, lib = pcall(core.lib)
+    if not loaded then -- errors are returned, never thrown
+        vim.schedule(function() on_done(lib, nil, true) end)
+        return { kill = function() end }
+    end
+    rate = rate or lib.rate_new(CALLS_PER_MIN, CALLS_PER_MIN / 2, 60000)
+    local job = {}
+    local function go()
+        if job.killed then
+            return on_done("cancelled")
+        end
+        local retry_at = lib.rate_take(rate, core.now(), 0)
+        if retry_at == retry_at then -- not NaN: refused until then
+            return vim.defer_fn(go, math.max(10, retry_at - core.now()))
+        end
+        job.proc = request(M.account, method, path, params, function(err, reply, offline, code)
+            if code == "RATE_LIMIT_HIT" then -- another user of the key used it up: nobody here starts a call for a while
+                lib.rate_pause(rate, core.now() + 10000)
+            end
+            on_done(err, reply, offline, code)
+        end, timeout_seconds)
+    end
+    function job.kill(_, signal)
+        job.killed = true
+        if job.proc then
+            job.proc:kill(signal)
+        end
+    end
+    go()
+    return job
 end
 
 --- Download the upload at `path` (`/user_uploads/...`) to the file `dest`.

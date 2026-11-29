@@ -367,6 +367,49 @@ function M.reload_changed(conversations)
     end
 end
 
+--- Steps `item.ob`, its state in the voice core's Verus-checked outbox (`outbox_step`, tags in its `src/ffi.rs`); returns the request: 0 none, 1 post, 2 check.
+local function ob_step(item, ev, a)
+    local core = require("zulip.core")
+    local lib = core.lib()
+    local ob = item.ob or { 0, 0, 0, 0 }
+    local req = lib.outbox_step(ob[1], ob[2], ob[3], ob[4], ev, a or 0, core.now())
+    item.ob = { lib.ob_out(0), lib.ob_out(1), lib.ob_out(2), lib.ob_out(3) }
+    return req
+end
+
+--- Moves `item` (`{ params, name, sent_at, ob }`) one request forward, then calls `done()`; `item.offline`: the last request got no answer.
+--- After a post whose outcome is unknown the core asks for a check: the conversation's 50 newest messages are searched for it (own, same text, sent since), so it is not posted twice.
+local function deliver(item, done)
+    local req = ob_step(item, 0, 1)
+    if req == 0 then
+        return done()
+    end
+    local p = item.params
+    if req == 1 then
+        return api.request("POST", "/messages", p, function(err, reply, offline)
+            item.err, item.offline = err, offline or false
+            ob_step(item, err and (offline and 3 or 2) or 1, reply and reply.id or 0)
+            done()
+        end)
+    end
+    local narrow = p.type == "stream" and { { operator = "channel", operand = p.to }, { operator = "topic", operand = p.topic } }
+        or { { operator = "dm", operand = p.to } }
+    api.request("GET", "/messages", { narrow = narrow, anchor = "newest", num_before = 50, num_after = 0, apply_markdown = false }, function(err, reply, offline)
+        item.err, item.offline = err, offline or false
+        local found
+        for _, m in ipairs(not err and reply.messages or {}) do
+            if m.sender_id == (api.account or {}).user_id and m.content == p.content and m.timestamp >= (item.sent_at or 0) - 60 then
+                found = m.id
+            end
+        end
+        ob_step(item, err and 6 or found and 4 or 5, found or 0)
+        if not err and not found then -- not there: post it now
+            return deliver(item, done)
+        end
+        done()
+    end)
+end
+
 --- Send the compose buffer `buf`, then close it and reload the conversation.
 local function send(buf)
     local conversation = vim.b[buf].zulip_conversation
@@ -382,34 +425,42 @@ local function send(buf)
         return fail("the same message was just sent; not sending it twice")
     end
     M.last_sent[conversation.key] = { content = content, at_ms = vim.uv.now() }
+    local loaded, load_err = pcall(require("zulip.core").lib)
+    if not loaded then
+        M.last_sent[conversation.key] = nil
+        return fail(load_err)
+    end
     vim.b[buf].zulip_sending = true
     local params = conversation.stream_id
             and { type = "stream", to = conversation.stream_id, topic = conversation.topic, content = content, read_by_sender = true }
         or { type = "direct", to = conversation.user_ids, content = content, read_by_sender = true }
     -- read_by_sender: a message posted through the API is otherwise unread for its own sender, which kept threads unread in the web app (633 such messages, 2026-11-29)
-    api.request("POST", "/messages", params, function(err, _, offline)
+    local item = { params = params, name = conversation.name, sent_at = os.time() }
+    deliver(item, function()
         if not valid(buf) then
             return
         end
         vim.b[buf].zulip_sending = false
-        if err and offline then   -- as in the web app: no connection, so the message waits in the outbox and is sent when the server answers again
-            M.outbox_add(params, conversation.name)
+        local tag = item.ob[1]
+        if tag == 3 then
             vim.api.nvim_buf_delete(buf, { force = true })
-            return vim.notify("zulip: no connection; " .. conversation.name .. " message queued, sent when the connection is back")
-        end
-        if err then
+            vim.notify("zulip: sent to " .. conversation.name)
+            if valid(M.bufs[conversation.key]) then
+                M.load(conversation)
+            end
+        elseif item.offline then -- as in the web app: no answer, so the message waits in the outbox, checked before it is posted again
+            M.outbox_add(item)
+            vim.api.nvim_buf_delete(buf, { force = true })
+            vim.notify("zulip: no connection; " .. conversation.name .. " message queued, sent when the connection is back")
+        else -- the server refused it: the text stays in the compose buffer
             M.last_sent[conversation.key] = nil
-            return fail(err)
-        end
-        vim.api.nvim_buf_delete(buf, { force = true })
-        vim.notify("zulip: sent to " .. conversation.name)
-        if valid(M.bufs[conversation.key]) then
-            M.load(conversation)
+            fail(item.err or "not sent")
         end
     end)
 end
 
 --- Messages that could not be sent for lack of a connection, kept in `stdpath("state")/zulip_outbox.json` and retried every 15 s.
+--- Each keeps its voice-core outbox state `ob`, so one whose post may have arrived is looked for before it is posted again.
 local outbox_path = vim.fs.joinpath(vim.fn.stdpath("state"), "zulip_outbox.json")
 local outbox_timer
 local function outbox_read()
@@ -440,27 +491,40 @@ function M.outbox_flush()
         end
         return
     end
+    local loaded, load_err = pcall(require("zulip.core").lib)
+    if not loaded then
+        return fail(load_err)
+    end
     outbox_busy = true
     local item = list[1]
-    api.request("POST", "/messages", item.params, function(err, _, offline)
+    -- the times in `ob` belong to the Neovim that saved it, and a request it had in flight may have arrived: wait no longer, check first
+    if item.ob and item.ob[1] ~= 3 and item.ob[1] ~= 4 then
+        item.ob = { 0, item.ob[2], 0, (item.ob[1] == 0 and item.ob[4] == 0) and 0 or 1 }
+    end
+    if item.ob and item.ob[1] == 4 and item.offline then -- failed only for lack of a connection: never dropped
+        ob_step(item, 8)
+    end
+    deliver(item, function()
         outbox_busy = false
-        if err and offline then
-            return
-        end
         local rest = outbox_read()
+        local tag = item.ob[1]
+        if (tag == 0 or tag == 4) and item.offline then -- no answer: try again later
+            rest[1] = item
+            return outbox_write(rest)
+        end
         table.remove(rest, 1)
         outbox_write(rest)
-        if err then
-            fail("queued message to " .. item.name .. " not sent: " .. err)
-        else
+        if tag == 3 then
             vim.notify("zulip: queued message sent to " .. item.name)
+        else -- refused by the server: dropped, as before, so it never blocks the messages behind it
+            fail("queued message to " .. item.name .. " not sent: " .. (item.err or "failed"))
         end
         M.outbox_flush()
     end)
 end
-function M.outbox_add(params, name)
+function M.outbox_add(item)
     local list = outbox_read()
-    list[#list + 1] = { params = params, name = name }
+    list[#list + 1] = item
     outbox_write(list)
     M.outbox_start()
 end

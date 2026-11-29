@@ -4,7 +4,7 @@ return {
     zuliprc = "~/.zuliprc",
     --- Desktop notifications (osascript on macOS, notify-send elsewhere) for new messages from others in these channels.
     notify = { enabled = true, channels = { "urgent" } },
-    --- Initial event reconnect delay in milliseconds (kept under its original option name).
+    --- Delay in milliseconds before a failed sidebar or conversation load is retried (event reconnects follow the voice core's backoff).
     -- 🧑 "nvim zulip plugin delay is quite big on receiving messages"
     refresh_ms = 2000,
     --- How many of the newest messages the sidebar groups into conversations.

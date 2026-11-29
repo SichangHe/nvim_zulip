@@ -1,4 +1,5 @@
 --- Event queues, by default one for the sidebar while it is visible; each reconnects after request failures.
+--- Every decision (register, poll, back off, re-register a lost queue) is made by the voice core's Verus-checked `conn` state machine (`zulip.core`); this file does the requests.
 local api = require("zulip.api")
 local config = require("zulip.config")
 local M = {}
@@ -18,9 +19,9 @@ function M.stop(name)
     if not session then
         return
     end
-    if session.timer then
-        session.timer:stop()
-        session.timer:close()
+    for _, timer in ipairs({ session.timer, session.tick }) do
+        timer:stop()
+        timer:close()
     end
     if session.poll then
         session.poll:kill(15)
@@ -36,44 +37,86 @@ function M.start(on_change, opts)
     opts = opts or {}
     local name = opts.name or "main"
     M.stop(name)
-    local session = { retry_ms = config.refresh_ms }
+    local core = require("zulip.core")
+    local loaded, lib = pcall(core.lib)
+    if not loaded then
+        if opts.on_error then
+            opts.on_error(lib)
+        end
+        return vim.notify(lib, vim.log.levels.ERROR)
+    end
+    local session = { conn = lib.conn_new(), timer = vim.uv.new_timer(), tick = vim.uv.new_timer() }
     sessions[name] = session
-    local register, poll
-    local function retry(err)
-        release(session.queue_id)
-        session.queue_id = nil
+    local function alive()
+        return sessions[name] == session
+    end
+    local function warn(err)
         if opts.on_error then
             opts.on_error(err)
         end
-        if not session.timer then
-            session.timer = vim.uv.new_timer()
+        if not session.warned then
+            session.warned = true
             vim.notify("zulip: " .. err .. "; reconnecting", vim.log.levels.WARN)
         end
-        session.timer:start(session.retry_ms, 0, vim.schedule_wrap(function()
-            if sessions[name] == session then
-                register()
-            end
-        end))
-        session.retry_ms = math.min(session.retry_ms * 2, 30000)
     end
-    poll = function()
+    local feed
+    local function register()
+        api.connect(config.zuliprc, function(err)
+            if not alive() then
+                return
+            end
+            if err then
+                warn(err)
+                return feed(2, 0 / 0)
+            end
+            api.request("POST", "/register", {
+                event_types = opts.event_types or { "message", "update_message_flags" },
+                narrow = opts.narrow,
+                fetch_event_types = {},
+                apply_markdown = false,
+            }, function(register_err, reply)
+                if not alive() then
+                    return release(reply and reply.queue_id)
+                end
+                if register_err then
+                    warn(register_err)
+                    return feed(2, 0 / 0)
+                end
+                session.queue_id = reply.queue_id
+                session.timeout_seconds = (reply.event_queue_longpoll_timeout_seconds or 90) + 10
+                feed(2, reply.last_event_id)
+            end)
+        end)
+    end
+    local function poll(last_event_id, dont_block)
         session.poll = api.request("GET", "/events", {
             queue_id = session.queue_id,
-            last_event_id = session.last_event_id,
-            dont_block = false,
-        }, function(err, reply)
-            if sessions[name] ~= session then
+            last_event_id = last_event_id,
+            dont_block = dont_block,
+        }, function(err, reply, _, code)
+            if not alive() then
                 return
             end
             session.poll = nil
-            if err then
-                return retry(err)
+            if session.aborting then
+                session.aborting = false
+                return feed(4)
             end
-            session.retry_ms = config.refresh_ms
-            local changed = {}
+            if err then
+                if code == "BAD_EVENT_QUEUE_ID" then
+                    return feed(5)
+                end
+                if code == "RATE_LIMIT_HIT" then
+                    return feed(6, core.now() + 10000)
+                end
+                warn(err)
+                return feed(7)
+            end
+            session.warned = false
+            local changed, max_id = {}, 0 / 0
             for _, event in ipairs(reply.events) do
-                if event.id > session.last_event_id then
-                    session.last_event_id = event.id
+                if event.id > last_event_id then
+                    max_id = max_id == max_id and math.max(max_id, event.id) or event.id
                     if event.type ~= "heartbeat" then
                         changed[#changed + 1] = event
                     end
@@ -82,37 +125,37 @@ function M.start(on_change, opts)
             if #changed > 0 then
                 on_change(changed)
             end
-            poll()
+            feed(3, max_id)
         end, session.timeout_seconds)
     end
-    register = function()
-        api.connect(config.zuliprc, function(err)
-            if sessions[name] ~= session then
-                return
-            end
-            if err then
-                return retry(err)
-            end
-            api.request("POST", "/register", {
-                event_types = opts.event_types or { "message", "update_message_flags" },
-                narrow = opts.narrow,
-                fetch_event_types = {},
-                apply_markdown = false,
-            }, function(register_err, reply)
-                if sessions[name] ~= session then
-                    return release(reply and reply.queue_id)
-                end
-                if register_err then
-                    return retry(register_err)
-                end
-                session.queue_id, session.last_event_id = reply.queue_id, reply.last_event_id
-                session.timeout_seconds = (reply.event_queue_longpoll_timeout_seconds or 90) + 10
-                on_change()
-                poll()
-            end)
-        end)
+    --- Feeds one event (tags in `src/ffi.rs`, `conn_step`) and performs the action the core returns.
+    feed = function(tag, a)
+        if not alive() then
+            return
+        end
+        local action = lib.conn_step(session.conn, tag, a or 0, core.now())
+        if action == 1 then
+            register()
+        elseif action == 2 then
+            poll(lib.out_a(), lib.out_b() == 1)
+        elseif action == 3 and session.poll then -- a stalled poll: its answer comes back as aborted
+            session.aborting = true
+            session.poll:kill(15)
+        elseif action == 4 then -- a new queue: refresh the snapshot, then poll
+            on_change()
+            return feed(0)
+        end
+        local wait_until = lib.conn_wait_until(session.conn)
+        if alive() and wait_until == wait_until then
+            session.timer:start(math.max(0, wait_until - core.now()), 0, vim.schedule_wrap(function()
+                feed(0)
+            end))
+        end
     end
-    register()
+    session.tick:start(3000, 3000, vim.schedule_wrap(function() -- lets the core notice a stalled poll
+        feed(0)
+    end))
+    feed(0)
 end
 
 return M

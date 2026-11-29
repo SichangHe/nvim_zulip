@@ -11,16 +11,28 @@ modules in `lua/zulip/`
     - `connect`: reads `zuliprc`, then `GET /users/me` for the account's user id; runs once
     - key reaches `curl` as a `-K -` config on standard input
         - why: command arguments are visible to other users of the machine
-    - Zulip answers errors as JSON `result = "error"`; `msg` becomes `err`
+    - Zulip answers errors as JSON `result = "error"`; `msg` becomes `err`, `code` the fourth value
+    - every call waits for a slot of the core's call cap: at most 60 starts a minute (the key's 200 shared with the web page's 100 and the relay's 20)
+        - a `RATE_LIMIT_HIT` (another user of the key) pauses all calls for 10 s
+    - returns a job; `kill` stops it whether it waits for a slot or runs
+- `core`: the voice core, Rust state machines shared with the voice web app, loaded through LuaJIT FFI
+    - 🧑 "Keep the core in agent manager. And. Produce public. Binarys releases through GitHub actions. And then. The Zulip plugin would just. Download that binary."
+    - source `zulip-voice/core` in SichangHe/agent_manager; Verus proves each machine's rules, seeded simulations test them under faults; `src/ffi.rs` documents the C functions
+    - `build.lua` (lazy.nvim runs it on install and update) and first use download release `voice-core-abi<ABI>` for this OS and CPU into `stdpath("data")/zulip/`
+        - `ABI` in `core.lua` must equal `ABI` in `src/ffi.rs`; a signature change bumps both, so an older plugin keeps its release
+    - one clock for every call: `vim.uv.now()`
 - `events`: owns one queue while the sidebar is visible
     - 🧑 "Can it be push-based"
     - `POST /register` subscribes to `message` and `update_message_flags` before fetching the initial snapshot
-    - `GET /events` blocks until events or a heartbeat; acknowledges event ids on the next request
-        - heartbeat does not refresh; curl timeout uses the server's advertised long-poll timeout plus 10 seconds, falling back to 100 seconds for older servers
-    - failures release the old queue and retry registration with exponential backoff capped at 30 seconds
-        - `refresh_ms` now sets initial retry delay; successful event responses reset backoff
-        - registration refreshes messages to recover changes missed during disconnection
-    - stop cancels the poll and retry timer, releases the queue, ignores old callbacks
+    - the core's `conn` decides; this module runs the requests and feeds back outcomes
+        - one request at a time; polls ask from the queue's latest event id, which never goes back
+        - after registering, one `dont_block` poll; then long polls
+        - failures keep the queue and retry the poll with backoff (0.5 s doubling, at most 8 s); the first failure of an outage is reported once
+        - `BAD_EVENT_QUEUE_ID`: register a new queue silently, then refresh (the old one is gone, nothing to release)
+        - `RATE_LIMIT_HIT`: wait 10 s, not counted as a failure
+        - a poll running over 70 s is killed and retried (3 s tick)
+    - curl timeout: the server's advertised long-poll timeout plus 10 s, else 100 s
+    - stop cancels the poll and timers, releases the queue, ignores old callbacks
         - a registration completed after stop releases its newly created queue
     - [Zulip register API](https://zulip.com/api/register-queue): "This endpoint returns a `queue_id` and a `last_event_id`; these can be used in subsequent calls to the \"events\" endpoint to request events from the Zulip server using long-polling."
 - `sidebar`: owns the conversation list and its buffer
@@ -48,6 +60,10 @@ modules in `lua/zulip/`
         - only listed conversations are found, i.e. topics among the newest `n_recent` messages
     - `compose`: one `acwrite` buffer; `BufWriteCmd` sends, so `:w` works
     - `send`: `POST /messages`, `type` `stream` or `direct`; then deletes the compose buffer and reloads
+        - each message moves through the core's `outbox` machine: after a post with no answer it is looked for among the conversation's 50 newest messages (own, same text, sent since) before any new post, so it is never posted twice
+        - no answer: the message moves to `stdpath("state")/zulip_outbox.json` with its machine state and is retried every 15 s and when the server answers again; a message failing only for lack of a connection is never dropped
+        - refused by the server: the compose buffer stays with the error; a queued one is dropped with the error
+        - a library that cannot be loaded is reported; the compose buffer stays
     - `render` prepends the server address to links starting `](/`, so Neovim can open them
 - `viz`: previews under upload links via snacks.nvim image placements
     - `uploads`: matches `/user_uploads/...` links, relative or with the server address
@@ -58,5 +74,5 @@ modules in `lua/zulip/`
 tests
 - `tests/events.lua`: real curl requests to a local HTTP fixture; heartbeat, message, read flags, cursor, in-flight snapshot event, expired queue, hide, late registration
 - `tests/voice.lua`: live voice service round trips
-- `tests/run.lua`: pure checks, then sidebar, open, compose, send, quote against the live server
+- `tests/run.lua`: pure checks, outbox offline and lost-answer cases (no second post), then sidebar, open, compose, send, quote against the live server
     - sends to the account itself; `mark_read = false` so a bot account's flags stay untouched
