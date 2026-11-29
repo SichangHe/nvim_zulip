@@ -22,6 +22,7 @@ function M.setup(opts)
             v.local_tts = { "mac-tts" }
         end
     end
+    require("zulip.local_tts").warm()
     local voice = require("zulip.voice")
     local player = require("zulip.player")
     vim.api.nvim_create_user_command("ZulipSwitch", function(command)
@@ -35,6 +36,7 @@ function M.setup(opts)
     end, { nargs = "?" })
     vim.api.nvim_create_user_command("ZulipAutoplay", function()
         config.voice.autoplay = not config.voice.autoplay
+        require("zulip.local_tts").warm()
         require("zulip.state").save()
         player.paint()
     end, {})

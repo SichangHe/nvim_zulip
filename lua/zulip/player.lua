@@ -101,7 +101,7 @@ function M.attach(buf)
             if run and run.buf == buf and run.following then
                 if run.expect_move then
                     run.expect_move = false
-                else
+                elseif vim.uv.now() >= (run.reload_until_ms or 0) then
                     run.following = false
                     M.paint()
                 end
@@ -110,6 +110,8 @@ function M.attach(buf)
     })
     M.paint()
 end
+
+local RELOAD_MOVE_MS = 200
 
 local function item_of(message)
     local blocks = voice.blocks(message.content)
@@ -229,22 +231,55 @@ function M.chunk_range(lines, item, idx, sentence)
     return { tokens[a].row, tokens[a].s, tokens[z].row, tokens[z].e }
 end
 
---- Highlight the block holding the chunk being read; with `follow`, move the cursor there.
+--- The cursor goes to `row`, `col` of the reading's window when following; the move is not counted as the human's.
+local function move_cursor(run, row, col)
+    local win = run.following and vim.fn.bufwinid(run.buf) or -1
+    local at = win ~= -1 and vim.api.nvim_win_get_cursor(win)
+    if win ~= -1 and (at[1] ~= row or at[2] ~= col) then
+        run.expect_move = win == vim.api.nvim_get_current_win()
+        vim.api.nvim_win_set_cursor(win, { row, col })
+    end
+end
+
+--- The span of the message of `item` in the reading's buffer and the 1-based buffer rows `first`, `last` of its block `b`.
+local function block_rows(run, item, b)
+    local shown = require("zulip.conversation").shown[run.buf]
+    local span = shown and vim.iter(shown.spans):find(function(candidate)
+        return candidate.id == item.message.id
+    end)
+    local block = span and item.blocks[b or 1]
+    return block and span.first + 1 + block.first, block and span.first + 1 + block.last
+end
+
+--- Put the cursor on the last word of chunk `idx` of `item`, which has just been played; the block's start when it cannot be found.
+local function cursor_to_end_of(run, item, idx)
+    local first, last = block_rows(run, item, item.block_of[idx + 1])
+    if not first then
+        return
+    end
+    local range = M.chunk_range(vim.api.nvim_buf_get_lines(run.buf, first - 1, last, false), item, idx)
+    if range then
+        move_cursor(run, first + range[3], math.max(range[4] - 1, 0))
+    else
+        move_cursor(run, last, 0)
+    end
+end
+
+--- Highlight the block holding the chunk being read; with `follow`, move the cursor to the end of the chunk played before
+--- (the start of the message for its first chunk).
 local function highlight(run, follow)
     if not vim.api.nvim_buf_is_valid(run.buf) then
         return
     end
     vim.api.nvim_buf_clear_namespace(run.buf, ns, 0, -1)
     local item = run.items[run.i]
-    local shown = require("zulip.conversation").shown[run.buf]
-    local span = item and shown and vim.iter(shown.spans):find(function(candidate)
-        return candidate.id == item.message.id
-    end)
-    local block = item and item.blocks[item.block_of[run.idx + 1] or 1]
-    if not (span and block) then
+    if not item then
         return
     end
-    local first, last = span.first + 1 + block.first, span.first + 1 + block.last
+    local first, last = block_rows(run, item, item.block_of[run.idx + 1])
+    if not first then
+        return
+    end
     -- 🧑 "the web app is able to highlight only the sentence being spoken": the chunk's words are found in the block's lines; the whole block if they cannot be
     local range = M.chunk_range(vim.api.nvim_buf_get_lines(run.buf, first - 1, last, false), item, run.idx, run.sentence_for == run.idx and run.sentence or 1)
     if range then
@@ -253,10 +288,13 @@ local function highlight(run, follow)
     else
         vim.api.nvim_buf_set_extmark(run.buf, ns, first - 1, 0, { end_row = last, end_col = 0, hl_group = "ZulipReading", hl_eol = true })
     end
-    local win = follow and run.following and vim.fn.bufwinid(run.buf) or -1
-    if win ~= -1 and vim.api.nvim_win_get_cursor(win)[1] ~= first then
-        run.expect_move = win == vim.api.nvim_get_current_win()
-        vim.api.nvim_win_set_cursor(win, { first, 0 })
+    if follow then
+        if run.idx > 0 then
+            -- 🧑 "move to the end of each chunk as soon as that chunk has played"
+            cursor_to_end_of(run, item, run.idx - 1)
+        else
+            move_cursor(run, first, 0)
+        end
     end
 end
 
@@ -264,6 +302,22 @@ end
 function M.refresh(buf)
     if M.run and M.run.buf == buf then
         highlight(M.run, false)
+    end
+end
+
+--- Whether the reading in progress is of `buf` and following the audio; call before `buf` reloads.
+function M.is_following(buf)
+    return M.run ~= nil and M.run.buf == buf and M.run.following
+end
+
+--- After `buf` reloaded while following (`was_following`, from `M.is_following`): the rewrite moved the cursor by itself,
+--- which must not count as moving it by hand (`CursorMoved` comes later, hence the time window), and the view goes back to the chunk.
+function M.refollow(buf, was_following)
+    local run = M.run
+    if was_following and run and run.buf == buf then
+        run.following, run.reload_until_ms = true, vim.uv.now() + RELOAD_MOVE_MS
+        highlight(run, true)
+        M.paint()
     end
 end
 
@@ -306,8 +360,13 @@ local function finish(run)
     return on_idle and on_idle()
 end
 
+--- Chunks per local speech bundle: a bundle plays only once all of it is made, so the clip that is waited for is one chunk
+--- (`now`) and the ones made ahead while it plays are a few.
+local LOCAL_BATCH = 3
+
 --- The bundle with chunk `idx` of `item`, rendering one when the service did not; `on_done(err, bundle)`.
-local function get_bundle(item, idx, on_done)
+--- `now`: it is played at once, so with local speech only that chunk is made first.
+local function get_bundle(item, idx, on_done, now)
     local function has(bundle)
         return idx >= bundle.firstIdx and idx < bundle.firstIdx + #bundle.texts
     end
@@ -323,7 +382,8 @@ local function get_bundle(item, idx, on_done)
         return
     end
     item.waiting[idx] = { on_done }
-    voice.tts(vim.list_slice(item.chunks, idx + 1, idx + voice.SPEECH_BATCH), idx, function(err, rendered)
+    local n = require("zulip.local_tts").enabled() and (now and 1 or LOCAL_BATCH) or voice.SPEECH_BATCH
+    voice.tts(vim.list_slice(item.chunks, idx + 1, idx + n), idx, function(err, rendered)
         local callbacks = item.waiting[idx]
         item.waiting[idx] = nil
         if rendered then
@@ -346,6 +406,9 @@ local play
 --- The message of the item just read has ended: mark it read and go to the next.
 local function item_done(run)
     local item = run.items[run.i]
+    if run.following and item.n > 0 then
+        cursor_to_end_of(run, item, item.n - 1)
+    end
     if run.mark then
         run.mark(item.message.id)
     end
@@ -481,7 +544,7 @@ function play(run)
             return fail("could not get speech for the message: " .. tostring(err))
         end
         start_process(run, item, bundle)
-    end)
+    end, true)
 end
 
 --- Read `messages` (`{ id, sender_full_name, content }`) of the conversation buffer `buf` with key `key`
@@ -501,7 +564,8 @@ end
 --- Read the unread `messages` of `buf` that nobody has queued yet, when `config.voice.autoplay`.
 --- They join the running queue of that buffer; a reading of another buffer yields only if it is autoplay.
 function M.autoplay(buf, key, messages, mark)
-    if not config.voice.autoplay or voice.session then
+    -- 🧑 "if I turn on autoplay, and then I. Manually open up the voice input. It doesn't pause": nothing new starts while the human dictates or a reply is open
+    if not config.voice.autoplay or voice.session or require("zulip.handsfree").reply then
         return
     end
     local fresh = vim.tbl_filter(function(message)

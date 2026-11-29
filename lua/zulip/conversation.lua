@@ -157,16 +157,17 @@ local function mark_upto(buf, id)
 end
 
 --- Read aloud from chunk `idx` (0-based) of message `id` in `buf` (`conversation`), through the later messages of others.
---- Earlier unread messages count as read: reading only moves forward.
+--- Only others' messages are read: when `id` is the account's own, reading starts at the next message of someone else
+--- (nothing happens when there is none). Earlier unread messages count as read: reading only moves forward.
 local function read_from(buf, conversation, id, idx)
-    local messages = {}
-    for _, message in ipairs(M.shown[buf].messages) do
-        if message.id == id or (#messages > 0 and message.sender_id ~= api.account.user_id) then
-            messages[#messages + 1] = message
-        end
+    local messages = vim.tbl_filter(function(message)
+        return message.id >= id and message.sender_id ~= api.account.user_id
+    end, M.shown[buf].messages)
+    if #messages == 0 then
+        return vim.notify("zulip voice: no message from others to read here")
     end
     mark_upto(buf, id - 1)
-    player.read(buf, conversation.key, messages, idx, function(done_id)
+    player.read(buf, conversation.key, messages, messages[1].id == id and idx or 0, function(done_id)
         mark_upto(buf, done_id)
     end)
 end
@@ -270,6 +271,7 @@ function M.load(conversation)
             return
         end
         local messages = reply.messages
+        local was_following = player.is_following(buf)
         local before = M.shown[buf]
         local newest_before = vim.b[buf].zulip_newest_id
         -- 🧑 "don't scroll when new messages appear": note which message each window's cursor and top line are in.
@@ -350,6 +352,7 @@ function M.load(conversation)
             end
             M.mark_seen(buf, win)
         end
+        player.refollow(buf, was_following)
         if pending[buf] then
             pending[buf] = nil
             M.load(conversation)

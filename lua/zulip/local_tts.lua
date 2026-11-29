@@ -60,7 +60,8 @@ local function spawn(cmd, opts, on_exit)
     return require("zulip.voice").spawn(cmd, opts, on_exit)
 end
 
---- A job (or the engine loading) taking longer than this makes the clip fall back to the voice service.
+--- A job (or the engine loading) taking longer than this makes the clip fall back to the voice service;
+--- jobs wait for the ones ahead of them, so each gets this long once its turn comes.
 M.TIMEOUT_MS = 8000
 
 local function log(...)
@@ -132,7 +133,7 @@ local function render(text, on_done)
     jobs = jobs + 1
     local job
     local timer = vim.uv.new_timer()
-    timer:start(M.TIMEOUT_MS, 0, vim.schedule_wrap(function()
+    timer:start(M.TIMEOUT_MS * (#e.queue + 1), 0, vim.schedule_wrap(function()
         timer:close()
         job.late = true
         local why = e.ready and "the engine did not answer" or "the engine is still loading"
@@ -190,6 +191,13 @@ function M.tts(texts, first_idx, on_done)
             local bytes, offsets, duration = M.join_wavs(wavs)
             on_done(nil, { texts = texts, offsetsMs = offsets, durationMs = duration, bytes = bytes, firstIdx = first_idx, arrived_ms = os.time() * 1000, id = "local" })
         end)
+    end
+end
+
+--- Start the engine now (when speech is local and it is not running), so the first clip does not wait for it to load.
+function M.warm()
+    if M.enabled() then
+        start()
     end
 end
 
