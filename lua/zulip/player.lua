@@ -105,10 +105,15 @@ function M.attach(buf)
         callback = function()
             local run = M.run
             if run and run.buf == buf and run.following then
-                if run.expect_move then
+                -- 🧑 "it still does not scroll to the place where we are playing": a move the player made in a window that was not current fires
+                -- CursorMoved only later, when the window is entered, and switched following off. A cursor standing where the player put it is never the human's move.
+                local at = vim.api.nvim_win_get_cursor(0)
+                local ours = run.last_set and at[1] == run.last_set[1] and at[2] == run.last_set[2]
+                if run.expect_move or ours then
                     run.expect_move = false
                 elseif vim.uv.now() >= (run.reload_until_ms or 0) then
                     run.following = false
+                    require("zulip.voice").log("player: follow off: cursor moved by hand to %d:%d", at[1], at[2])
                     M.paint()
                 end
             end
@@ -243,7 +248,9 @@ local function move_cursor(run, row, col)
     local at = win ~= -1 and vim.api.nvim_win_get_cursor(win)
     if win ~= -1 and (at[1] ~= row or at[2] ~= col) then
         run.expect_move = win == vim.api.nvim_get_current_win()
+        run.last_set = { row, col }
         vim.api.nvim_win_set_cursor(win, { row, col })
+        vim.api.nvim_win_call(win, function() vim.cmd("normal! zz") end)   -- keep the reading position in view, centred
     end
 end
 

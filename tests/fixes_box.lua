@@ -34,5 +34,25 @@ do
     check("cursor back in the window it came from", vim.api.nvim_get_current_win(), main)
 end
 
+-- 🧑 "If it's talking and I open the command mode, it keeps talking and everything overlaps"
+do
+    local player = require("zulip.player")
+    local held, released = 0, 0
+    local real_hold, real_release = player.hold, player.release
+    player.hold = function() held = held + 1; if player.run then player.run.held = true end end
+    player.release = function() released = released + 1 end
+    player.run = { state = "playing", held = false }
+    hf.on, hf.reply, hf.choice, hf.command_until = true, nil, nil, nil
+    hf.heard("Potato.")
+    check("command mode holds playback", held, 1)
+    hf.release_after_command({})
+    check("no command: playback continues", released, 1)
+    player.run = { state = "playing", held = false }
+    hf.heard("Potato.")
+    hf.release_after_command({ "nav" })
+    check("navigation takes over: no release", released, 1)
+    player.hold, player.release, player.run, hf.command_until = real_hold, real_release, nil, nil
+end
+
 print(failures == 0 and "fixes_box ok" or ("fixes_box: " .. failures .. " failure(s)"))
 vim.cmd(failures == 0 and "qa!" or "cq!")

@@ -134,7 +134,7 @@ local function cancel_timer(reply)
 end
 
 local arm
-function arm(reply, ms, fn)
+function arm(reply, ms, fn, now)
     cancel_timer(reply)
     reply.timer = vim.uv.new_timer()
     reply.timer:start(ms, 0, vim.schedule_wrap(function()
@@ -142,7 +142,8 @@ function arm(reply, ms, fn)
             return
         end
         -- 🧑 (log 07:03:09) the empty timer closed the reply in the middle of a sentence: a timer only counts quiet time
-        if voice.busy() or voice.quiet_ms() < 300 then
+        -- `now` (the end word just ended the partial): no waiting for an unchanged partial, which comes ~2 s later (🧑 "the end word detection has somewhat large delays")
+        if not now and (voice.busy() or voice.quiet_ms() < 300) then
             return arm(reply, 300, fn)
         end
         fn()
@@ -225,7 +226,7 @@ local function after_text(reply)
     if reply.text ~= "" and ms > 0 then
         arm(reply, ms, function()
             finish(reply)
-        end)
+        end, reply.end_seen)
     else
         arm(reply, config.voice.empty_s * 1000, function()
             close_empty(reply)
@@ -492,7 +493,7 @@ local function run_commands(words)
         voice.earcon("error")
         vim.notify(("zulip voice: command not recognized: %q. Commands: next, back, skip backward N, restart, next message, previous message, next agent, switch back, switch to NAME, stop, play, %s"):format(table.concat(ignored, " "), config.voice.cancel_word))
     end
-    return #list > 0
+    return vim.tbl_map(function(c) return c.kind end, list)   -- the kinds run (empty: nothing recognized)
 end
 
 -- 🧑 mode beats, as in the web app: while a reply or command mode is open and nothing has been heard for 5 s, a low beat says the mode
@@ -580,8 +581,23 @@ local function arm_command_timer()
         end
         M.command_until = nil
         voice.earcon("empty")
+        M.release_after_command({})
         player.paint()
     end))
+end
+
+--- Playback held by command mode continues unless a command took over playback (navigation, switching, pause, play).
+function M.release_after_command(kinds)
+    if not M.cmd_held then return end
+    M.cmd_held = false
+    for _, k in ipairs(kinds or {}) do
+        if k == "nav" or k == "switch" or k == "switch_back" or k == "next_agent" or k == "pause" or k == "play" then
+            if player.run then player.run.held = false end
+            return
+        end
+    end
+    voice.log("voice control: command mode over, playback continues")
+    player.release()
 end
 
 --- Handle one transcribed piece of speech.
@@ -620,6 +636,12 @@ function M.heard(text)
     end
     if not M.reply and (has_command_word or (M.command_until and vim.uv.now() < M.command_until)) then
         M.command_until = nil
+        -- 🧑 "If it's talking and I open the command mode, it keeps talking and everything overlaps": command mode holds playback
+        if player.run and not player.run.held and player.run.state == "playing" then
+            player.hold()
+            M.cmd_held = true
+            voice.log("voice control: playback held for command mode")
+        end
         if #words == 0 then
             M.command_until = vim.uv.now() + COMMAND_WINDOW_MS
             arm_command_timer()
@@ -628,7 +650,8 @@ function M.heard(text)
             vim.notify("zulip voice: command mode")
             return
         end
-        run_commands(words)
+        local kinds = run_commands(words)
+        M.release_after_command(kinds)
         return player.paint()
     end
     if M.reply then
