@@ -46,7 +46,8 @@ function M.phonetic(text)
 end
 
 --- Whether `heard` sounds like `wanted`. Short words (sound of 4 letters or fewer) must match exactly, since fuzzy
---- matching them would catch ordinary words; longer ones tolerate an edit distance of a third of their length, at most 2.
+--- matching them would catch ordinary words; longer ones tolerate an edit distance of a third of their length, at most 2,
+--- and must start and end with the same sound ("times" and "tomorrow" are not "tomato"; the web app's matcher also checks the heard sound).
 function M.sounds_like(heard, wanted)
     local a, b = M.phonetic(heard), M.phonetic(wanted)
     if a == "" or b == "" then
@@ -55,7 +56,7 @@ function M.sounds_like(heard, wanted)
     if #b <= 4 then
         return a == b and normalize(heard) == normalize(wanted)
     end
-    return edit_distance(a, b) <= math.min(2, math.floor(#b / 3))
+    return a:sub(1, 1) == b:sub(1, 1) and a:sub(-1) == b:sub(-1) and edit_distance(a, b) <= math.min(2, math.floor(#b / 3))
 end
 
 -- heard instead of a short command word: "potato" said alone came out as "Poor." (log 2026-11-28 10:25:43)
@@ -384,7 +385,7 @@ end
 local function run_commands(words)
     local commands = require("zulip.commands")
     local list, ignored = commands.parse(words, config.voice.cancel_word)
-    local said, navs = {}, {}
+    local said, navs, own_sound = {}, {}, false
     for _, c in ipairs(list) do
         voice.log("voice control: command %s", vim.inspect(c, { newline = " ", indent = "" }))
         if c.kind == "nav" then
@@ -416,10 +417,13 @@ local function run_commands(words)
             end
             said[#said + 1] = "playing"
         elseif c.kind == "switch" then
+            own_sound = true
             switch_to(c.name)
         elseif c.kind == "switch_back" then
+            own_sound = true
             M.switch_back()
         elseif c.kind == "next_agent" then
+            own_sound = true
             M.next_unread()
         elseif c.kind == "send_log" then
             voice.send_log()
@@ -432,7 +436,9 @@ local function run_commands(words)
     end
     if #said > 0 then
         -- 🧑 (web) "It should, say. Back, with the number first, and then, start playing": the confirmation is spoken, then the navigation runs
-        voice.earcon("tick")
+        if not own_sound then   -- switching has its own sound: one sound per command
+            voice.earcon("tick")
+        end
         vim.notify("zulip voice: " .. table.concat(said, ", "))
         if player.run and not player.run.paused and #navs > 0 then
             player.toggle_pause()
@@ -527,6 +533,23 @@ local function leave_for_navigation(reply, command)
     return reply.ctx.step(command[1], command[2])
 end
 
+--- Close command mode with the `empty` sound when its window ran out; speech that goes on (`M.stream` extends the window) re-arms it.
+local function arm_command_timer()
+    M.command_timer = M.command_timer or vim.uv.new_timer()
+    M.command_timer:stop()
+    M.command_timer:start(math.max(M.command_until - vim.uv.now(), 0) + 300, 0, vim.schedule_wrap(function()
+        if not M.command_until then
+            return
+        end
+        if vim.uv.now() < M.command_until then
+            return arm_command_timer()
+        end
+        M.command_until = nil
+        voice.earcon("empty")
+        player.paint()
+    end))
+end
+
 --- Handle one transcribed piece of speech.
 function M.heard(text)
     last_sound_ms = vim.uv.now()
@@ -554,15 +577,7 @@ function M.heard(text)
         M.command_until = nil
         if #words == 0 then
             M.command_until = vim.uv.now() + COMMAND_WINDOW_MS
-            M.command_timer = M.command_timer or vim.uv.new_timer()
-            M.command_timer:stop()
-            M.command_timer:start(COMMAND_WINDOW_MS + 300, 0, vim.schedule_wrap(function()
-                if M.command_until and vim.uv.now() >= M.command_until then
-                    M.command_until = nil
-                    voice.earcon("empty")
-                    player.paint()
-                end
-            end))
+            arm_command_timer()
             voice.log("voice control: command mode, waiting for a command")
             voice.earcon("command")
             vim.notify("zulip voice: command mode")
@@ -597,6 +612,15 @@ function M.heard(text)
     end
 end
 
+--- `text` without trailing words that have no Latin letters (speech to text noise such as a stray CJK word after the end word).
+local function without_noise(text)
+    local words = words_of(text)
+    while #words > 0 and not words[#words]:find("%a") do
+        words[#words] = nil
+    end
+    return table.concat(words, " ")
+end
+
 --- Whether the words of `new` are fewer and are the end of `old`: a segment of the take was briefly missing from the partial.
 local function is_tail_of(old, new)
     local o, n = words_of(normalize(old)), words_of(normalize(new))
@@ -623,6 +647,13 @@ function M.stream(utt, id, quiet)
     end
     voice.log("voice control: stream %s, utterance %d: %q", quiet and "final" or "partial", id, utt)
     local reply = M.reply
+    if M.done_id == id and not reply then   -- a keyword of this utterance already ended its reply: nothing more of it counts
+        return
+    end
+    if M.command_until and vim.uv.now() < M.command_until then
+        -- 🧑 (log 10:53) "Potato." then "Switch to terminal vids.": its final comes seconds after the words, past the window: speech going on keeps command mode open
+        M.command_until = vim.uv.now() + COMMAND_WINDOW_MS
+    end
     if not reply then
         local rest = M.after_start_word(utt)
         if #words_of(utt) == 1 and M.is_command_word(utt, true) then
@@ -650,15 +681,18 @@ function M.stream(utt, id, quiet)
     end
     if M.ends_with_cancel(utt) then
         voice.log("voice control: cancel word, reply discarded")
+        M.done_id = id
         return cancel_reply(reply)
     end
     local command = M.navigation(utt)
     if command and reply.done == "" then
+        M.done_id = id
         return leave_for_navigation(reply, command)
     end
     local live = M.after_start_word(utt) or utt
     local target = quiet and reply.done == "" and switch_target(live)
     if target then   -- "attention switch to X": the reply opened on the first words is dropped
+        M.done_id = id
         cancel_timer(reply)
         M.reply = nil
         reply.text = ""
@@ -671,7 +705,10 @@ function M.stream(utt, id, quiet)
     end
     local text = vim.trim(reply.done .. " " .. live)
     if reply.end_seen and not M.strip_end_word(text) then
-        return voice.log("voice control: %q ignored, the end word was already said", live)
+        if M.strip_end_word(without_noise(text)) then   -- only non-Latin noise follows the end word
+            return voice.log("voice control: %q ignored, the end word was already said", live)
+        end
+        voice.log("voice control: the end word was revised away, the human goes on: %q", live)   -- the send is cancelled by `after_text` below
     end
     reply.live, reply.text = live, text
     reply.end_seen = M.strip_end_word(text) ~= nil

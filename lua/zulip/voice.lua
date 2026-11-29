@@ -1030,7 +1030,10 @@ function M.earcon(kind)
         end
     end
     M.mute_until_ms = vim.uv.now() + #notes * note_s * 1000 + 350   -- + the player's start-up delay; kept short so a command spoken right after the beep is not zeroed
-    spawn(config.voice.play_cmd, { stdin = wav(table.concat(pcm)), text = false }, function() end)
+    if M.earcon_proc then   -- the latest sound replaces one still playing, so sounds never pile up
+        pcall(function() M.earcon_proc:kill(15) end)
+    end
+    M.earcon_proc = spawn(config.voice.play_cmd, { stdin = wav(table.concat(pcm)), text = false }, function() end)
 end
 
 --- Say a short confirmation such as "back three", then call `then_do` (also when speech fails, at once, so a command never waits on it).

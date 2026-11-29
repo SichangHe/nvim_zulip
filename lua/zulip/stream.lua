@@ -33,28 +33,44 @@ end
 function M.utterance(base, text)
     local words, base_tail = tail(tokens(text)), tail(base)
     local n, m = #base_tail, #words
+    -- `len[i][j]`: the longest common subsequence of `base_tail[i..]` and `words[j..]`
     local len = {}
-    for i = 0, n do
-        len[i] = { [0] = 0 }
-    end
-    for j = 1, m do
-        len[0][j] = 0
-    end
-    for i = 1, n do
-        for j = 1, m do
-            len[i][j] = base_tail[i].norm == words[j].norm and len[i - 1][j - 1] + 1 or math.max(len[i - 1][j], len[i][j - 1])
+    for i = 1, n + 1 do
+        len[i] = {}
+        for j = 1, m + 1 do
+            len[i][j] = 0
         end
     end
-    local last_i, last_j, i, j = 0, 0, n, m
-    while i > 0 and j > 0 do
+    for i = n, 1, -1 do
+        for j = m, 1, -1 do
+            len[i][j] = base_tail[i].norm == words[j].norm and len[i + 1][j + 1] + 1 or math.max(len[i + 1][j], len[i][j + 1])
+        end
+    end
+    -- Walk from the start so that a repeated word (a command word said twice) matches its first occurrence and the repeat stays new.
+    -- A match that stands alone (neither neighbour matched) far from the end of the base is a coincidence of an old word, not an anchor.
+    local last_i, last_j, run, i, j = 0, 0, 0, 1, 1
+    local function close_run(end_i, end_j)
+        if run >= 2 or (run == 1 and (n <= 3 or end_i > n - 3)) then
+            last_i, last_j = end_i, end_j
+        end
+        run = 0
+    end
+    while i <= n and j <= m do
         if base_tail[i].norm == words[j].norm then
-            last_i, last_j = last_i == 0 and i or last_i, last_j == 0 and j or last_j
-            i, j = i - 1, j - 1
-        elseif len[i - 1][j] >= len[i][j - 1] then
-            i = i - 1
+            run, i, j = run + 1, i + 1, j + 1
         else
-            j = j - 1
+            if run > 0 then
+                close_run(i - 1, j - 1)
+            end
+            if len[i + 1][j] >= len[i][j + 1] then
+                i = i + 1
+            else
+                j = j + 1
+            end
         end
+    end
+    if run > 0 then
+        close_run(i - 1, j - 1)
     end
     local from, edit = last_j + 1, require("zulip.handsfree").edit_distance
     -- a word right after the last match that only differs from the old text's word there is that word revised
