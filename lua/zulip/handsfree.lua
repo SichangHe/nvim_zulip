@@ -170,9 +170,23 @@ local function show(reply)
     end
 end
 
+--- 🧑 "if I cancel it, it does not close the input box, so if I do anything else, it would use that buffer instead": a voice reply that ends
+--- (cancelled, empty or sent) closes the compose window it opened and puts the cursor back where it was.
+local function close_box(reply)
+    if not reply.had_compose and vim.api.nvim_buf_is_valid(reply.buf) then
+        for _, w in ipairs(vim.fn.win_findbuf(reply.buf)) do
+            if #vim.api.nvim_list_wins() > 1 then pcall(vim.api.nvim_win_close, w, false) end
+        end
+    end
+    if reply.from_win and vim.api.nvim_win_is_valid(reply.from_win) then
+        pcall(vim.api.nvim_set_current_win, reply.from_win)
+    end
+end
+
 --- Nothing was said after the start word: close and carry on.
 local function close_empty(reply)
     M.reply = nil
+    close_box(reply)
     voice.earcon("empty")
     resume(reply)
     player.paint()
@@ -199,6 +213,7 @@ local function finish(reply)
         voice.log("voice control: end word with nothing to send")
         vim.notify("zulip voice: nothing to send")
     end
+    close_box(reply)
     resume(reply)
     player.paint()
 end
@@ -231,7 +246,18 @@ local function add(reply, heard)
     after_text(reply)
 end
 
-local ORDINALS = { first = 1, one = 1, ["1"] = 1, second = 2, two = 2, ["2"] = 2, third = 3, three = 3, ["3"] = 3 }
+local ORDINALS = { first = 1, one = 1, won = 1, ["1"] = 1, second = 2, two = 2, to = 2, too = 2, ["2"] = 2, third = 3, three = 3, ["3"] = 3 }
+local CHOICE_MS = 15000
+--- 🧑 "It doesn't ask me to choose one or two, and it ignores my saying number one": the answer's number may stand anywhere ("number one", "the first one", "一").
+function M.choice_answer(text)
+    local zh = { ["一"] = 1, ["二"] = 2, ["两"] = 2, ["三"] = 3 }
+    for c, n in pairs(zh) do
+        if text:find(c, 1, true) then return n end
+    end
+    for w in normalize(text):gmatch("%w+") do
+        if ORDINALS[w] then return ORDINALS[w] end
+    end
+end
 
 --- "switch to X" / "go to X": open the conversation like X; several alike: list the top 3 and wait for "first", "second" or "third".
 local function switch_to(name)
@@ -249,10 +275,12 @@ local function switch_to(name)
         return require("zulip.conversation").open(found[1])
     end
     M.choice = vim.list_slice(found, 1, 3)
-    vim.notify("zulip voice: say first, second or third:\n" .. table.concat(vim.tbl_map(function(r)
-        return r.name
-    end, M.choice), "\n"))
-    voice.earcon("ready")
+    M.choice_until = vim.uv.now() + CHOICE_MS
+    local spoken = {}
+    for i, r in ipairs(M.choice) do spoken[#spoken + 1] = ("%d, %s"):format(i, (r.name:gsub(">", ""):gsub("_", " "))) end
+    vim.notify("zulip voice: say the number:\n" .. table.concat(spoken, "\n"))
+    voice.log("voice control: asking to choose: %s", table.concat(spoken, "; "))
+    voice.say("Which one? " .. table.concat(spoken, ". ") .. ".")
 end
 
 --- `{ unit, delta }` when the whole utterance is a navigation command, else `nil`.
@@ -282,7 +310,12 @@ local function open(rest)
         return switch_to(target)
     end
     local ctx = M.ctx
-    local reply = { ctx = ctx, buf = ctx.compose(), base = "", text = "", paused = player.run ~= nil and not player.run.paused }
+    local from_win = vim.api.nvim_get_current_win()
+    local had_compose = false
+    for _, w in ipairs(vim.api.nvim_list_wins()) do
+        if vim.b[vim.api.nvim_win_get_buf(w)].zulip_conversation then had_compose = true end
+    end
+    local reply = { ctx = ctx, buf = ctx.compose(), base = "", text = "", paused = player.run ~= nil and not player.run.paused, from_win = from_win, had_compose = had_compose }
     if vim.api.nvim_buf_is_valid(reply.buf) then
         reply.base = vim.trim(table.concat(vim.api.nvim_buf_get_lines(reply.buf, 0, -1, false), "\n"))
     end
@@ -352,6 +385,7 @@ local function cancel_reply(reply)
     voice.earcon("cancel")
     voice.log("voice control: reply discarded, compose buffer back to %q", reply.base)
     vim.notify("zulip voice: reply cancelled, back to standby")
+    close_box(reply)
     resume(reply)
     player.paint()
 end
@@ -556,15 +590,26 @@ function M.heard(text)
     if not M.on or voice.session then
         return
     end
-    if M.choice then
-        local n = ORDINALS[normalize(text):match("^(%w+)")]
-        local choice = M.choice
+    if M.choice and vim.uv.now() > (M.choice_until or 0) then
         M.choice = nil
+    end
+    if M.choice then
+        local n = M.choice_answer(text)
         voice.log("voice control: choice %q -> %s", text, tostring(n))
-        if n and choice[n] then
+        if n and M.choice[n] then
+            local pick = M.choice[n]
+            M.choice = nil
             voice.earcon("done")
-            return require("zulip.conversation").open(choice[n])
+            return require("zulip.conversation").open(pick)
         end
+        if M.ends_with_cancel(text) or normalize(text):match("^(no|cancel|never mind|none)") then
+            M.choice = nil
+            voice.earcon("cancel")
+            return
+        end
+        -- anything else (noise, the command word) keeps the question open until it times out
+        if not M.after_start_word(text) then return end
+        M.choice = nil
     end
     -- 🧑 "We are still not at feature parity ... Do it": command mode (command word, then commands) and the cancel word, as in the web app
     -- 🧑 "enter command mode in the middle of the recognition in input mode, which should never happen": once input mode is open,
