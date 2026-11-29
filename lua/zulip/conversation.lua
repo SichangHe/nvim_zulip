@@ -384,8 +384,9 @@ local function send(buf)
     M.last_sent[conversation.key] = { content = content, at_ms = vim.uv.now() }
     vim.b[buf].zulip_sending = true
     local params = conversation.stream_id
-            and { type = "stream", to = conversation.stream_id, topic = conversation.topic, content = content }
-        or { type = "direct", to = conversation.user_ids, content = content }
+            and { type = "stream", to = conversation.stream_id, topic = conversation.topic, content = content, read_by_sender = true }
+        or { type = "direct", to = conversation.user_ids, content = content, read_by_sender = true }
+    -- read_by_sender: a message posted through the API is otherwise unread for its own sender, which kept threads unread in the web app (633 such messages, 2026-11-29)
     api.request("POST", "/messages", params, function(err, _, offline)
         if not valid(buf) then
             return
