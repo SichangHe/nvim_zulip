@@ -405,15 +405,18 @@ end
 --- Open the first other conversation in the list with unread messages (voice "next agent", key `gvn`).
 function M.next_unread()
     local current = require("zulip.conversation").current
+    -- 🧑 "It should switch to the top of the list ... not the one after the agent on the list ... the next highest priority thing":
+    -- the first row of the sidebar (unread urgent, unread, then by priority) that is not the current conversation
     local row = vim.iter(require("zulip.sidebar").rows):find(function(r)
-        return r.n_unread > 0 and not (current and r.key == current.key)
+        return not (current and r.key == current.key)
     end)
     if row then
         voice.earcon("done")
+        if (row.n_unread or 0) == 0 then vim.notify("zulip voice: nothing unread elsewhere; top of the list") end
         return require("zulip.conversation").open(row)
     end
     voice.earcon("error")
-    vim.notify("zulip voice: no other conversation has unread messages")
+    vim.notify("zulip voice: no other conversation")
 end
 
 --- Run command-mode commands (the web app's grammar); returns true when something was understood.

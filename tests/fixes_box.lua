@@ -64,5 +64,18 @@ do
     check("urgent when nothing else", names("only here"), { "urgent > only_here" })
 end
 
+-- 🧑 "It should switch to the top of the list ... not the one after the agent on the list"
+do
+    local sidebar, conv = require("zulip.sidebar"), require("zulip.conversation")
+    local opened
+    local real_open, real_rows, real_current = conv.open, sidebar.rows, conv.current
+    conv.open = function(row) opened = row.key end
+    sidebar.rows = { { key = "top", n_unread = 0 }, { key = "cur", n_unread = 0 }, { key = "after", n_unread = 2 } }
+    conv.current = { key = "cur" }
+    hf.next_unread()
+    check("switch next goes to the top of the list", opened, "top")
+    conv.open, sidebar.rows, conv.current = real_open, real_rows, real_current
+end
+
 print(failures == 0 and "fixes_box ok" or ("fixes_box: " .. failures .. " failure(s)"))
 vim.cmd(failures == 0 and "qa!" or "cq!")
