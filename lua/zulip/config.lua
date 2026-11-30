@@ -2,6 +2,8 @@
 return {
     --- File with the account's `email`, `key` and `site`, as downloaded from Zulip.
     zuliprc = "~/.zuliprc",
+    --- Self-update (lua/zulip/update.lua): fast-forward to origin/main when its CI passed; the new code runs after a restart. `:ZulipUpdate` checks now.
+    update = { auto = true, check_hours = 3 },
     --- Desktop notifications (osascript on macOS, notify-send elsewhere) for new messages from others in these channels.
     notify = { enabled = true, channels = { "urgent" } },
     --- Delay in milliseconds before a failed sidebar or conversation load is retried (event reconnects follow the voice core's backoff).
