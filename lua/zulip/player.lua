@@ -609,6 +609,7 @@ function feed(run, tag, a, b)
         highlight(run, true)
     end
     if run.state == "idle" then
+        if M.last[run.key] then M.last[run.key].done = true end   -- read to its end: nothing to resume in this conversation
         return finish(run)
     elseif req == 1 then
         return load(run, gen)

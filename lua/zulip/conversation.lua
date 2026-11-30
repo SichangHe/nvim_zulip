@@ -182,6 +182,22 @@ local function speak(buf, conversation)
     read_from(buf, conversation, at.id, 0)
 end
 
+--- Continue the reading of `conversation` (buffer `buf`) where it stopped (`player.last`), if it stopped before the end. Returns whether it started.
+function M.resume_reading(buf, conversation)
+    local last = player.last[conversation.key]
+    local shown = M.shown[buf]
+    if not last or last.done or not shown or player.run or voice.session then
+        return false
+    end
+    local from = vim.tbl_filter(function(m) return m.id >= last.id and m.sender_id ~= api.account.user_id end, shown.messages)
+    if #from == 0 or from[1].id ~= last.id then
+        return false
+    end
+    voice.log("player: resuming %s at message %d chunk %d", conversation.key, last.id, last.idx)
+    player.read(buf, conversation.key, from, last.idx, function(id) mark_upto(buf, id) end)
+    return true
+end
+
 --- Move `delta` (+1 or -1) by `unit` (`chunk` or `message`). While reading that moves the reading;
 --- otherwise it starts reading: previous replays the last chunk or message heard, next starts after it;
 --- with nothing heard it starts from the cursor message (its last chunk for previous chunk).
@@ -311,11 +327,17 @@ function M.load(conversation)
             local others = vim.tbl_filter(function(message)
                 return message.sender_id ~= api.account.user_id
             end, messages)
-            player.autoplay(buf, conversation.key, vim.tbl_filter(function(message)
+            local unread_others = vim.tbl_filter(function(message)
                 return unread_set[message.id]
-            end, others), function(id)
+            end, others)
+            player.autoplay(buf, conversation.key, unread_others, function(id)
                 mark_upto(buf, id)
             end)
+            -- 🧑 "When I switched to a previous channel or thread, it did not resume playing": a reading cut off by switching away continues where it stopped
+            if #unread_others == 0 and M.resume_on_load[conversation.key] and config.voice.autoplay and not player.run and M.current and M.current.key == conversation.key then
+                M.resume_reading(buf, conversation)
+            end
+            M.resume_on_load[conversation.key] = nil
             if before then
                 M.switch_to(buf, vim.tbl_filter(function(message)
                     return message.id > newest_before
@@ -674,9 +696,11 @@ end
 --- The conversation open now and the one before it (voice "switch back").
 M.current, M.previous = nil, nil
 
+M.resume_on_load = {}   -- conversation key -> the next load (from an open) may continue a reading cut off there
 function M.open(conversation)
     if M.current and M.current.key ~= conversation.key then
         M.previous = M.current
+        M.resume_on_load[conversation.key] = true
     end
     M.current = conversation
     local buf = M.bufs[conversation.key]

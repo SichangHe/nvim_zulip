@@ -452,6 +452,10 @@ local function run_commands(words)
         elseif c.kind == "play" then
             if player.run and player.run.paused then
                 player.toggle_pause()
+            elseif not player.run then   -- nothing loaded (e.g. after a switch): continue this conversation's reading where it stopped
+                local conv = require("zulip.conversation")
+                local cur = conv.current
+                if cur and conv.bufs[cur.key] then conv.resume_reading(conv.bufs[cur.key], cur) end
             end
             said[#said + 1] = "playing"
         elseif c.kind == "switch" then
