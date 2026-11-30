@@ -335,7 +335,12 @@ function M.load(conversation)
             end)
             -- 🧑 "When I switched to a previous channel or thread, it did not resume playing": a reading cut off by switching away continues where it stopped
             if #unread_others == 0 and M.resume_on_load[conversation.key] and config.voice.autoplay and not player.run and M.current and M.current.key == conversation.key then
-                M.resume_reading(buf, conversation)
+                -- 🧑 "after I've just switched agent, [I need to know] whether I'm expecting something to play or not": nothing to play -> the end-of-queue sound
+                if not M.resume_reading(buf, conversation) then
+                    voice.earcon("nothing")
+                    voice.log("conversation: switched to %s: nothing to play", conversation.key)
+                    vim.notify("zulip: nothing new to play here")
+                end
             end
             M.resume_on_load[conversation.key] = nil
             if before then
