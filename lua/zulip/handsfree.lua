@@ -407,8 +407,12 @@ function M.next_unread()
     local current = require("zulip.conversation").current
     -- 🧑 "It should switch to the top of the list ... not the one after the agent on the list ... the next highest priority thing":
     -- the first row of the sidebar (unread urgent, unread, then by priority) that is not the current conversation
+    -- an urgent-channel copy of the current thread redirects back to it (log 2026-11-30 11:57: "switch next" stayed put three times): skip it too
+    local urgent = config.notify.channels
     local row = vim.iter(require("zulip.sidebar").rows):find(function(r)
-        return not (current and r.key == current.key)
+        if current and r.key == current.key then return false end
+        if current and r.topic and current.topic and r.topic:lower() == current.topic:lower() and vim.tbl_contains(urgent, r.channel) then return false end
+        return true
     end)
     if row then
         voice.earcon("done")

@@ -74,6 +74,10 @@ do
     conv.current = { key = "cur" }
     hf.next_unread()
     check("switch next goes to the top of the list", opened, "top")
+    sidebar.rows = { { key = "u/cur", channel = "urgent", topic = "cur", n_unread = 1 }, { key = "cur", channel = "AMH", topic = "cur" }, { key = "b", channel = "AMH", topic = "b" } }
+    conv.current = { key = "cur", channel = "AMH", topic = "cur" }
+    hf.next_unread()
+    check("switch next skips the urgent copy of the current thread", opened, "b")
     conv.open, sidebar.rows, conv.current = real_open, real_rows, real_current
 end
 
