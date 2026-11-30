@@ -158,4 +158,16 @@ do -- 🧑 URGENT "I presume I'm sending messages to the wrong agents": after sw
     hf.on = false
 end
 
+do -- 🧑 "make the urgent channels just redirect the human to the real channels"
+    local sidebar = require("zulip.sidebar")
+    local real_rows = sidebar.rows
+    local amh = { key = "1/x", name = "AMH > x", channel = "AMH", stream_id = 1, topic = "x" }
+    sidebar.rows = { amh }
+    conv_messages = { message(1, 2, "Hi.") }
+    conv.open({ key = "9/x", name = "urgent > x", channel = "urgent", stream_id = 9, topic = "x" })
+    flush()
+    check("urgent thread opens the AMH thread", conv.current.key, "1/x")
+    sidebar.rows = real_rows
+end
+
 os.exit(failures == 0 and 0 or 1)
