@@ -140,4 +140,22 @@ do -- 🧑 "When I switched to a previous channel or thread, it did not resume p
     check("buffer still valid", vim.api.nvim_buf_is_valid(b), true)
 end
 
+do -- 🧑 URGENT "I presume I'm sending messages to the wrong agents": after switching back to an existing buffer, voice replies must go to that conversation
+    local hf = require("zulip.handsfree")
+    conv_messages = { message(1, 2, "Hello.") }
+    conv.bufs, conv.shown = {}, {}
+    vim.cmd("silent! %bwipeout!")
+    local A = { key = "1/a", name = "c > a", stream_id = 1, topic = "a" }
+    local B = { key = "1/b", name = "c > b", stream_id = 1, topic = "b" }
+    hf.on = true
+    conv.open(A); flush()
+    hf.ctx = conv.ctxs[A.key]
+    conv.open(B); flush()
+    conv.open(A); flush()
+    check("hands-free context follows the open conversation", hf.ctx == conv.ctxs[A.key], true)
+    local buf = hf.ctx.compose()
+    check("its compose buffer is that conversation's", vim.b[buf].zulip_conversation and vim.b[buf].zulip_conversation.key, A.key)
+    hf.on = false
+end
+
 os.exit(failures == 0 and 0 or 1)

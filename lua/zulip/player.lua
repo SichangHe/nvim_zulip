@@ -660,6 +660,11 @@ function M.autoplay(buf, key, messages, mark)
     if not config.voice.autoplay or voice.session or require("zulip.handsfree").reply then
         return
     end
+    -- 🧑 "It plays back other agents' messages while I am seeing a different thread": only the conversation open now autoplays
+    local current = require("zulip.conversation").current
+    if not current or current.key ~= key then
+        return
+    end
     local fresh = vim.tbl_filter(function(message)
         return not queued[message.id]
     end, messages)

@@ -696,6 +696,7 @@ end
 --- The conversation open now and the one before it (voice "switch back").
 M.current, M.previous = nil, nil
 
+M.ctxs = {}   -- conversation key -> its hands-free context (compose buffer, stepping)
 M.resume_on_load = {}   -- conversation key -> the next load (from an open) may continue a reading cut off there
 function M.open(conversation)
     if M.current and M.current.key ~= conversation.key then
@@ -703,6 +704,12 @@ function M.open(conversation)
         M.resume_on_load[conversation.key] = true
     end
     M.current = conversation
+    -- 🧑 URGENT "I presume I'm sending messages to the wrong agents too": the hands-free context was set only when a conversation's buffer was
+    -- first made, so after switching back to an existing buffer, voice replies went to the conversation opened last for the first time.
+    -- It follows every open now.
+    if M.ctxs[conversation.key] and require("zulip.handsfree").on then
+        require("zulip.handsfree").ctx = M.ctxs[conversation.key]
+    end
     local buf = M.bufs[conversation.key]
     if not valid(buf) then
         buf = vim.api.nvim_create_buf(true, true)
@@ -722,7 +729,8 @@ function M.open(conversation)
         vim.keymap.set("n", "p", viz.toggle, { buffer = buf, desc = "Show or hide previews" })
         vim.keymap.set("n", "gx", viz.open, { buffer = buf, desc = "Open the upload on this line" })
         local keys = config.voice.keys
-        local handsfree_ctx = {
+        local handsfree_ctx
+        handsfree_ctx = {
             step = function(unit, delta)
                 step(buf, conversation, unit, delta)
             end,
@@ -731,6 +739,7 @@ function M.open(conversation)
                 return M.composes[conversation.key]
             end,
         }
+        M.ctxs[conversation.key] = handsfree_ctx
         -- Frequent actions are single keys; rare ones sit behind `prefix`.
         local actions = {
             { keys.play, "play from the message under the cursor, or pause and resume", function()
