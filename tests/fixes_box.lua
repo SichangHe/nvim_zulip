@@ -77,5 +77,16 @@ do
     conv.open, sidebar.rows, conv.current = real_open, real_rows, real_current
 end
 
+-- 🧑 "I think I should talk to Stock Loss Swap, but there's no such thread on my side": open tasks quiet for days still get a row
+do
+    local sidebar, v = require("zulip.sidebar"), require("zulip.voice")
+    local real = v.priorities
+    v.priorities = { stock_loss_swap = 3, busy = 1 }
+    local list = { { key = "7/busy", topic = "busy", n_unread = 0 } }
+    sidebar.add_open_tasks(list, { { name = "AMH", stream_id = 7 } })
+    check("quiet open task gets a row", vim.tbl_map(function(c) return c.key end, list), { "7/busy", "7/stock_loss_swap" })
+    v.priorities = real
+end
+
 print(failures == 0 and "fixes_box ok" or ("fixes_box: " .. failures .. " failure(s)"))
 vim.cmd(failures == 0 and "qa!" or "cq!")

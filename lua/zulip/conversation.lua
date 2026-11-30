@@ -386,7 +386,7 @@ end
 function M.reload_changed(conversations)
     for _, conversation in ipairs(conversations) do
         local buf = M.bufs[conversation.key]
-        if valid(buf) and #vim.fn.win_findbuf(buf) > 0 and vim.b[buf].zulip_newest_id ~= conversation.newest_id then
+        if valid(buf) and conversation.newest_id and #vim.fn.win_findbuf(buf) > 0 and vim.b[buf].zulip_newest_id ~= conversation.newest_id then
             M.load(conversation)
         end
     end
