@@ -54,5 +54,15 @@ do
     player.hold, player.release, player.run, hf.command_until = real_hold, real_release, nil, nil
 end
 
+-- 🧑 "If I say switch to paper writeup, it shouldn't give me the option of urgent paper writeup"
+do
+    local switch = require("zulip.switch")
+    local rows = { { name = "AMH > paper_writeup", topic = "paper_writeup" }, { name = "urgent > paper_writeup", topic = "paper_writeup" }, { name = "urgent > only_here", topic = "only_here" } }
+    local names = function(q) return vim.tbl_map(function(r) return r.name end, switch.matches(q, rows)) end
+    check("no urgent copy unless said", names("paper writeup"), { "AMH > paper_writeup" })
+    check("urgent when said", vim.tbl_contains(names("urgent paper writeup"), "urgent > paper_writeup"), true)
+    check("urgent when nothing else", names("only here"), { "urgent > only_here" })
+end
+
 print(failures == 0 and "fixes_box ok" or ("fixes_box: " .. failures .. " failure(s)"))
 vim.cmd(failures == 0 and "qa!" or "cq!")

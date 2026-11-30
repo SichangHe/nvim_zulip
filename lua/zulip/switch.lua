@@ -50,6 +50,9 @@ function M.matches(query, rows)
     local found = {}
     for i, row in ipairs(rows) do
         local s = score(query, row.topic or row.name)
+        if not s and row.name and row.topic then   -- "urgent paper writeup": the channel is part of what was said
+            s = score(query, (row.name:gsub("%s*>%s*", " ")))
+        end
         if s then
             found[#found + 1] = { row = row, exact = s == 0, order = i }
         end
@@ -64,6 +67,13 @@ function M.matches(query, rows)
         end
         return a.order < b.order
     end)
+    -- 🧑 "If I say switch to paper writeup, it shouldn't give me the option of urgent paper writeup, because otherwise I would just say urgent paper":
+    -- a row of the urgent channel is a candidate only when "urgent" was said, or when nothing else matches
+    local is_urgent = function(row) return (row.name or ""):lower():match("^urgent") ~= nil end
+    if not query:lower():find("urgent", 1, true) and not query:find("紧急", 1, true) then
+        local others = vim.tbl_filter(function(item) return not is_urgent(item.row) end, found)
+        if #others > 0 then found = others end
+    end
     return vim.tbl_map(function(item)
         return item.row
     end, found)
