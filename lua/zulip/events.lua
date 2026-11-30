@@ -29,6 +29,13 @@ function M.stop(name)
     release(session.queue_id)
 end
 
+--- Cancel every queue.
+function M.stop_all()
+    for name in pairs(vim.deepcopy(sessions)) do
+        M.stop(name)
+    end
+end
+
 -- 🧑 "Can it be push-based"
 --- Register before refreshing so messages arriving during the snapshot remain queued.
 --- `opts` optionally has `name`, `event_types`, `narrow` and `on_error(err)` of the queue; `on_change(events)` gets the

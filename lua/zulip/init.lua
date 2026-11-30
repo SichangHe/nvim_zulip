@@ -4,13 +4,26 @@ local config = require("zulip.config")
 local M = {}
 
 --- Merge `opts` into the options, then define the command and mappings.
+--- The options `setup` got, which a reload passes again.
+M.opts = nil
+
 function M.setup(opts)
+    M.opts = opts or {}
+    require("zulip.reload")   -- loaded now, so it matches the code running
     for key, value in pairs(vim.tbl_deep_extend("force", config, opts or {})) do
         config[key] = value
     end
     local toggle = require("zulip.sidebar").toggle
     vim.api.nvim_create_user_command("Zulip", toggle, {})
     require("zulip.state").apply(opts)
+    -- the group is cleared here so that setting up again (a reload) leaves one of each
+    vim.api.nvim_create_autocmd("VimLeavePre", {
+        group = vim.api.nvim_create_augroup("zulip", { clear = true }),
+        callback = function()
+            require("zulip.events").stop_all()
+            require("zulip.local_tts").stop()
+        end,
+    })
     require("zulip.notify").start()
     require("zulip.update").start()
     -- speech on the Mac by default when mac-stt / mac-tts are installed and no `via` is set

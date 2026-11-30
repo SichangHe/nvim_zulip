@@ -76,7 +76,7 @@ M.entering = {}
 --- Without this, switching to them later (:b, <C-^>, a picker) left the cursor at the top.
 M.unplaced = {}
 
-local function span_at(spans, row)
+function M.span_at(spans, row)
     local found
     for _, span in ipairs(spans) do
         if span.first <= row then
@@ -175,7 +175,7 @@ end
 --- Read aloud from the message under the cursor of `buf`.
 local function speak(buf, conversation)
     local shown = M.shown[buf]
-    local at = shown and span_at(shown.spans, vim.api.nvim_win_get_cursor(0)[1])
+    local at = shown and M.span_at(shown.spans, vim.api.nvim_win_get_cursor(0)[1])
     if not at then
         return fail("no message here")
     end
@@ -206,7 +206,7 @@ local function step(buf, conversation, unit, delta)
         return unit == "chunk" and player.step_chunk(delta) or player.step_message(delta)
     end
     local shown = M.shown[buf]
-    local at = shown and span_at(shown.spans, vim.api.nvim_win_get_cursor(0)[1])
+    local at = shown and M.span_at(shown.spans, vim.api.nvim_win_get_cursor(0)[1])
     local last = player.last[conversation.key]
     if not at then
         return fail("no message here")
@@ -298,7 +298,7 @@ function M.load(conversation)
                     goto continue
                 end
                 local view = vim.api.nvim_win_call(win, vim.fn.winsaveview)
-                local at, top = span_at(before.spans, view.lnum), span_at(before.spans, view.topline)
+                local at, top = M.span_at(before.spans, view.lnum), M.span_at(before.spans, view.topline)
                 views[win] = { view = view, at = at, top = top }
                 ::continue::
             end
@@ -564,6 +564,14 @@ function M.outbox_start()
         outbox_timer:start(15000, 15000, vim.schedule_wrap(M.outbox_flush))
     end
 end
+--- Stop the outbox timer (a reload); `outbox_start` arms it again.
+function M.shutdown()
+    if outbox_timer then
+        outbox_timer:stop()
+        outbox_timer:close()
+        outbox_timer = nil
+    end
+end
 --- How many messages wait in the outbox.
 function M.outbox_count()
     return #outbox_read()
@@ -732,6 +740,7 @@ function M.open(conversation)
         vim.api.nvim_buf_set_name(buf, "zulip://" .. conversation.key .. " " .. conversation.name)
         vim.bo[buf].filetype = "markdown"
         vim.bo[buf].modifiable = false
+        vim.b[buf].zulip_conversation = conversation
         vim.keymap.set("n", "<CR>", function()
             M.compose(conversation)
         end, { buffer = buf, desc = "Write a reply" })
@@ -851,8 +860,8 @@ function M.open(conversation)
                     M.left[conversation.key] = {
                         lnum = view.lnum,
                         topline = view.topline,
-                        at = span_at(shown.spans, view.lnum),
-                        top = span_at(shown.spans, view.topline),
+                        at = M.span_at(shown.spans, view.lnum),
+                        top = M.span_at(shown.spans, view.topline),
                     }
                 end
             end,

@@ -819,6 +819,21 @@ function M.label()
     return "voice control: standby (say " .. config.voice.start_word .. " or " .. config.voice.command_word .. ")"
 end
 
+--- Stop the timers and mark voice control off without saving (a reload; `voice.shutdown` stops the listener); `M.toggle` starts it again.
+function M.shutdown()
+    M.stop_pulse()
+    if M.command_timer then
+        M.command_timer:stop()
+        M.command_timer:close()
+        M.command_timer = nil
+    end
+    if M.reply then
+        cancel_timer(M.reply)
+        M.reply = nil
+    end
+    M.on, M.command_until = false, nil
+end
+
 --- Turn the listener on or off; `ctx.compose()` returns the compose buffer of the conversation.
 function M.toggle(ctx)
     if M.on then

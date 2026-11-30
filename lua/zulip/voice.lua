@@ -1161,6 +1161,17 @@ function M.busy()
     return l ~= nil and (#l.piece > 0 or l.n_sent > l.n_done)
 end
 
+--- Stop the listener, dictation and relay timer (a reload).
+function M.shutdown()
+    M.stop_dictation()
+    M.unlisten()
+    if M.watching then
+        M.watching:stop()
+        M.watching:close()
+        M.watching = nil
+    end
+end
+
 --- Stop the hands-free listener.
 function M.unlisten()
     if M.listener and not M.listener.stopped then

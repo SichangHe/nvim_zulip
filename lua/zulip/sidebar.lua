@@ -297,6 +297,6 @@ function M.toggle()
     end)
 end
 
-vim.api.nvim_create_autocmd("VimLeavePre", { callback = stop })
+M.stop = stop
 
 return M

@@ -1,8 +1,8 @@
 --- Self-update, like the web app: 🧑 "One thing that's very nice about the web app is that it can update itself ... Can we have some of that in
 --- the Neovim app too? And it also needs to not introduce any bugs."
 --- Every `config.update.check_hours` (and at start): fetch origin/main; if it is ahead, the checkout is clean and the new commit passed CI
---- (GitHub check runs of the `test` workflow, all successful), fast-forward to it, refresh the voice core, and say so. The new code runs after a
---- restart (`:restart` where Neovim has it); nothing changes under a running session. A failing, pending or missing CI result is never taken.
+--- (GitHub check runs of the `test` workflow, all successful), fast-forward to it, refresh the voice core, and say so. The new code is loaded in place
+--- when idle (`zulip.reload`); only a changed voice core, or a failed reload, needs a restart (`:restart` where Neovim has it). A failing, pending or missing CI result is never taken.
 local config = require("zulip.config")
 local M = {}
 
@@ -55,10 +55,22 @@ function M.check(manual)
                             M.pending = remote
                             git({ "diff", "--name-only", head, remote }, function(_, files)
                             local core_err = files:find("lua/zulip/core.lua", 1, true) and require("zulip.core").download() or nil   -- a new voice core ABI
-                            local msg = ("nvim_zulip updated %s -> %s%s; restart Neovim to use it%s"):format(head:sub(1, 7), remote:sub(1, 7),
-                                core_err and (" (voice core download failed: " .. core_err .. ")") or "", vim.fn.exists(":restart") == 2 and " (:restart)" or "")
+                            local reload = package.loaded["zulip.reload"]
+                            -- 🧑 "The same should be true for Neovim plugin." (live reload): load the new code in place; a changed voice core (a loaded C library cannot be replaced) needs a restart
+                            local in_place = reload and (package.loaded["zulip"] or {}).opts and not core_err and not files:find("lua/zulip/core.lua", 1, true)
+                            local msg = ("nvim_zulip updated %s -> %s%s; %s"):format(head:sub(1, 7), remote:sub(1, 7),
+                                core_err and (" (voice core download failed: " .. core_err .. ")") or "",
+                                in_place and "reloading when idle" or ("restart Neovim to use it" .. (vim.fn.exists(":restart") == 2 and " (:restart)" or "")))
                             log("%s", msg)
                             vim.notify("zulip: " .. msg)
+                            if in_place then
+                                reload.when_idle(function(err)
+                                    if not err then M.pending = nil end
+                                    local done = err and ("reload failed (" .. err .. "); still running the old code, restart Neovim to use " .. remote:sub(1, 7)) or ("reloaded " .. remote:sub(1, 7))
+                                    log("%s", done)
+                                    vim.notify("zulip: " .. done, err and vim.log.levels.WARN or vim.log.levels.INFO)
+                                end)
+                            end
                             end)
                         end)
                     end)
@@ -69,6 +81,14 @@ function M.check(manual)
 end
 
 local timer
+--- Stop the periodic check (a reload).
+function M.stop()
+    if timer then
+        timer:stop()
+        timer:close()
+        timer = nil
+    end
+end
 function M.start()
     vim.api.nvim_create_user_command("ZulipUpdate", function() M.check(true) end, { desc = "Update nvim_zulip now (only to a version whose tests passed)" })
     if not config.update.auto then return end

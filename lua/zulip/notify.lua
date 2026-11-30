@@ -38,11 +38,6 @@ function M.start()
     if not config.notify.enabled or vim.fn.filereadable(vim.fn.expand(config.zuliprc)) == 0 then
         return
     end
-    vim.api.nvim_create_autocmd("VimLeavePre", {
-        callback = function()
-            require("zulip.events").stop("notify")
-        end,
-    })
     local api = require("zulip.api")
     require("zulip.events").start(function(events)
         for _, event in ipairs(events or {}) do

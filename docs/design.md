@@ -65,6 +65,14 @@ modules in `lua/zulip/`
         - refused by the server: the compose buffer stays with the error; a queued one is dropped with the error
         - a library that cannot be loaded is reported; the compose buffer stays
     - `render` prepends the server address to links starting `](/`, so Neovim can open them
+- `update`: every `update.check_hours` fast-forwards to origin/main when its CI passed, then calls `reload.when_idle`
+    - a changed `core.lua` or a failed reload leaves the new code for the next restart
+- `reload`: loads new code in place when idle (no playback, dictation, open hands-free reply, unsent compose text; else retries every 30 s)
+    - snapshot: setup options, sidebar and conversation windows with cursors (as `conversation.left`), current and previous conversation, hands-free, autoplay, follow
+    - teardown: each module's stop (timers, listener, processes, queues), then every zulip buffer is wiped (their keymaps and autocmds bind old closures); windows keep a blank buffer
+    - unload `zulip.*` except `core`, `setup` again, reopen windows with `conversation.open` (hands-free comes back through `state.handsfree` on the current buffer)
+    - failure: tear down the partial new modules, put the old ones back in `package.loaded`, set them up again, report
+    - the running `reload` is the old code: it relies only on `setup`, `toggle`, `open`, `package.loaded`
 - `viz`: previews under upload links via snacks.nvim image placements
     - `uploads`: matches `/user_uploads/...` links, relative or with the server address
     - downloads once into `stdpath("cache")/zulip`; PDFs become `FILE.png`, first page by `pdftoppm`, skipped without it
@@ -73,6 +81,7 @@ modules in `lua/zulip/`
 
 tests
 - `tests/events.lua`: real curl requests to a local HTTP fixture; heartbeat, message, read flags, cursor, in-flight snapshot event, expired queue, hide, late registration
+- `tests/reload.lua`: reload to a copied newer version (one timer of each kind, keymaps call new code, state restored, busy waits) and a failing one (old code works)
 - `tests/voice.lua`: live voice service round trips
 - `tests/run.lua`: pure checks, outbox offline and lost-answer cases (no second post), then sidebar, open, compose, send, quote against the live server
     - sends to the account itself; `mark_read = false` so a bot account's flags stay untouched
