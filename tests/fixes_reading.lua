@@ -164,9 +164,17 @@ do -- 🧑 "make the urgent channels just redirect the human to the real channel
     local amh = { key = "1/x", name = "AMH > x", channel = "AMH", stream_id = 1, topic = "x" }
     sidebar.rows = { amh }
     conv_messages = { message(1, 2, "Hi.") }
+    local marked
+    local real_request = api.request
+    api.request = function(method, path, params, cb)
+        if path == "/messages/flags/narrow" then marked = params.narrow[2].operand end
+        return real_request(method, path, params, cb)
+    end
     conv.open({ key = "9/x", name = "urgent > x", channel = "urgent", stream_id = 9, topic = "x" })
     flush()
+    api.request = real_request
     check("urgent thread opens the AMH thread", conv.current.key, "1/x")
+    check("the urgent thread is marked read, so it does not redirect again", marked, "x")
     sidebar.rows = real_rows
 end
 

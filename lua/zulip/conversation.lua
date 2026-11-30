@@ -719,6 +719,15 @@ function M.open(conversation)
         end)
         if real then
             voice.log("conversation: urgent thread %s redirected to %s", conversation.name, real.name)
+            -- 🧑 "correctly mark that redirection as already being read, which would make it so that it does not redirect again": the urgent thread counts as read
+            if config.mark_read and conversation.stream_id then
+                api.request("POST", "/messages/flags/narrow", { anchor = "newest", num_before = 1000, num_after = 0, op = "add", flag = "read",
+                    narrow = { { operator = "channel", operand = conversation.stream_id }, { operator = "topic", operand = conversation.topic } } }, function(err)
+                    if err then voice.log("conversation: marking %s read failed: %s", conversation.name, err) end
+                    vim.schedule(function() pcall(require("zulip.sidebar").refresh) end)
+                end)
+                conversation.n_unread = 0
+            end
             conversation = real
         end
     end
