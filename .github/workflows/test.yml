@@ -10,6 +10,7 @@ jobs:
         with:
           neovim: true
           version: stable
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg   # tests/fake/mac-tts makes its WAVs with ffmpeg
       - name: tests
         # run.lua ("conversations", "saved settings load") and stream.lua ("dip handled", "text kept") have known failures, tracked separately
         run: |
