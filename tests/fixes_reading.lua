@@ -72,7 +72,8 @@ do -- 🧑 "move to the end of each chunk as soon as that chunk has played": the
     player.read(buf, C.key, { conv_messages[1] }, 1, function() end)
     local row = vim.fn.search("First paragraph here.", "nw")
     local cursor = vim.api.nvim_win_get_cursor(0)
-    check("cursor at the end of the chunk before the one being read", cursor, { row, #"First paragraph here." - 1 })
+    -- 🧑 "it still does not move the cursor according to where the readback is at": the cursor is at the start of the chunk being read
+    check("cursor at the start of the chunk being read", cursor, { vim.fn.search("Second paragraph there.", "nw"), 0 })
     player.stop()
     player.read(buf, C.key, { conv_messages[1] }, 0, function() end)
     check("cursor at the start of the message for its first chunk", vim.api.nvim_win_get_cursor(0)[1], row)

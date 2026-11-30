@@ -295,19 +295,17 @@ local function highlight(run, follow)
     end
     -- 🧑 "the web app is able to highlight only the sentence being spoken": the chunk's words are found in the block's lines; the whole block if they cannot be
     local range = M.chunk_range(vim.api.nvim_buf_get_lines(run.buf, first - 1, last, false), item, run.idx, run.sentence_for == run.idx and run.sentence or 1)
+    local col = 0
     if range then
         vim.api.nvim_buf_set_extmark(run.buf, ns, first - 1 + range[1], range[2], { end_row = first - 1 + range[3], end_col = range[4], hl_group = "ZulipReading" })
-        first = first + range[1]
+        first, col = first + range[1], range[2]
     else
         vim.api.nvim_buf_set_extmark(run.buf, ns, first - 1, 0, { end_row = last, end_col = 0, hl_group = "ZulipReading", hl_eol = true })
     end
-    if follow then
-        if run.idx > 0 then
-            -- 🧑 "move to the end of each chunk as soon as that chunk has played"
-            cursor_to_end_of(run, item, run.idx - 1)
-        else
-            move_cursor(run, first, 0)
-        end
+    -- 🧑 "it still does not move the cursor according to where the readback is at": with following, the cursor sits at the start of the sentence
+    -- being read, moving with it (the view centred there); when a chunk ends, `feed` puts it at that chunk's end
+    if follow and run.following then
+        move_cursor(run, first, col)
     end
 end
 
@@ -566,7 +564,7 @@ local function tick(run)
         local sentence = M.sentence_at(p.item.chunks[run.idx + 1] or "", to_ms > from_ms and (position_ms - from_ms) / (to_ms - from_ms) or 0)
         if sentence ~= run.sentence or run.sentence_for ~= run.idx then
             run.sentence, run.sentence_for = sentence, run.idx
-            highlight(run, false)
+            highlight(run, true)
         end
     end
     feed(run, TICK, p and 1 or 0)
@@ -608,7 +606,7 @@ function feed(run, tag, a, b)
         run.i, run.idx = pos_of(run, started)
         run.warned = false
         M.last[run.key] = { id = run.items[run.i].message.id, idx = run.idx }
-        highlight(run, false)
+        highlight(run, true)
     end
     if run.state == "idle" then
         return finish(run)
