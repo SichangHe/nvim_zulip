@@ -23,6 +23,7 @@ local function refresh_muted(on_change)
         if err or type(reply.subscriptions) ~= "table" then
             return
         end
+        subs_cache, subs_at = reply, vim.uv.now()
         local fresh = {}
         for _, sub in ipairs(reply.subscriptions) do
             if sub.is_muted then
@@ -36,6 +37,22 @@ local function refresh_muted(on_change)
     end)
 end
 local retry_timer
+local subs_cache, subs_at = nil, 0
+local function log(...) require("zulip.voice").log(...) end
+
+--- The subscriptions, from the last fetch when it is under 5 minutes old (mutes change rarely; `refresh_muted` rereads them):
+--- one fewer serial request in front of every refresh.
+local function with_subscriptions(on_done)
+    if subs_cache and vim.uv.now() - subs_at < 300000 then
+        return on_done(subs_cache)
+    end
+    api.request("GET", "/users/me/subscriptions", {}, function(_, subs)
+        if subs and subs.subscriptions then
+            subs_cache, subs_at = subs, vim.uv.now()
+        end
+        on_done(subs)
+    end)
+end
 
 local function stop()
     generation = generation + 1
@@ -208,7 +225,8 @@ function M.refresh()
             return fail(err)
         end
         -- 🧑 "I am seeing a lot of these voice channels in Neo Vim Zullip, and I don't like that."
-        api.request("GET", "/users/me/subscriptions", {}, function(_, subs)
+        local began = vim.uv.now()
+        with_subscriptions(function(subs)
         local narrow = {}
         for _, sub in ipairs(subs and subs.subscriptions or {}) do
             if sub.is_muted then
@@ -235,6 +253,7 @@ function M.refresh()
                 end
                 return fail(get_err)
             end
+            local fetched = vim.uv.now()
             local conversations = M.conversations(reply.messages, api.account.user_id)
             M.add_open_tasks(conversations, subs and subs.subscriptions or {})
             render(conversations)
@@ -246,6 +265,13 @@ function M.refresh()
                 conv.outbox_start()
             end
             require("zulip.conversation").reload_changed(conversations)
+            local took = vim.uv.now() - began
+            local events = require("zulip.events")
+            log("sidebar: refreshed %d conversations in %d ms (fetch %d ms)%s", #conversations, took, fetched - began,
+                events.arrived_at and (", %d ms after the last event"):format(vim.uv.now() - events.arrived_at) or "")
+            if took > 500 then
+                log("sidebar: SLOW refresh %d ms (fetch %d ms)", took, fetched - began)
+            end
             if M.pending then
                 M.pending = false
                 M.refresh()
@@ -292,7 +318,15 @@ function M.toggle()
     for option, value in pairs({ winfixwidth = true, number = false, relativenumber = false, cursorline = true, wrap = false }) do
         vim.wo[win][0][option] = value
     end
-    require("zulip.events").start(function()
+    require("zulip.events").start(function(events)
+        -- an open conversation reloads at once, in parallel with the snapshot, not after it
+        local conv = require("zulip.conversation")
+        for _, event in ipairs(events or {}) do
+            local message = event.type == "message" and event.message
+            if message then
+                conv.load_for(message)
+            end
+        end
         M.refresh()
     end)
 end

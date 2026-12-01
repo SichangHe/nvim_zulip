@@ -96,6 +96,7 @@ function M.start(on_change, opts)
         end)
     end
     local function poll(last_event_id, dont_block)
+        local polled_at = core.now()
         session.poll = api.request("GET", "/events", {
             queue_id = session.queue_id,
             last_event_id = last_event_id,
@@ -130,6 +131,17 @@ function M.start(on_change, opts)
                 end
             end
             if #changed > 0 then
+                local kinds = {}
+                for _, event in ipairs(changed) do
+                    kinds[event.type] = (kinds[event.type] or 0) + 1
+                end
+                local parts = {}
+                for kind, n in pairs(kinds) do
+                    parts[#parts + 1] = kind .. "=" .. n
+                end
+                table.sort(parts)
+                require("zulip.voice").log("events[%s]: %d arrived (%s), poll took %d ms", name, #changed, table.concat(parts, " "), core.now() - polled_at)
+                M.arrived_at = core.now()
                 on_change(changed)
             end
             feed(3, max_id)

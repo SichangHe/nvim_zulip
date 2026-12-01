@@ -9,6 +9,8 @@ local player = require("zulip.player")
 local M = {
     --- Message buffer of each conversation key.
     bufs = {},
+    --- Conversation of each buffer in `bufs`, by key.
+    convs = {},
     --- Compose buffer of each conversation key.
     composes = {},
     --- The conversation of each compose buffer, kept in Lua because the buffer variable was seen nil.
@@ -128,7 +130,9 @@ function M.mark_seen(buf, win)
         end
     end
     if #seen > 0 then
+        local began = vim.uv.now()
         api.request("POST", "/messages/flags", { messages = seen, op = "add", flag = "read" }, function(err)
+            voice.log("conversation: marked %d read in %d ms%s", #seen, vim.uv.now() - began, err and (" (failed: " .. err .. ")") or "")
             if err then
                 fail(err)
             end
@@ -150,7 +154,9 @@ local function mark_upto(buf, id)
         end
     end
     if #seen > 0 then
+        local began = vim.uv.now()
         api.request("POST", "/messages/flags", { messages = seen, op = "add", flag = "read" }, function(err)
+            voice.log("conversation: marked %d read in %d ms%s", #seen, vim.uv.now() - began, err and (" (failed: " .. err .. ")") or "")
             if err then
                 fail(err)
             end
@@ -265,12 +271,18 @@ function M.load(conversation)
         retries[buf] = nil
     end
     loading[buf] = true
+    local began = vim.uv.now()
     local narrow = conversation.stream_id
             and { { operator = "channel", operand = conversation.stream_id }, { operator = "topic", operand = conversation.topic } }
         or { { operator = "dm", operand = conversation.user_ids } }
     local params = { narrow = narrow, anchor = "newest", num_before = config.n_shown, num_after = 0, apply_markdown = false }
     api.request("GET", "/messages", params, function(err, reply)
         loading[buf] = nil
+        do
+            local took, arrived = vim.uv.now() - began, require("zulip.events").arrived_at
+            voice.log("conversation: rendered %s in %d ms%s%s", conversation.key, took,
+                arrived and (", %d ms after the last event"):format(vim.uv.now() - arrived) or "", took > 500 and " SLOW" or "")
+        end
         local entering = M.entering[buf]
         M.entering[buf] = nil
         if err then
@@ -388,6 +400,28 @@ function M.load(conversation)
             M.load(conversation)
         end
     end)
+end
+
+--- Reload the displayed conversation `message` belongs to, if any (does not wait for the sidebar's snapshot).
+function M.load_for(message)
+    local key
+    if message.type == "stream" then
+        key = message.stream_id .. "/" .. tostring(message.subject):lower()
+    elseif type(message.display_recipient) == "table" then
+        local ids = {}
+        for _, user in ipairs(message.display_recipient) do
+            ids[#ids + 1] = user.id
+        end
+        table.sort(ids)
+        key = table.concat(ids, ",")
+    end
+    local buf = key and M.bufs[key]
+    if valid(buf) and #vim.fn.win_findbuf(buf) > 0 then
+        local conversation = M.convs[key]
+        if conversation then
+            M.load(conversation)
+        end
+    end
 end
 
 --- Reload each displayed conversation whose newest message in `conversations` is not the one shown.
@@ -763,6 +797,7 @@ function M.open(conversation)
     if not valid(buf) then
         buf = vim.api.nvim_create_buf(true, true)
         M.bufs[conversation.key] = buf
+        M.convs[conversation.key] = conversation
         vim.api.nvim_buf_set_name(buf, "zulip://" .. conversation.key .. " " .. conversation.name)
         vim.bo[buf].filetype = "markdown"
         vim.bo[buf].modifiable = false

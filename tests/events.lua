@@ -24,6 +24,7 @@ local peers, polls, registrations, snapshots, deleted = {}, {}, 0, 0, 0
 local event_id, newest, read = 0, 1, false
 local held_snapshot, hold_snapshot, held_register, hold_register
 local fail_conversation = false
+local sub_calls = 0
 local function respond(peer, reply)
     if peer:is_closing() then
         return
@@ -64,6 +65,7 @@ local function route(peer, method, path)
     elseif path:match("^/api/v1/get_stream_id") then
         respond(peer, { result = "error", msg = "no voice channel here" }) -- the voice module stays offline: no second queue
     elseif path == "/api/v1/users/me/subscriptions" then
+        sub_calls = sub_calls + 1
         respond(peer, { result = "success", subscriptions = {} })
     elseif path:match("^/api/v1/messages") then
         snapshots = snapshots + 1
@@ -117,6 +119,19 @@ check("register once", registrations, 1)
 local idle_snapshots = snapshots
 event("heartbeat")
 check("heartbeat does not fetch messages", snapshots, idle_snapshots)
+do -- the subscriptions are fetched once, not per refresh; the log shows arrival and application
+    local calls = sub_calls
+    for _ = 1, 2 do
+        local snaps = snapshots
+        event("message")
+        await("refresh after event", function() return snapshots > snaps end)
+        sidebar.refresh()
+    end
+    check("subscriptions not refetched per refresh", sub_calls, calls)
+    local log = table.concat(require("zulip.voice").log_lines(), "\n")
+    check("log: event arrival", log:find("events[main]: 1 arrived (message=1), poll took", 1, true) ~= nil, true)
+    check("log: sidebar applied", log:find("sidebar: refreshed 1 conversations in", 1, true) ~= nil, true)
+end
 require("zulip.conversation").open(sidebar.rows[1])
 local conversation = require("zulip.conversation")
 local buf = conversation.bufs["7/topic"]
