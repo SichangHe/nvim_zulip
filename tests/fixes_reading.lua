@@ -178,4 +178,25 @@ do -- 🧑 "make the urgent channels just redirect the human to the real channel
     sidebar.rows = real_rows
 end
 
+do -- 🧑 "The cursor still does not move as the playback goes": a reading that autoplay starts inside a reload keeps its first cursor move (the reload's view restore undid it)
+    player.stop()
+    player.last, conv.resume_on_load = {}, {}
+    config.voice.autoplay, config.voice.follow = true, true
+    config.voice.play_cmd = { "sleep", "30" }
+    local unread = message(501, 2, "First part here.\n\nSecond part here.")
+    unread.flags = {}
+    conv_messages = {}
+    conv.bufs, conv.shown, conv.current = {}, {}, nil
+    vim.cmd("silent! %bwipeout!")
+    conv.open(C)
+    flush()
+    conv_messages = { unread }
+    conv.load(C)
+    flush()
+    vim.wait(100)
+    check("autoplay started inside a reload: cursor on the chunk being read", vim.api.nvim_win_get_cursor(0)[1], vim.fn.search("First part here.", "nw"))
+    check("and the move is logged", vim.iter(voice.log_lines()):any(function(l) return l:find("player: cursor to ", 1, true) ~= nil end), true)
+    player.stop()
+end
+
 os.exit(failures == 0 and 0 or 1)

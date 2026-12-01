@@ -379,7 +379,8 @@ function M.load(conversation)
             end
             M.mark_seen(buf, win)
         end
-        player.refollow(buf, was_following)
+        -- 🧑 "The cursor still does not move": a reading autoplay started during this reload did not exist at `was_following`, but the view restore above moved the cursor off its first chunk too
+        player.refollow(buf, was_following or player.is_following(buf))
         if pending[buf] then
             pending[buf] = nil
             M.load(conversation)

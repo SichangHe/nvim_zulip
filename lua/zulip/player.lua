@@ -244,9 +244,18 @@ end
 
 --- The cursor goes to `row`, `col` of the reading's window when following; the move is not counted as the human's.
 local function move_cursor(run, row, col)
-    local win = run.following and vim.fn.bufwinid(run.buf) or -1
-    local at = win ~= -1 and vim.api.nvim_win_get_cursor(win)
-    if win ~= -1 and (at[1] ~= row or at[2] ~= col) then
+    if not run.following then
+        return voice.log("player: cursor stays at %d:%d: follow is off", row, col)
+    end
+    -- the window may be in another tab, where `bufwinid` does not look
+    local wins = vim.fn.win_findbuf(run.buf)
+    local win = vim.tbl_contains(wins, vim.api.nvim_get_current_win()) and vim.api.nvim_get_current_win() or wins[1]
+    if not win then
+        return voice.log("player: cursor stays at %d:%d: buffer %d is in no window", row, col, run.buf)
+    end
+    local at = vim.api.nvim_win_get_cursor(win)
+    if at[1] ~= row or at[2] ~= col then
+        voice.log("player: cursor to %d:%d (was %d:%d)", row, col, at[1], at[2])
         run.expect_move = win == vim.api.nvim_get_current_win()
         run.last_set = { row, col }
         vim.api.nvim_win_set_cursor(win, { row, col })
@@ -268,7 +277,7 @@ end
 local function cursor_to_end_of(run, item, idx)
     local first, last = block_rows(run, item, item.block_of[idx + 1])
     if not first then
-        return
+        return voice.log("player: no cursor move at the end of message %s chunk %d: its text is not in the buffer", tostring(item.message.id), idx)
     end
     local range = M.chunk_range(vim.api.nvim_buf_get_lines(run.buf, first - 1, last, false), item, idx)
     if range then
