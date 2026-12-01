@@ -199,4 +199,14 @@ do -- 🧑 "The cursor still does not move as the playback goes": a reading that
     player.stop()
 end
 
+do -- 🧑 2026-12-01 "the cursor is not moving with the playback" (no cursor line in 10 minutes of log): a saved `follow = false` must not outlive the session
+    local state = require("zulip.state")
+    vim.fn.mkdir(vim.fs.dirname(state.path()), "p")
+    vim.fn.writefile({ vim.json.encode({ follow = false, speed = 1.3 }) }, state.path())
+    config.voice.follow, config.voice.speed = true, 1.0
+    state.apply(nil)
+    check("saved follow is ignored, other settings restored", { config.voice.follow, config.voice.speed }, { true, 1.3 })
+    config.voice.speed = 1.0
+end
+
 os.exit(failures == 0 and 0 or 1)

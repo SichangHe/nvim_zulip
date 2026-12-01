@@ -758,7 +758,7 @@ end
 --- Keep the spoken chunk in view, or stop doing so.
 function M.toggle_follow()
     config.voice.follow = not config.voice.follow
-    require("zulip.state").save()
+    vim.notify("zulip voice: the cursor " .. (config.voice.follow and "follows" or "no longer follows") .. " the reading")
     local run = M.run
     if run then
         run.following = config.voice.follow

@@ -4,7 +4,8 @@ local M = {
     --- Whether voice control was on when last saved.
     handsfree = false,
 }
-local FIELDS = { "autoplay", "speed", "follow", "device", "start_word", "end_word", "long_silence_s", "empty_s", "pause_ms", "silence_rms" }
+local FIELDS = { "autoplay", "speed", "device", "start_word", "end_word", "long_silence_s", "empty_s", "pause_ms", "silence_rms" }
+-- `follow` is not kept: `I` (toggle) is also vim's insert-at-line-start, and a toggle off that outlived the session left the cursor still for every later reading (2026-12-01: no cursor line in a log of 10 minutes of reading)
 --- The settings file.
 function M.path()
     return vim.fs.joinpath(vim.fn.stdpath("state"), "zulip_voice.json")
