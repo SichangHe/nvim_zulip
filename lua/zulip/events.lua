@@ -29,6 +29,11 @@ function M.stop(name)
     release(session.queue_id)
 end
 
+--- Whether the queue `name` (default `main`) is running.
+function M.active(name)
+    return sessions[name or "main"] ~= nil
+end
+
 --- Cancel every queue.
 function M.stop_all()
     for name in pairs(vim.deepcopy(sessions)) do

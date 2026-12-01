@@ -798,6 +798,7 @@ function M.open(conversation)
         buf = vim.api.nvim_create_buf(true, true)
         M.bufs[conversation.key] = buf
         M.convs[conversation.key] = conversation
+        vim.schedule(function() require("zulip.sidebar").start_events() end) -- live updates need no visible sidebar
         vim.api.nvim_buf_set_name(buf, "zulip://" .. conversation.key .. " " .. conversation.name)
         vim.bo[buf].filetype = "markdown"
         vim.bo[buf].modifiable = false

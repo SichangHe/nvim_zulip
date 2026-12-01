@@ -62,7 +62,20 @@ local function stop()
         retry_timer:close()
         retry_timer = nil
     end
-    require("zulip.events").stop()
+    -- an open conversation keeps its live updates without the sidebar
+    if not M.conversation_open() then
+        require("zulip.events").stop()
+    end
+end
+
+--- Whether a window shows a conversation buffer.
+function M.conversation_open()
+    for _, buf in pairs(require("zulip.conversation").bufs) do
+        if vim.api.nvim_buf_is_valid(buf) and #vim.fn.win_findbuf(buf) > 0 then
+            return true
+        end
+    end
+    return false
 end
 
 --- Group `messages`, oldest first, into conversations, newest first.
@@ -318,16 +331,33 @@ function M.toggle()
     for option, value in pairs({ winfixwidth = true, number = false, relativenumber = false, cursorline = true, wrap = false }) do
         vim.wo[win][0][option] = value
     end
-    require("zulip.events").start(function(events)
-        -- an open conversation reloads at once, in parallel with the snapshot, not after it
+    M.start_events(true)
+end
+
+--- Run the main event queue (when it is not running, or `restart`): events reload the open conversations at once
+--- (in parallel with the snapshot) and refresh the sidebar when it is visible.
+function M.start_events(restart)
+    local events = require("zulip.events")
+    if not restart and events.active() then
+        return
+    end
+    events.start(function(received)
         local conv = require("zulip.conversation")
-        for _, event in ipairs(events or {}) do
+        for _, event in ipairs(received or {}) do
             local message = event.type == "message" and event.message
             if message then
                 conv.load_for(message)
             end
         end
-        M.refresh()
+        if window() then
+            M.refresh()
+        elseif not received then -- a new queue: what arrived in between is only in a fresh load
+            for _, conversation in pairs(conv.convs) do
+                if vim.api.nvim_buf_is_valid(conv.bufs[conversation.key]) and #vim.fn.win_findbuf(conv.bufs[conversation.key]) > 0 then
+                    conv.load(conversation)
+                end
+            end
+        end
     end)
 end
 

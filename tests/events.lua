@@ -106,11 +106,11 @@ assert(server:listen(32, function(err)
     end))
 end))
 api.account = { email = "test", key = "test", user_id = 1, site = "http://127.0.0.1:" .. server:getsockname().port }
-local function event(kind)
+local function event(kind, message)
     event_id = event_id + 1
     local peer = table.remove(polls, 1)
     assert(peer, "no pending poll")
-    respond(peer, { result = "success", events = { { id = event_id, type = kind } } })
+    respond(peer, { result = "success", events = { { id = event_id, type = kind, message = message } } })
     await("next long poll", function() return #polls > 0 end)
 end
 sidebar.toggle()
@@ -164,6 +164,17 @@ event("message")
 await("failed conversation refresh retries without another event", function() return vim.b[buf].zulip_newest_id == 5 end)
 check("conversation failure reported", notices[1], "zulip: temporary conversation failure")
 local deleted_before_hide = deleted
+sidebar.toggle()
+-- the open conversation keeps its live updates with the sidebar hidden
+check("queue kept on hide while a conversation is open", deleted, deleted_before_hide)
+await("queue still polling", function() return #polls > 0 end)
+newest = 6
+event("message", { type = "stream", stream_id = 7, subject = "Topic" })
+await("hidden sidebar: open conversation updates", function() return vim.b[buf].zulip_newest_id == 6 end)
+for _, w in ipairs(vim.fn.win_findbuf(buf)) do
+    if #vim.api.nvim_tabpage_list_wins(0) > 1 then vim.api.nvim_win_close(w, true) end
+end
+sidebar.toggle() -- shown again, then hidden with no conversation in a window: the queue is released
 sidebar.toggle()
 await("queue released on hide", function() return deleted > deleted_before_hide end)
 polls = {}
