@@ -39,6 +39,25 @@ do -- the end word seen only in a partial that later changes does not send
     hf.reply = nil
 end
 
+do -- 🧑 2026-12-01 "bounced back and forth": after the quiet-timer send, later partials of the same utterance send nothing more
+    local cbuf = compose()
+    vim.bo[cbuf].buftype = "acwrite"
+    vim.api.nvim_buf_set_name(cbuf, "zulip-test://compose7")
+    vim.api.nvim_create_autocmd("BufWriteCmd", { buffer = cbuf, callback = function() vim.bo[cbuf].modified = false end })
+    local sent = 0
+    local real_log = voice.log
+    voice.log = function(fmt, ...) if tostring(fmt):find("reply sent") then sent = sent + 1 end return real_log(fmt, ...) end
+    hf.stream("Attention. find the repos tomato", 7, false)
+    vim.wait(3000, function() return sent > 0 end)
+    hf.stream("Attention. find the repos? Tomato.", 7, false)
+    vim.wait(3000, function() return sent > 1 end)
+    hf.stream("Attention. find the repos, Tomato?", 7, false)
+    vim.wait(3000, function() return sent > 1 end)
+    check("one send per utterance", sent, 1)
+    voice.log = real_log
+    hf.reply = nil
+end
+
 do -- one sound per cancel: the partial cancels the reply, its final does not sound again
     compose()
     earcons = {}

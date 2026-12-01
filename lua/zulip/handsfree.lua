@@ -200,6 +200,10 @@ local function finish(reply)
     end
     reply.sent = true
     M.reply = nil
+    -- 🧑 2026-12-01 "It bounced back and forth between terminating a speech and not": the quiet-timer send left the utterance open, so each later partial still holding the end word opened and sent the reply again
+    if reply.utt_id then
+        M.done_id = reply.utt_id
+    end
     local text = M.strip_end_word(reply.text) or reply.text
     reply.text = text
     show(reply)
