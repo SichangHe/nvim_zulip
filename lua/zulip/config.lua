@@ -42,6 +42,8 @@ return {
         --- With `wstt` as `local_stt`, hands-free control and dictation use its streaming `record` (one long session, warm
         --- models, partial text every 1.5 s) instead of one `transcribe` per piece; `false` keeps the pieces.
         stream = true,
+        --- Act on the keywords `wstt record` spots on the microphone (`kws: WORD` lines) at once, before their transcript arrives.
+        kws = true,
         --- `--language` of the hands-free `record` session, fixed for the whole session such as `"en"`; `false` detects (the
         --- reply may be Chinese). Dictation always detects.
         stream_language = false,

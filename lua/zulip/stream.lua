@@ -6,6 +6,9 @@
 ---   (finished segments, then the unfinished one); no newline between partials, and the same text again when nothing new was said.
 --- - on SIGINT: stderr `\nspeech_seconds=S finalize_seconds=F\n`, stdout the final text of the whole take.
 --- It reports no segment boundaries, so an utterance is cut here: text unchanged for one more partial means quiet.
+--- Since wstt's on-device keyword spotter (the web app's model and words), a heard keyword is its own stderr line
+--- `kws: WORD t=SECONDS` (WORD is ATTENTION, POTATO, TOMATO or TORNADO, SECONDS the audio clock of the take) within about 0.3 s of
+--- the word; older wstt never prints it, and everything then works from the partials alone.
 local config = require("zulip.config")
 local M = {}
 
@@ -120,7 +123,7 @@ function M.quiet_ms(tr, now_ms, stall_ms)
 end
 
 --- A parser for what `record` writes to stderr, one `feed(data)` call per chunk read. Returns the items of the chunk:
---- `{ kind = "ready" | "stats" | "error" | "partial", text }`. A partial has no terminator (the next one, or `\n`, ends it) and
+--- `{ kind = "ready" | "stats" | "kws" | "error" | "partial", text }` (a `kws` item also has `word` and `seconds`). A partial has no terminator (the next one, or `\n`, ends it) and
 --- is one write, so it normally arrives in one chunk: it is reported at once, again with its rest when a long one is split.
 function M.parser()
     local MARK, mode, buf = "\r\27[2K", "note", ""
@@ -141,8 +144,9 @@ function M.parser()
                 break
             end
             if mode == "note" and buf ~= "" then
-                local kind = buf:match("^recording;") and "ready" or buf:match("^streaming input") and "ready" or buf:match("^speech_seconds=") and "stats" or "error"
-                items[#items + 1] = { kind = kind, text = buf }
+                local word, seconds = buf:match("^kws: (%S+) t=([%d.]+)$")
+                local kind = word and "kws" or buf:match("^recording;") and "ready" or buf:match("^streaming input") and "ready" or buf:match("^speech_seconds=") and "stats" or "error"
+                items[#items + 1] = { kind = kind, text = buf, word = word, seconds = seconds and tonumber(seconds) }
             end
             buf, mode, pos = "", len == #MARK and "partial" or "note", at + len
         end
@@ -178,6 +182,11 @@ function M.start(language, handlers)
                 for _, item in ipairs(parse(data)) do
                     if item.kind == "partial" then
                         handlers.on_partial(item.text)
+                    elseif item.kind == "kws" then
+                        log("stream: keyword %s at %.2f s of the take", item.word, item.seconds)
+                        if handlers.on_kws then
+                            handlers.on_kws(item.word, item.seconds)
+                        end
                     else
                         log("stream: %s: %s", item.kind, item.text)
                         if item.kind == "ready" then

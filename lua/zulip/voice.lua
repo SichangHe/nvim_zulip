@@ -1079,12 +1079,12 @@ function M.say(text, then_do)
 end
 
 --- Start the hands-free listener: `on_text(text)` gets each transcribed piece; `on_done(err)` once it is recording or failed.
-function M.listen(on_text, on_done)
+function M.listen(on_text, on_done, on_kws)
     if M.listener or M.resolving then
         return on_done()
     end
     if require("zulip.stream").enabled() then
-        return M.listen_stream(on_text, on_done)
+        return M.listen_stream(on_text, on_done, on_kws)
     end
     M.resolving = true
     M.resolve_device(function(device)
@@ -1104,7 +1104,7 @@ local STALL_MS = 4000
 --- The hands-free listener on `wstt record`: `on_text(utterance, id, quiet)` gets the words said since the last quiet each
 --- time they change (`quiet` false), then once more when the speech stopped (`quiet` true); a keyword shows up in the first form
 --- about one partial interval (1.5 s) after it is said, the final wording in the second.
-function M.listen_stream(on_text, on_done)
+function M.listen_stream(on_text, on_done, on_kws)
     local stream = require("zulip.stream")
     local tr = stream.tracker(vim.uv.now())
     local listener = { tracker = tr, started_ms = vim.uv.now(), timer = vim.uv.new_timer() }
@@ -1124,6 +1124,9 @@ function M.listen_stream(on_text, on_done)
         on_ready = function(ms)
             log("stream: recording after %d ms", ms)
         end,
+        on_kws = config.voice.kws ~= false and on_kws and function(word)
+            on_kws(word, tr)
+        end or nil,
         on_partial = function(text)
             local utt, id, changed = stream.feed(tr, text, vim.uv.now())
             log("stream: partial %q -> utterance %d %q%s", text:sub(-200), id, utt, changed and "" or " (same)")

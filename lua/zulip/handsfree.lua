@@ -203,7 +203,9 @@ local function finish(reply)
     local text = M.strip_end_word(reply.text) or reply.text
     reply.text = text
     show(reply)
-    voice.earcon("done")
+    if not reply.done_sounded then   -- the end keyword played it already
+        voice.earcon("done")
+    end
     if text ~= "" and vim.api.nvim_buf_is_valid(reply.buf) then
         vim.api.nvim_buf_call(reply.buf, function()
             vim.cmd("silent write")
@@ -345,6 +347,8 @@ local function open(rest)
 end
 
 local COMMAND_WINDOW_MS = 8000
+-- the transcript of an on-device command word arrives within this long: it must not enter command mode a second time
+local KWS_CONFIRM_MS = 6000
 local CANCEL_PHRASES = { cancel = true, ["cancel that"] = true, ["never mind"] = true, ["scratch that"] = true, ["forget it"] = true }
 
 --- Whether `text` ends in a cancel: its last sentence is a fixed phrase or only the cancel word (the web app's `endsWithCancel`),
@@ -390,6 +394,22 @@ local function cancel_reply(reply)
     close_box(reply)
     resume(reply)
     player.paint()
+end
+
+local KWS_REPEAT_MS = 1500
+-- no transcript of the end keyword's utterance by then: the reply reopens rather than posting a guess (the web app's END_CHECK_MS)
+local VERIFY_MS = 8000
+
+--- The end keyword was a false hit: the reply stays open with its text.
+local function unverify(reply, why)
+    if not reply.verifying then
+        return
+    end
+    reply.verifying, reply.done_sounded = nil, nil
+    cancel_timer(reply)
+    voice.log("voice control: end word not confirmed (%s), the reply stays open", why)
+    voice.earcon("ready")
+    after_text(reply)
 end
 
 --- Open the conversation before the current one (voice "switch back", key `gvT`).
@@ -643,6 +663,7 @@ function M.heard(text)
         words, has_command_word = command_words(text)
     end
     if not M.reply and (has_command_word or (M.command_until and vim.uv.now() < M.command_until)) then
+        local was_in_command = M.command_until and vim.uv.now() < M.command_until
         M.command_until = nil
         -- 🧑 "If it's talking and I open the command mode, it keeps talking and everything overlaps": command mode holds playback
         if player.run and not player.run.held and player.run.state == "playing" then
@@ -653,6 +674,9 @@ function M.heard(text)
         if #words == 0 then
             M.command_until = vim.uv.now() + COMMAND_WINDOW_MS
             arm_command_timer()
+            if was_in_command and M.kws_command_at and vim.uv.now() - M.kws_command_at < KWS_CONFIRM_MS then
+                return voice.log("voice control: the transcript of the on-device command word, already in command mode")
+            end
             voice.log("voice control: command mode, waiting for a command")
             voice.earcon("command")
             vim.notify("zulip voice: command mode")
@@ -760,12 +784,15 @@ function M.stream(utt, id, quiet)
         M.done_id = id
         return cancel_reply(reply)
     end
+    local live = M.after_start_word(utt) or utt
+    if reply.command and M.reply_command(reply, live, id, quiet) then
+        return
+    end
     local command = M.navigation(utt)
     if command and reply.done == "" then
         M.done_id = id
         return leave_for_navigation(reply, command)
     end
-    local live = M.after_start_word(utt) or utt
     local target = quiet and reply.done == "" and switch_target(live)
     if target then   -- "attention switch to X": the reply opened on the first words is dropped
         M.done_id = id
@@ -788,6 +815,14 @@ function M.stream(utt, id, quiet)
     end
     reply.live, reply.text = live, text
     reply.end_seen = M.strip_end_word(text) ~= nil
+    if reply.verifying then
+        if reply.end_seen then   -- the transcript confirms the on-device end word: send at once
+            M.done_id = id
+            return finish(reply)
+        end
+        show(reply)
+        return quiet and unverify(reply, "the final transcript has no end word") or nil
+    end
     if reply.end_seen then
         voice.log("voice control: end word heard in %q, sending once quiet", text)
     end
@@ -800,6 +835,161 @@ function M.on_text(text, id, quiet)
         return M.stream(text, id, quiet)
     end
     return M.heard(text)
+end
+
+--- The words before and after the first command word in `text`, or `nil` when it has none.
+function M.split_command(text)
+    local words = words_of(text)
+    for i, w in ipairs(words) do
+        if M.is_command_word(w, false) then
+            return table.concat(words, " ", 1, i - 1), table.concat(words, " ", i + 1)
+        end
+    end
+end
+
+--- Back to input mode after command mode inside a reply (`sound` for the change, or `nil`).
+local function leave_reply_command(reply, sound)
+    reply.command = nil
+    cancel_timer(reply)
+    if sound then voice.earcon(sound) end
+    voice.log("voice control: command mode over, back to the reply")
+    after_text(reply)
+end
+
+local function arm_reply_command(reply)
+    cancel_timer(reply)
+    reply.timer = vim.uv.new_timer()
+    reply.timer:start(math.max(reply.command and reply.command.until_ms - vim.uv.now() or 0, 0) + 300, 0, vim.schedule_wrap(function()
+        if M.reply ~= reply or not reply.command then
+            return
+        end
+        if vim.uv.now() < reply.command.until_ms then
+            return arm_reply_command(reply)
+        end
+        leave_reply_command(reply, "empty")
+    end))
+end
+
+--- The transcript `live` of the utterance `id` while the on-device command word opened command mode inside a reply: the words
+--- before the command word stay reply text, those after it are commands (or, when it stands last, the next utterance is). A
+--- transcript that never has the command word means the hit was false: the speech is reply text again. Returns true when handled.
+function M.reply_command(reply, live, id, quiet)
+    local cmd = reply.command
+    cmd.until_ms = vim.uv.now() + COMMAND_WINDOW_MS
+    local before, after = M.split_command(live)
+    if before then
+        cmd.confirmed, cmd.utt_id = true, id
+        reply.live, reply.text = before, vim.trim(reply.done .. " " .. before)
+        show(reply)
+    elseif cmd.confirmed and cmd.utt_id ~= id then
+        after = live   -- the next utterance after a lone command word is all commands
+    else
+        if quiet and not cmd.confirmed then
+            leave_reply_command(reply, nil)
+            voice.log("voice control: the transcript has no command word, the on-device hit was false")
+            return false
+        end
+        return true
+    end
+    if not quiet or after == "" then
+        arm_reply_command(reply)
+        return true
+    end
+    local kinds = run_commands(require("zulip.commands").split(after))
+    if vim.iter(kinds):any(function(k) return k == "nav" or k == "switch" or k == "switch_back" or k == "next_agent" end) then
+        cancel_timer(reply)
+        M.reply = nil
+        return true
+    end
+    leave_reply_command(reply, nil)
+    return true
+end
+
+--- The end keyword said in a reply: the end sound plays at once and the reply is sent when the transcript confirms the end word;
+--- if the final transcript lacks it (or none comes in 8 s) the reply stays open with its text.
+local function verify_end(reply)
+    if reply.sent or reply.verifying then
+        return
+    end
+    reply.verifying, reply.done_sounded = true, true
+    voice.earcon("done")
+    voice.log("voice control: end keyword on device, waiting for the transcript to confirm")
+    if reply.end_seen then
+        return finish(reply)
+    end
+    cancel_timer(reply)
+    reply.timer = vim.uv.new_timer()
+    reply.timer:start(VERIFY_MS, 0, vim.schedule_wrap(function()
+        if M.reply == reply and reply.verifying then
+            unverify(reply, "no transcript in time")
+        end
+    end))
+end
+
+--- What `wstt record` heard on the microphone, before its transcript: `word` is `ATTENTION` (start), `POTATO` (command), `TOMATO`
+--- (end) or `TORNADO` (cancel), each acting only when it is the configured word. The partials keep running and confirm or correct:
+--- see `M.stream`. `tr` is the listener's tracker.
+local kws_at = {}
+function M.kws(word, tr)
+    local now = vim.uv.now()
+    -- the same keyword twice in a row is one hit; another one may follow at once ("attention potato")
+    if not M.on or voice.session or (kws_at[word] and now - kws_at[word] < KWS_REPEAT_MS) then
+        return
+    end
+    kws_at[word] = now
+    last_sound_ms = now
+    local function is(role)
+        return normalize(config.voice[role .. "_word"]) == word:lower()
+    end
+    local reply = M.reply
+    local in_command = M.command_until and now < M.command_until
+    local choosing = M.choice and now <= (M.choice_until or 0)
+    voice.log("voice control: on-device keyword %s (reply %s, command mode %s)", word, tostring(reply ~= nil), tostring(in_command ~= nil and in_command ~= false))
+    if word == "ATTENTION" and is("start") and not reply and not in_command and not choosing then
+        open("")
+        reply = M.reply
+        if reply then
+            reply.done, reply.live = "", ""
+        end
+    elseif word == "TORNADO" and is("cancel") then
+        M.done_id = tr.id
+        if reply then
+            cancel_reply(reply)
+        elseif choosing then
+            M.choice = nil
+            voice.earcon("cancel")
+        elseif in_command then
+            M.command_until = nil
+            voice.earcon("cancel")
+            M.release_after_command({})
+            player.paint()
+        end
+    elseif word == "POTATO" and is("command") and not choosing then
+        if reply then
+            if reply.verifying or reply.sent or reply.command then
+                return
+            end
+            reply.command = { until_ms = now + COMMAND_WINDOW_MS }
+            voice.earcon("command")
+            voice.log("voice control: command mode inside the reply, the words so far stay")
+            arm_reply_command(reply)
+            player.paint()
+        elseif not in_command then
+            M.heard(config.voice.command_word)
+            M.kws_command_at = now
+        end
+    elseif word == "TOMATO" and is("end") then
+        if reply and reply.command then
+            leave_reply_command(reply, "ready")
+        elseif reply then
+            verify_end(reply)
+        elseif in_command then
+            M.command_until = nil
+            voice.earcon("done")
+            M.release_after_command({})
+            player.paint()
+        end
+    end
 end
 
 --- Short state for the status line, or `nil` when off.
@@ -858,7 +1048,7 @@ function M.toggle(ctx)
         voice.earcon("ready")
         player.paint()
         vim.notify(("zulip voice: voice control on; say \"%s\", finish a reply with \"%s\""):format(config.voice.start_word, config.voice.end_word))
-    end)
+    end, M.kws)
 end
 
 return M
