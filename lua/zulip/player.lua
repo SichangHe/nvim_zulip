@@ -813,7 +813,8 @@ end
 --- Run `fn` now, or when the reading in progress ends (not if it is stopped or replaced).
 function M.after_reading(fn)
     if M.run then
-        M.on_idle = fn
+        local prev = M.on_idle   -- queue behind an earlier waiter instead of replacing it
+        M.on_idle = prev and function() prev() return fn() end or fn
     else
         fn()
     end

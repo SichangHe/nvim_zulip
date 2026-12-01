@@ -16,6 +16,13 @@ local function command(title, body)
 end
 
 function M.show(title, body)
+    -- an urgent notice (its sound) must not overlap the reading: it waits for the reading in progress to end
+    require("zulip.player").after_reading(function()
+        M.alert(title, body)
+    end)
+end
+
+function M.alert(title, body)
     local cmd = command(title, body:gsub("%s+", " "):sub(1, 200))
     if cmd then
         vim.system(cmd)

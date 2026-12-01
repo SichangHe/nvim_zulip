@@ -75,4 +75,19 @@ do -- the earcons do not pile up: the latest replaces the one playing
     voice.earcon_proc:kill(15)
 end
 
+-- 🧑 "urgent message notification ... overlaps with whatever it's playing ... should wait until the current thing stops": same in Neovim
+do
+    local player, notify = require("zulip.player"), require("zulip.notify")
+    local shown, real = {}, notify.alert
+    notify.alert = function(title) shown[#shown + 1] = title end
+    notify.show("idle", "x")
+    check("urgent notice shows at once when nothing plays", shown, { "idle" })
+    player.run = { buf = 0 }
+    notify.show("a", "x")
+    notify.show("b", "x")
+    check("urgent notices wait while reading", #shown, 1)
+    player.on_idle, player.run = nil, nil
+    notify.alert = real
+end
+
 os.exit(failures == 0 and 0 or 1)
