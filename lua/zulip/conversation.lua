@@ -11,6 +11,8 @@ local M = {
     bufs = {},
     --- Compose buffer of each conversation key.
     composes = {},
+    --- The conversation of each compose buffer, kept in Lua because the buffer variable was seen nil.
+    compose_of = {},
     --- Per message buffer: `spans`, each shown message's `{ id, first, last }` rows, `messages`, and `unread`, a set of message IDs.
     shown = {},
     --- Per conversation key, the last message sent: `{ content, at_ms }`.
@@ -443,7 +445,20 @@ end
 
 --- Send the compose buffer `buf`, then close it and reload the conversation.
 local function send(buf)
-    local conversation = vim.b[buf].zulip_conversation
+    -- 🧑 2026-12-01 "the message got stuck in the input box and could not send when pressing enter": the buffer variable was nil (conversation.lua:454);
+    -- the Lua-side map is the source, then the registered compose buffers, then the conversation open.
+    local conversation = M.compose_of[buf] or vim.b[buf].zulip_conversation
+    if not conversation then
+        for key, compose_buf in pairs(M.composes) do
+            for _, known in ipairs({ M.current, M.previous }) do
+                if compose_buf == buf and known and known.key == key then conversation = known end
+            end
+        end
+    end
+    conversation = conversation or M.current
+    if not conversation then
+        return fail("no conversation for this compose buffer")
+    end
     local content = vim.trim(table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n"))
     if content == "" then
         return fail("nothing to send")
@@ -588,6 +603,7 @@ function M.compose(conversation, quoted)
         vim.bo[buf].buftype = "acwrite"
         vim.bo[buf].filetype = "markdown"
         vim.b[buf].zulip_conversation = conversation
+        M.compose_of[buf] = conversation
         vim.api.nvim_create_autocmd("BufWriteCmd", {
             buffer = buf,
             callback = function()

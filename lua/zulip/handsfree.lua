@@ -314,7 +314,8 @@ local function open(rest)
     local from_win = vim.api.nvim_get_current_win()
     local had_compose = false
     for _, w in ipairs(vim.api.nvim_list_wins()) do
-        if vim.b[vim.api.nvim_win_get_buf(w)].zulip_conversation then had_compose = true end
+        -- the conversation buffers carry `zulip_conversation` too: only a compose buffer counts
+        if vim.tbl_contains(vim.tbl_values(require("zulip.conversation").composes), vim.api.nvim_win_get_buf(w)) then had_compose = true end
     end
     local reply = { ctx = ctx, buf = ctx.compose(), base = "", text = "", paused = player.run ~= nil and not player.run.paused, from_win = from_win, had_compose = had_compose }
     if vim.api.nvim_buf_is_valid(reply.buf) then

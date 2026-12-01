@@ -88,5 +88,25 @@ do
     v.priorities = real
 end
 
+-- 🧑 2026-12-01 "the message got stuck in the input box and could not send when pressing enter": the compose buffer's variable was nil
+do
+    local conv, api = require("zulip.conversation"), require("zulip.api")
+    local posted
+    api.account = { user_id = 1, site = "https://x.y" }
+    api.request = function(method, path, params, cb)
+        if method == "POST" then posted = params end
+        cb(nil, { id = 5 })
+    end
+    local c = { key = "1/t", name = "c > t", stream_id = 1, topic = "t" }
+    conv.compose(c)
+    local buf = conv.composes[c.key]
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "hello there" })
+    vim.b[buf].zulip_conversation = nil
+    vim.cmd("silent write")
+    vim.wait(1000, function() return not vim.api.nvim_buf_is_valid(buf) end, 20)
+    check("sent although the buffer variable is nil", posted and posted.content, "hello there")
+    check("the input box is gone after sending", vim.api.nvim_buf_is_valid(buf), false)
+end
+
 print(failures == 0 and "fixes_box ok" or ("fixes_box: " .. failures .. " failure(s)"))
 vim.cmd(failures == 0 and "qa!" or "cq!")
