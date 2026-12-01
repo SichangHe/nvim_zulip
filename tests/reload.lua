@@ -23,6 +23,8 @@ package.preload["zulip.api"] = function()
 end
 local function flush() vim.wait(50) while #queue > 0 do table.remove(queue, 1)() end end
 local function active_timers()
+    local audio = package.loaded["zulip.audio"]   -- a sound playing holds a timer of its own until it ends
+    if audio then vim.wait(3000, function() return audio.current() == nil end, 20) end
     local n = 0
     vim.uv.walk(function(h) if vim.uv.handle_get_type(h) == "timer" and h:is_active() then n = n + 1 end end)
     return n

@@ -600,7 +600,7 @@ function M.release_after_command(kinds)
     M.cmd_held = false
     for _, k in ipairs(kinds or {}) do
         if k == "nav" or k == "switch" or k == "switch_back" or k == "next_agent" or k == "pause" or k == "play" then
-            if player.run then player.run.held = false end
+            if player.run then player.run.held, player.run.holders = false, nil end
             return
         end
     end

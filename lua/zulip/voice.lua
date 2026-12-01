@@ -1017,7 +1017,7 @@ end
 
 --- Play a short tone sequence: `ready`, `done` or `error`; the microphone ignores it meanwhile.
 M.EARCON_NOTES = { ready = { 880, 1320 }, done = { 1320, 880 }, cancel = { 1319, 1047, 784 }, command = { 740, 0, 740 }, tick = { 1568 }, empty = { 1100, 0, 1100 },
-    error = { 1400, 1000, 1400, 1000 }, pulseInput = { 220, 0, 330 }, pulseCommand = { 220, 0, 220 }, nothing = { 587, 440 } }   -- nothing: the web app's end-of-queue sound
+    error = { 1400, 1000, 1400, 1000 }, pulseInput = { 220, 0, 330 }, pulseCommand = { 220, 0, 220 }, nothing = { 587, 440 }, notice = { 1047, 1319, 1568 } }   -- nothing: the web app's end-of-queue sound
 
 function M.earcon(kind)
     -- the web app's sounds (recorder.mjs EARCON_NOTES, 0.14 s per note, 0 = a rest), so both clients sound the same
@@ -1029,11 +1029,16 @@ function M.earcon(kind)
             pcm[#pcm + 1] = le(math.floor(hz > 0 and 15000 * edge * math.sin(2 * math.pi * hz * i / rate) or 0) % 65536, 2)
         end
     end
-    M.mute_until_ms = vim.uv.now() + #notes * note_s * 1000 + 350   -- + the player's start-up delay; kept short so a command spoken right after the beep is not zeroed
-    if M.earcon_proc then   -- the latest sound replaces one still playing, so sounds never pile up
-        pcall(function() M.earcon_proc:kill(15) end)
+    if kind == "cancel" then
+        require("zulip.audio").cancel()   -- 🧑 a cancel drains the sounds and prompts waiting
     end
-    M.earcon_proc = spawn(config.voice.play_cmd, { stdin = wav(table.concat(pcm)), text = false }, function() end)
+    local ms = #notes * note_s * 1000
+    -- 🧑 2026-12-01 sounds wait their turn in the audio actor (the voice core), pausing the reading, instead of playing over it
+    require("zulip.audio").enqueue({ holds = true, max_ms = ms + 3000 }, function(done)
+        M.mute_until_ms = vim.uv.now() + ms + 350   -- + the player's start-up delay; kept short so a command spoken right after the beep is not zeroed
+        local proc = spawn(config.voice.play_cmd, { stdin = wav(table.concat(pcm)), text = false }, done)
+        return function() pcall(function() proc:kill(15) end) end
+    end)
 end
 
 --- Say a short confirmation such as "back three", then call `then_do` (also when speech fails, at once, so a command never waits on it).
@@ -1056,10 +1061,18 @@ function M.say(text, then_do)
             if fetch_err or not bundle.bytes or done then
                 return finish()
             end
-            M.mute_until_ms = vim.uv.now() + (bundle.durationMs or 1500) + 350
-            spawn(config.voice.play_cmd, { stdin = bundle.bytes, text = false }, function()
-                pcall(function() timer:stop() end)
-                finish()
+            require("zulip.audio").enqueue({ holds = true, max_ms = (bundle.durationMs or 1500) + 3000, dropped = finish }, function(play_done)
+                if done then
+                    play_done()
+                    return function() end
+                end
+                M.mute_until_ms = vim.uv.now() + (bundle.durationMs or 1500) + 350
+                local proc = spawn(config.voice.play_cmd, { stdin = bundle.bytes, text = false }, function()
+                    pcall(function() timer:stop() end)
+                    finish()
+                    play_done()
+                end)
+                return function() pcall(function() proc:kill(15) end) end
             end)
         end)
     end)

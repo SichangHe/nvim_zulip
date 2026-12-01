@@ -300,7 +300,7 @@ local function highlight(run, follow)
     end
     local first, last = block_rows(run, item, item.block_of[run.idx + 1])
     if not first then
-        return
+        return voice.log("player: no highlight or cursor move for message %s chunk %d: its text is not in the buffer", tostring(item.message.id), run.idx)
     end
     -- 🧑 "the web app is able to highlight only the sentence being spoken": the chunk's words are found in the block's lines; the whole block if they cannot be
     local range = M.chunk_range(vim.api.nvim_buf_get_lines(run.buf, first - 1, last, false), item, run.idx, run.sentence_for == run.idx and run.sentence or 1)
@@ -601,6 +601,8 @@ function feed(run, tag, a, b)
         local i, idx = pos_of(run, ended)
         if run.following then
             cursor_to_end_of(run, run.items[i], idx)
+        else
+            log("player: chunk %d of message %s ended; the cursor stays: follow is off", idx, tostring(run.items[i] and run.items[i].message.id))
         end
         for j = i, pos_of(run, ended + 1) - 1 do
             if run.mark then
@@ -644,6 +646,7 @@ function M.read(buf, key, messages, idx, mark)
         queued[message.id] = true
     end
     if #run.items > 0 then
+        log("player: reading %d message(s) of buffer %d from chunk %d, follow %s", #run.items, buf, run.idx, run.following and "on" or "OFF (voice.follow is " .. tostring(config.voice.follow) .. ")")
         M.run = run
         run.ticker = vim.uv.new_timer()
         run.ticker:start(TICK_MS, TICK_MS, vim.schedule_wrap(function()
@@ -835,13 +838,16 @@ function M.describe()
     return ("run=%s state=%s processes=%d autoplay=%s"):format(run and "yes" or "no", run and run.state or "-", vim.tbl_count(M.procs), tostring(config.voice.autoplay))
 end
 
---- Hold playback while dictating.
-function M.hold()
+--- Hold playback while dictating or while a sound or prompt plays (`who`: "voice" by default, "actor" for the audio actor).
+--- The reading resumes only when nobody holds it any more.
+function M.hold(who)
     for _, proc in pairs(M.procs) do
         proc:kill(15)
     end
     local run = M.run
     if run then
+        run.holders = run.holders or {}
+        run.holders[who or "voice"] = true
         run.held = true
         run.resume_ms = run.state == "playing" and run.position_ms or run.resume_ms
         feed(run, PAUSE, 0)
@@ -850,13 +856,18 @@ function M.hold()
     M.paint()
 end
 
---- Resume playback held by dictation.
-function M.release()
+--- Resume playback held by `who`, unless someone else still holds it.
+function M.release(who)
     local run = M.run
     if run then
-        run.held = false
-        if not run.paused then
-            resume(run)
+        if run.holders then
+            run.holders[who or "voice"] = nil
+        end
+        if not run.holders or next(run.holders) == nil then
+            run.held = false
+            if not run.paused then
+                resume(run)
+            end
         end
     end
     M.paint()

@@ -9,7 +9,7 @@ local function command(title, body)
         local function q(s)
             return '"' .. s:gsub("\\", "\\\\"):gsub('"', '\\"') .. '"'
         end
-        return { "osascript", "-e", ("display notification %s with title %s sound name \"Glass\""):format(q(body), q(title)) }
+        return { "osascript", "-e", ("display notification %s with title %s"):format(q(body), q(title)) }
     elseif vim.fn.executable("notify-send") == 1 then
         return { "notify-send", "-u", "critical", title, body }
     end
@@ -23,6 +23,8 @@ function M.show(title, body)
 end
 
 function M.alert(title, body)
+    -- the sound is a tone in the audio actor, not the system's own: it waits for the reading or prompt instead of playing over it
+    require("zulip.voice").earcon("notice")
     local cmd = command(title, body:gsub("%s+", " "):sub(1, 200))
     if cmd then
         vim.system(cmd)

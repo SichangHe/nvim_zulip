@@ -66,13 +66,30 @@ do -- a command word said again is new speech although the take has an older one
     check("a lone old word far from the end is not an anchor", stream.utterance(tr.base, "Potato."), "Potato.")
 end
 
-do -- the earcons do not pile up: the latest replaces the one playing
-    config.voice.play_cmd = { "sleep", "5" }
+do -- 🧑 2026-12-01 sounds play one at a time (audio actor in the voice core): a second waits for the first, and pauses the reading meanwhile
+    local audio, player = require("zulip.audio"), require("zulip.player")
+    local log_file = vim.fn.tempname()
+    config.voice.play_cmd = { "sh", "-c", "date +%s%N >> " .. log_file .. "; sleep 0.5; date +%s%N >> " .. log_file }
+    local held, released = 0, 0
+    local real_hold, real_release = player.hold, player.release
+    player.hold = function(who) held = held + 1; player.run.state = "paused"; player.run.held = true end
+    player.release = function(who) released = released + 1; player.run.state = "playing"; player.run.held = false end
+    player.run = { state = "playing", held = false }
     real_earcon("ready")
-    local first = voice.earcon_proc
     real_earcon("done")
-    check("a new sound stops the one playing", { first ~= voice.earcon_proc, first:wait(2000).signal }, { true, 15 })
-    voice.earcon_proc:kill(15)
+    check("the reading is paused for the sound", { held, player.run.state }, { 1, "paused" })
+    check("sounds are done", vim.wait(6000, function() return released == 1 end, 20), true)
+    local t = vim.tbl_map(tonumber, vim.fn.readfile(log_file))
+    check("four stamps: start, end, start, end", #t, 4)
+    check("the second sound starts after the first ended", t[3] >= t[2], true)
+    check("the reading resumed once, after the line emptied", { held, released, player.run.state }, { 1, 1, "playing" })
+    -- cancel drops what waits
+    vim.fn.writefile({}, log_file)
+    real_earcon("ready"); real_earcon("done"); real_earcon("tick")
+    audio.cancel()
+    vim.wait(1500, function() return released == 2 end, 20)
+    check("cancel: only the sound playing had started", #vim.fn.readfile(log_file) <= 2, true)
+    player.hold, player.release, player.run = real_hold, real_release, nil
 end
 
 -- 🧑 "urgent message notification ... overlaps with whatever it's playing ... should wait until the current thing stops": same in Neovim
