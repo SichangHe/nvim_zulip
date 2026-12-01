@@ -64,6 +64,11 @@ local function step(l, tag, id, holds)
     end
 end
 
+--- Whether the loaded voice core has the actor (a release from before it does not: sounds then play at once).
+function M.available()
+    return lib() ~= nil
+end
+
 --- Queue a sound. `opts.holds`: pause the reading while it plays; `opts.max_ms`: give up waiting for its end after this long;
 --- `opts.dropped()`: it was cancelled before it played. `start(done)` returns `stop()`.
 function M.enqueue(opts, start)
