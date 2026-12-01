@@ -710,7 +710,7 @@ local function is_tail_of(old, new)
     return true
 end
 
---- Handle the utterance so far from the streaming listener (`mac-stt record`, see `zulip.stream`): `utt` is everything said since
+--- Handle the utterance so far from the streaming listener (`wstt record`, see `zulip.stream`): `utt` is everything said since
 --- the last quiet and changes with each partial (about every 1.5 s); `quiet` is true when the speech stopped, and `utt` is then final.
 --- Keywords act on the partials: the start word opens a reply, a lone command word opens command mode, the end word marks the reply
 --- to be sent once quiet, the cancel word discards it. The reply text is the latest wording of the utterance, so the final one.

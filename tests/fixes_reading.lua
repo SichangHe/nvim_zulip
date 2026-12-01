@@ -1,4 +1,4 @@
--- Offline tests of the 2026-11-29 reading fixes: `nvim --headless -u NONE -l tests/fixes_reading.lua`. Stubs the Zulip API; needs `ffmpeg` for the stand-in `mac-tts`.
+-- Offline tests of the 2026-11-29 reading fixes: `nvim --headless -u NONE -l tests/fixes_reading.lua`. Stubs the Zulip API; needs `ffmpeg` for the stand-in `wtts`.
 vim.env.XDG_STATE_HOME = vim.fn.tempname()
 vim.opt.rtp:prepend(vim.fn.getcwd())
 local config = require("zulip.config")
@@ -67,7 +67,7 @@ do -- 🧑 "move to the end of each chunk as soon as that chunk has played": the
     flush()
     buf = conv.bufs[C.key]
     config.voice.play_cmd = { "sleep", "30" }
-    config.voice.local_tts = { vim.fn.getcwd() .. "/tests/fake/mac-tts" }
+    config.voice.local_tts = { vim.fn.getcwd() .. "/tests/fake/wtts" }
     config.voice.follow = true
     player.read(buf, C.key, { conv_messages[1] }, 1, function() end)
     local row = vim.fn.search("First paragraph here.", "nw")

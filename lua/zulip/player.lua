@@ -497,7 +497,7 @@ local function start_process(run, gen)
     local speed = config.voice.speed
     local proc_key = {}
     local bytes = bundle.bytes
-    -- a WAV read from a pipe with `-ss` stops early (ffmpeg plays ~0.4-0.9 s of it, then exits 0: the mac-tts "plays nothing" bug, 2026-11-28),
+    -- a WAV read from a pipe with `-ss` stops early (ffmpeg plays ~0.4-0.9 s of it, then exits 0: the wtts "plays nothing" bug, 2026-11-28),
     -- so a WAV bundle (local speech) is cut here instead and played without `-ss`
     local wav = bytes:sub(1, 4) == "RIFF" and require("zulip.local_tts").parse_wav(bytes)
     local cmd = { config.voice.play_cmd[1] }

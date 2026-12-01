@@ -1,5 +1,5 @@
 #!/bin/sh
-# Stand-in for mac-tts --lines DIR on machines without it: each line becomes a WAV whose length is 50 ms per character.
+# Stand-in for wtts --lines DIR on machines without it: each line becomes a WAV whose length is 50 ms per character.
 [ "$1" = --lines ] || exit 2
 mkdir -p "$2"; echo ready; n=0
 while IFS= read -r line; do

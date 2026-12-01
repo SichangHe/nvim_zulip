@@ -33,13 +33,13 @@ return {
         silence_rms = 30,
         --- Prefix for `play_cmd` and `record_cmd`; empty runs them where Neovim runs.
         via = {},
-        --- Make speech on this machine (or through `via`) instead of the service, e.g. `{ "mac-tts" }` (github.com/SichangHe/mac_tts);
-        --- the command must accept `--lines DIR` as mac_tts does. Empty uses the service.
+        --- Make speech on this machine (or through `via`) instead of the service, e.g. `{ "wtts" }` (github.com/SichangHe/works-tts);
+        --- the command must accept `--lines DIR` as works-tts does. Empty uses the service.
         local_tts = {},
-        --- Transcribe on this machine (or through `via`) instead of the service, e.g. `{ "mac-stt" }` (github.com/SichangHe/mac_stt);
+        --- Transcribe on this machine (or through `via`) instead of the service, e.g. `{ "wstt" }` (github.com/SichangHe/works-stt);
         --- the command must accept `transcribe FILE --no-clipboard` and print the text. Empty uses the service.
         local_stt = {},
-        --- With `mac-stt` as `local_stt`, hands-free control and dictation use its streaming `record` (one long session, warm
+        --- With `wstt` as `local_stt`, hands-free control and dictation use its streaming `record` (one long session, warm
         --- models, partial text every 1.5 s) instead of one `transcribe` per piece; `false` keeps the pieces.
         stream = true,
         --- `--language` of the hands-free `record` session, fixed for the whole session such as `"en"`; `false` detects (the

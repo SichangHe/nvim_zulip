@@ -1,9 +1,9 @@
 -- Live reload after a self-update, offline: `nvim --headless -u NONE -l tests/reload.lua`.
 -- The "new code" is a copy of the plugin on the runtime path with a marker in `compose`; the failing one has a module that raises.
--- Stubs the Zulip API (a preload, so it survives the unload) and uses the fake mac-stt for the hands-free listener.
+-- Stubs the Zulip API (a preload, so it survives the unload) and uses the fake wstt for the hands-free listener.
 vim.env.XDG_STATE_HOME = vim.fn.tempname()
-vim.env.MAC_STT_FAKE_SCRIPT = vim.fn.tempname()
-vim.fn.writefile({}, vim.env.MAC_STT_FAKE_SCRIPT)
+vim.env.WSTT_FAKE_SCRIPT = vim.fn.tempname()
+vim.fn.writefile({}, vim.env.WSTT_FAKE_SCRIPT)
 local root = vim.fn.getcwd()
 vim.opt.rtp:prepend(root)
 vim.notify = function() end
@@ -39,7 +39,7 @@ local function version(name, edit)
 end
 local function press_enter() vim.api.nvim_feedkeys(vim.keycode("<CR>"), "x", false) end
 
-require("zulip").setup({ zuliprc = "/nonexistent", voice = { local_stt = { root .. "/tests/fake/mac-stt" }, local_tts = {}, follow = false, autoplay = false } })
+require("zulip").setup({ zuliprc = "/nonexistent", voice = { local_stt = { root .. "/tests/fake/wstt" }, local_tts = {}, follow = false, autoplay = false } })
 local conv, sidebar, handsfree = require("zulip.conversation"), require("zulip.sidebar"), require("zulip.handsfree")
 local A, B = { key = "1/t", name = "c > 1", stream_id = 1, topic = "t" }, { key = "2/t", name = "c > 2", stream_id = 2, topic = "t" }
 conv.open(B) flush()

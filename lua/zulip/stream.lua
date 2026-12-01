@@ -1,7 +1,7 @@
---- Streaming speech to text with `mac-stt record` (github.com/SichangHe/mac_stt): one long-running process that captures the
---- microphone itself and keeps its models warm, instead of one `mac-stt transcribe FILE` per piece.
+--- Streaming speech to text with `wstt record` (github.com/SichangHe/works-stt): one long-running process that captures the
+--- microphone itself and keeps its models warm, instead of one `wstt transcribe FILE` per piece.
 ---
---- What `record` prints (mac_stt `Sources/mac-stt/MacSTTMain.swift` lines 82-115, `Qwen3Session.swift` lines 52-64 and 160-173):
+--- What `record` prints (works-stt `Sources/wstt/WSTTMain.swift` lines 82-115, `Qwen3Session.swift` lines 52-64 and 160-173):
 --- - stderr: `recording; press Control-C to finish\n`, then every 1.5 s or more `\r\27[2K` and the text of the whole take so far
 ---   (finished segments, then the unfinished one); no newline between partials, and the same text again when nothing new was said.
 --- - on SIGINT: stderr `\nspeech_seconds=S finalize_seconds=F\n`, stdout the final text of the whole take.
@@ -150,11 +150,11 @@ function M.parser()
     end
 end
 
---- Whether `voice.local_stt` is `mac-stt` and streaming is not turned off with `voice.stream = false`.
+--- Whether `voice.local_stt` is `wstt` and streaming is not turned off with `voice.stream = false`.
 function M.enabled()
     local program = config.voice.local_stt and config.voice.local_stt[1]
     -- through `via` (ssh) a signal would not reach `record`, so the pieces stay there
-    return config.voice.stream ~= false and #config.voice.via == 0 and program ~= nil and vim.fs.basename(program) == "mac-stt"
+    return config.voice.stream ~= false and #config.voice.via == 0 and program ~= nil and (vim.fs.basename(program) == "wstt" or vim.fs.basename(program) == "mac-stt")
 end
 
 --- Start `record`; `on_partial(text)` gets each partial, `on_exit(result)` the end (`result.stdout` is the final text).

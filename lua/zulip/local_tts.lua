@@ -1,6 +1,6 @@
---- Speech made on the laptop by `config.voice.local_tts` (mac_tts: Kokoro on the GPU), instead of the voice service.
+--- Speech made on the laptop by `config.voice.local_tts` (works-tts: Kokoro on the GPU), instead of the voice service.
 -- 🧑 "on the laptop, we should just do text to speech on the laptop, so we don't have the latency"
--- One long-lived `mac-tts --lines DIR` (through `config.voice.via` when Neovim runs remotely) keeps the model loaded:
+-- One long-lived `wtts --lines DIR` (through `config.voice.via` when Neovim runs remotely) keeps the model loaded:
 -- each text line in, one WAV path out. The WAVs of a batch are joined into one bundle shaped like the service's.
 local config = require("zulip.config")
 local M = {}

@@ -439,7 +439,7 @@ function M.stt(path, on_done, prompt)
         end
         inner_done(err, text)
     end
-    -- local speech to text with mac_stt (`voice.local_stt`), on this machine or through `via`: the audio goes over standard input, so it works across ssh too
+    -- local speech to text with works-stt (`voice.local_stt`), on this machine or through `via`: the audio goes over standard input, so it works across ssh too
     local local_stt = config.voice.local_stt
     if local_stt and #local_stt > 0 then
         local file = io.open(path, "rb")
@@ -452,7 +452,7 @@ function M.stt(path, on_done, prompt)
         end
         local ext = path:match("%.(%w+)$") or "wav"
         local program = table.concat(vim.tbl_map(vim.fn.shellescape, local_stt), " ")
-        -- hands-free standby listens only for the English control words: mac-stt's language detection heard "attention" as Chinese
+        -- hands-free standby listens only for the English control words: wstt's language detection heard "attention" as Chinese
         -- ("我听懂。") or nothing, so force English there; an open reply keeps detection (it may be Chinese)
         local lang = (prompt and not require("zulip.handsfree").reply) and " --language en" or ""
         local script = ('d="$(mktemp -d)"; f="$d/piece.%s"; cat > "$f"; %s transcribe "$f" --no-clipboard%s; s=$?; rm -rf "$d"; exit $s'):format(ext, program, lang)
@@ -901,7 +901,7 @@ local function settle(session)
     drain(session)
 end
 
---- Dictate with `mac-stt record`: it listens and transcribes while you speak; its final text on stop goes in at the cursor.
+--- Dictate with `wstt record`: it listens and transcribes while you speak; its final text on stop goes in at the cursor.
 local function dictate_stream(buf)
     local win = vim.fn.bufwinid(buf)
     local row, col = unpack(vim.api.nvim_win_get_cursor(win == -1 and 0 or win))
@@ -924,7 +924,7 @@ local function dictate_stream(buf)
             local text = vim.trim(result.stdout or "")
             session.stopped = true
             if result.code ~= 0 and text == "" and not session.cancelled then
-                fail("mac-stt record failed (exit " .. result.code .. "): " .. vim.trim(result.stderr or "") .. MIC_HINT)
+                fail("wstt record failed (exit " .. result.code .. "): " .. vim.trim(result.stderr or "") .. MIC_HINT)
             end
             session.n_sent = 1
             session.results[1] = text
@@ -1088,7 +1088,7 @@ end
 --- A partial that no longer changes for this long counts as the end of an utterance even when no further partial arrives.
 local STALL_MS = 4000
 
---- The hands-free listener on `mac-stt record`: `on_text(utterance, id, quiet)` gets the words said since the last quiet each
+--- The hands-free listener on `wstt record`: `on_text(utterance, id, quiet)` gets the words said since the last quiet each
 --- time they change (`quiet` false), then once more when the speech stopped (`quiet` true); a keyword shows up in the first form
 --- about one partial interval (1.5 s) after it is said, the final wording in the second.
 function M.listen_stream(on_text, on_done)
@@ -1126,7 +1126,7 @@ function M.listen_stream(on_text, on_done)
             listener.timer:stop()
             listener.timer:close()
             if result.code ~= 0 and not listener.stopped_by_user then
-                log("stream: mac-stt record failed: %s", vim.trim(result.stderr or ""))
+                log("stream: wstt record failed: %s", vim.trim(result.stderr or ""))
             end
             M.listener = nil
             if M.on_listener_stop and not listener.stopped_by_user then

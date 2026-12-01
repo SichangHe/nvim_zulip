@@ -9,7 +9,7 @@ local function check(name, ok, detail)
         print(("FAIL %s %s"):format(name, detail or ""))
     end
 end
-config.voice.local_tts = { vim.fn.getcwd() .. "/tests/fake/mac-tts" }
+config.voice.local_tts = { vim.fn.getcwd() .. "/tests/fake/wtts" }
 local got
 voice.tts({ "aaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbb", "line\nbreak" }, 4, function(err, bundle) got = { err = err, bundle = bundle } end)
 vim.wait(20000, function() return got ~= nil end)
@@ -26,7 +26,7 @@ voice.tts({ "cc" }, 0, function(err, bundle) again = { err = err, bundle = bundl
 vim.wait(10000, function() return again ~= nil end)
 check("engine stays loaded for a second request", again and again.bundle, vim.inspect(again and again.err))
 -- local speech to text (voice.local_stt): the audio goes over standard input to the stand-in
-config.voice.local_stt = { vim.fn.getcwd() .. "/tests/fake/mac-stt" }
+config.voice.local_stt = { vim.fn.getcwd() .. "/tests/fake/wstt" }
 local wav = vim.fn.tempname() .. ".wav"
 vim.fn.writefile({ "RIFFxxxx" }, wav, "b")
 local heard

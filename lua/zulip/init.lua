@@ -26,14 +26,18 @@ function M.setup(opts)
     })
     require("zulip.notify").start()
     require("zulip.update").start()
-    -- speech on the Mac by default when mac-stt / mac-tts are installed and no `via` is set
+    -- speech on the Mac by default when wstt / wtts (formerly mac-stt / mac-tts) are installed and no `via` is set
     local v = config.voice
     if #v.via == 0 then
-        if #v.local_stt == 0 and vim.fn.executable("mac-stt") == 1 then
-            v.local_stt = { "mac-stt" }
+        for _, name in ipairs({ "wstt", "mac-stt" }) do
+            if #v.local_stt == 0 and vim.fn.executable(name) == 1 then
+                v.local_stt = { name }
+            end
         end
-        if #v.local_tts == 0 and vim.fn.executable("mac-tts") == 1 then
-            v.local_tts = { "mac-tts" }
+        for _, name in ipairs({ "wtts", "mac-tts" }) do
+            if #v.local_tts == 0 and vim.fn.executable(name) == 1 then
+                v.local_tts = { name }
+            end
         end
     end
     require("zulip.local_tts").warm()

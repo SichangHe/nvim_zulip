@@ -1,5 +1,5 @@
--- Streaming speech to text (`mac-stt record`) and the end word, headless: `nvim -l tests/stream.lua`.
--- `tests/fake/mac-stt record` prints partials in the real format (see lua/zulip/stream.lua).
+-- Streaming speech to text (`wstt record`) and the end word, headless: `nvim -l tests/stream.lua`.
+-- `tests/fake/wstt record` prints partials in the real format (see lua/zulip/stream.lua).
 vim.env.XDG_STATE_HOME = vim.fn.tempname()
 vim.opt.rtp:prepend(vim.fn.getcwd())
 local config = require("zulip.config")
@@ -95,12 +95,12 @@ do
     hf.on = false
 end
 
--- the streaming listener against the stand-in `mac-stt record`
-local fake = vim.fn.getcwd() .. "/tests/fake/mac-stt"
+-- the streaming listener against the stand-in `wstt record`
+local fake = vim.fn.getcwd() .. "/tests/fake/wstt"
 config.voice.local_stt = { fake }
-check("stream mode is on for mac-stt, off otherwise", { stream.enabled(), (function() config.voice.local_stt = { "other-stt" }; local r = stream.enabled(); config.voice.local_stt = { fake }; return r end)() }, { true, false })
+check("stream mode is on for wstt, off otherwise", { stream.enabled(), (function() config.voice.local_stt = { "other-stt" }; local r = stream.enabled(); config.voice.local_stt = { fake }; return r end)() }, { true, false })
 local script, args = vim.fn.tempname(), vim.fn.tempname()
-vim.env.MAC_STT_FAKE_SCRIPT, vim.env.MAC_STT_FAKE_ARGS, vim.env.MAC_STT_FAKE_FINAL = script, args, "final"
+vim.env.WSTT_FAKE_SCRIPT, vim.env.WSTT_FAKE_ARGS, vim.env.WSTT_FAKE_FINAL = script, args, "final"
 --- The partials one after the other; the last repeats once, as the real one does when nothing new was said (quiet).
 local function partials(list)
     local out = vim.list_slice(list)
@@ -164,7 +164,7 @@ do -- dictation: partials in the winbar, the final text goes in on stop
     local buf = compose()
     vim.api.nvim_set_current_buf(buf)
     partials({ "hello", "hello there" })
-    vim.env.MAC_STT_FAKE_FINAL = "Hello there."
+    vim.env.WSTT_FAKE_FINAL = "Hello there."
     voice.dictate(buf)
     check("dictation: partial heard", waited(function() return voice.session and voice.session.partial == "hello there" end), true)
     voice.stop_dictation()
