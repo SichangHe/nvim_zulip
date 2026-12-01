@@ -158,7 +158,7 @@ end
 function M.enabled()
     local program = config.voice.local_stt and config.voice.local_stt[1]
     -- through `via` (ssh) a signal would not reach `record`, so the pieces stay there
-    return config.voice.stream ~= false and #config.voice.via == 0 and program ~= nil and (vim.fs.basename(program) == "wstt" or vim.fs.basename(program) == "mac-stt")
+    return config.voice.stream ~= false and #config.voice.via == 0 and program ~= nil and vim.fs.basename(program) == "wstt"
 end
 
 --- Start `record`; `on_partial(text)` gets each partial, `on_exit(result)` the end (`result.stdout` is the final text).
