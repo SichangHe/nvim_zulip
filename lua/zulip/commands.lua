@@ -82,6 +82,11 @@ local NEXT_AGENT = { "next agent", "next thread", "next unread", "next one", "sw
 local SWITCH_BACK = { "switch back", "go back", "previous agent", "switch to previous agent", "switch to the previous agent", "go back to the previous agent", "switch back to the previous agent" }
 local SEND_LOG = { "send log", "send logs", "send the log", "upload log", "upload the log", "send debug log", "send log to server" }
 
+local FUSED = {
+    switchback = { "switch", "back" }, switchnext = { "switch", "next" }, switchto = { "switch", "to" },
+    goback = { "go", "back" }, gonext = { "go", "next" }, goto = { "go", "to" },
+}
+
 local function starts_with(words, i, list)
     for _, p in ipairs(list) do
         local n = #split(p)
@@ -95,6 +100,14 @@ end
 --- `{ kind = "nav", nav }`, `{ kind = "pause" }`, `{ kind = "play" }`, `{ kind = "switch", name }`, `{ kind = "switch_back" }`,
 --- `{ kind = "next_agent" }`, `{ kind = "send_log" }`, `{ kind = "cancel" }`; words understood as nothing go to `ignored`.
 function M.parse(words, cancel_word)
+    -- 🧑 2026-12-01 "it registers switchback as one single word and fails to recognize the command": the recognizer fuses some command words
+    local split_words = {}
+    for _, w in ipairs(words) do
+        for _, part in ipairs(FUSED[w] or { w }) do
+            split_words[#split_words + 1] = part
+        end
+    end
+    words = split_words
     local out, ignored, i = {}, {}, 1
     while i <= #words do
         local t = words[i]

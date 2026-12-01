@@ -90,4 +90,15 @@ do
     notify.alert = real
 end
 
+-- 🧑 2026-12-01 "it registers switchback as one single word and fails to recognize the command"
+do
+    local commands = require("zulip.commands")
+    local function kinds(text) return vim.tbl_map(function(c) return c.kind end, (commands.parse(commands.split(text), "tornado"))) end
+    check("Switchback.", kinds("Switchback."), { "switch_back" })
+    check("switchnext", kinds("switchnext"), { "next_agent" })
+    check("goback", kinds("goback"), { "switch_back" })
+    check("switchto NAME", commands.parse(commands.split("switchto paper writer"), "tornado")[1].name, "paper writer")
+    check("switch back still works", kinds("switch back"), { "switch_back" })
+end
+
 os.exit(failures == 0 and 0 or 1)
