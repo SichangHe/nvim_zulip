@@ -57,7 +57,10 @@ check("setup: timers of each kind (update, listener, its 3 s, pulse)", timers, 4
 
 version("conversation.lua", function(s) return (s:gsub("function M.compose%(conversation, quoted%)\n", "%0    vim.g.zulip_version = 2\n")) end)
 local old_conv = conv
+local login = { site = "https://z", email = "e", key = "k", user_id = 1 }
+require("zulip.api").account = login   -- 2026-11-30: a fresh api module had no account, and reopened windows' requests failed at api.lua:31
 local status, err = require("zulip.reload").now()
+check("login kept across the reload", require("zulip.api").account, login)
 check("reload status", { status, err }, { "ok", nil })
 conv = require("zulip.conversation")
 check("modules are the new ones", conv ~= old_conv, true)

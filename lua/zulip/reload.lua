@@ -49,6 +49,7 @@ local function snapshot()
     local conv, sidebar, config = mod("conversation"), mod("sidebar"), mod("config")
     local snap = {
         opts = package.loaded["zulip"].opts,
+        account = (mod("api") or {}).account,   -- 2026-11-30 reload failed at api.lua:31: the fresh api had no account yet when reopened windows made requests
         current = conv.current, previous = conv.previous, left = conv.left, last = mod("player").last,
         handsfree = mod("handsfree").on, autoplay = config.voice.autoplay, follow = config.voice.follow,
         focus = vim.api.nvim_get_current_win(), wins = {},
@@ -182,6 +183,9 @@ function M.now()
         end
         for name, m in pairs(mods or {}) do
             package.loaded[name] = m
+        end
+        if not mods and snap.account then
+            require("zulip.api").account = snap.account
         end
         local ok, err = pcall(function()
             require("zulip").setup(snap.opts)
