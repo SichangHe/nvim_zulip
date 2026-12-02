@@ -37,6 +37,9 @@ local function fail(err)
     vim.notify("zulip voice: " .. err, vim.log.levels.ERROR)
 end
 
+--- Loading audio for longer than this plays the loading sound at once; a quicker load stays silent.
+M.LOADING_SOUND_AFTER_MS = 150
+
 --- Loading audio longer than this counts as a failed load, which the core retries after a backoff.
 M.LOAD_TIMEOUT_MS = 30000
 
@@ -352,6 +355,7 @@ end
 --- Silence the audio: kill the player process and drop a pending restart; `run.gen` makes their callbacks stale.
 local function halt(run)
     run.gen, run.play = run.gen + 1, nil
+    if run.loading_stop then run.loading_stop(); run.loading_stop = nil end
     close_timer(run, "debounce")
     if run.proc then
         run.proc:kill(15)
@@ -467,6 +471,12 @@ local function load(run, gen)
     log("player: load message %s chunk %d of %d (%s)", tostring(item.message.id), run.idx, item.n, require("zulip.local_tts").enabled() and "local speech, service as fallback" or "voice service")
     local done = false
     local timeout = vim.uv.new_timer()
+    local sound = vim.uv.new_timer()
+    sound:start(M.LOADING_SOUND_AFTER_MS, 0, vim.schedule_wrap(function()
+        if not done and M.run == run and not run.loading_stop then
+            run.loading_stop = require("zulip.voice").loading_sound()
+        end
+    end))
     local function report(err, bundle)
         if done then
             return
@@ -474,6 +484,9 @@ local function load(run, gen)
         done = true
         timeout:stop()
         timeout:close()
+        sound:stop()
+        sound:close()
+        if run.loading_stop then run.loading_stop(); run.loading_stop = nil end
         if M.run == run and core.lib().pl_gen(M.h) == gen then
             run.bundle, run.error = bundle, err
             feed(run, LOADED, gen, err and 0 or 1)

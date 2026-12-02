@@ -1056,6 +1056,35 @@ function M.earcon(kind)
     end)
 end
 
+--- 🧑 2026-12-01 "the loading notification sound must play IMMEDIATELY": a quiet phone ringback (440 + 480 Hz, 2 s on, 4 s off, as the web app's) through the audio actor,
+--- so it never overlaps speech and does not pause the reading. Returns `stop()`, which silences it at once (or keeps it from ever starting, if still queued).
+local ringback
+function M.loading_sound()
+    if not ringback then
+        local pcm = {}
+        for i = 0, 6 * 16000 - 1 do
+            local t = i / 16000
+            local env = t < 2 and math.min(1, t / 0.03, (2 - t) / 0.03) or 0
+            pcm[#pcm + 1] = le(math.floor(0.06 * 32767 * env * (math.sin(2 * math.pi * 440 * t) + math.sin(2 * math.pi * 480 * t))) % 65536, 2)
+        end
+        ringback = wav(table.concat(pcm))
+    end
+    local state = { stopped = false }
+    require("zulip.audio").enqueue({ holds = false, max_ms = 40000 }, function(done)
+        local function cycle()
+            if state.stopped then return done() end
+            M.mute_until_ms = vim.uv.now() + 2350
+            state.proc = spawn(config.voice.play_cmd, { stdin = ringback, text = false }, cycle)
+        end
+        cycle()
+        return function() state.stopped = true; if state.proc then pcall(function() state.proc:kill(15) end) end end
+    end)
+    return function()
+        state.stopped = true
+        if state.proc then pcall(function() state.proc:kill(15) end) end
+    end
+end
+
 --- Say a short confirmation such as "back three", then call `then_do` (also when speech fails, at once, so a command never waits on it).
 function M.say(text, then_do)
     then_do = then_do or function() end
