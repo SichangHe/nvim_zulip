@@ -78,6 +78,7 @@ local function topic_lines()
 end
 
 local function close_box(reply)
+    if not reply.buf then return end   -- a command session has no compose box
     if not reply.had_compose and vim.api.nvim_buf_is_valid(reply.buf) then
         for _, w in ipairs(vim.fn.win_findbuf(reply.buf)) do
             if #vim.api.nvim_list_wins() > 1 then pcall(vim.api.nvim_win_close, w, false) end
@@ -89,12 +90,17 @@ local function close_box(reply)
 end
 
 local function show(reply, text)
-    if vim.api.nvim_buf_is_valid(reply.buf) then
+    if reply.buf and vim.api.nvim_buf_is_valid(reply.buf) then
         vim.api.nvim_buf_set_lines(reply.buf, 0, -1, false, vim.split(vim.trim(reply.base .. " " .. text), "\n"))
     end
 end
 
-local function open_reply()
+local function open_reply(command)
+    if command then   -- command mode: reading pauses, but there is no compose box
+        M.reply = { command = true }
+        if player.run and not player.run.paused then player.toggle_pause(); paused_by_us = true end
+        return
+    end
     local from_win, had_compose = vim.api.nvim_get_current_win(), false
     for _, w in ipairs(vim.api.nvim_list_wins()) do
         if vim.tbl_contains(vim.tbl_values(require("zulip.conversation").composes), vim.api.nvim_win_get_buf(w)) then had_compose = true end
@@ -148,9 +154,9 @@ function act.capture_from(a) voice.log("voice core: command capture from %d ms (
 function act.draft(a) if M.reply then show(M.reply, a.text) end end
 function act.send(a)
     local reply = M.reply
-    if not reply then return end
+    if not reply or not reply.buf then return end
     show(reply, a.text)
-    if vim.api.nvim_buf_is_valid(reply.buf) then
+    if reply.buf and vim.api.nvim_buf_is_valid(reply.buf) then
         vim.api.nvim_buf_call(reply.buf, function() vim.cmd("silent write") end)
     end
     voice.log("voice control: reply sent: %q", a.text)
@@ -196,7 +202,7 @@ function M.step(tag, text, a, b, c, d)
     local n = lib.vs_step(h, tag, text, #text, a or 0, b or 0, c or 0, d or 0, core.now())
     local out = n > 0 and ffi.string(lib.vs_out(), n) or ""
     local after = state()
-    if bit.band(after, STATE.session) ~= 0 and bit.band(before, STATE.session) == 0 then open_reply() end
+    if bit.band(after, STATE.session) ~= 0 and bit.band(before, STATE.session) == 0 then open_reply(bit.band(after, STATE.command) ~= 0) end
     for _, rec in ipairs(n > 0 and vim.split(out, "\30", { plain = true }) or {}) do
         local f = vim.split(rec, "\31", { plain = true })
         local kind = f[1]
@@ -256,6 +262,9 @@ function M.kws(word, _, seconds)
     voice.log("voice control: on-device keyword %s", word)
     M.step(TAG.keyword, "", KW[word] or 3, (seconds or 0) * 1000)
 end
+
+--- Whether command mode is open now (`player` holds reading that starts meanwhile).
+function M.in_command() return lib ~= nil and bit.band(state(), STATE.command) ~= 0 end
 
 function M.switch_back() act.switch_back() end
 function M.next_unread() act.switch_next() end

@@ -123,6 +123,7 @@ local function restore(snap)
     config.voice.autoplay, config.voice.follow = snap.autoplay, snap.follow
     require("zulip.local_tts").warm()
     conv.left, require("zulip.player").last = snap.left, snap.last
+    conv.reopening = true   -- reopening the windows is not a switch: nothing is announced
     local current_win
     for _, w in ipairs(snap.wins) do
         if snap.current and w.conversation.key == snap.current.key then
@@ -135,6 +136,7 @@ local function restore(snap)
         state.handsfree = snap.handsfree   -- taken by the next new conversation buffer, which is the current one
         open_in(current_win, snap.current)
     end
+    conv.reopening = false
     conv.previous = snap.previous
     if snap.sidebar then
         local sidebar = require("zulip.sidebar")
