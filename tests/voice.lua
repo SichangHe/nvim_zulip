@@ -53,11 +53,19 @@ do
     check("the cancel word still discards a reply", hf.reply == nil, true)
     hf.heard("Attention.")
     hf.heard("Attention hello potato next")
-    check("command word inside a reply stays text", { hf.reply ~= nil, hf.reply and hf.reply.text, hf.command_until }, { true, "hello potato next", nil })
+    check("command word inside a reply is dropped, not a mode switch", { hf.reply ~= nil, hf.reply and hf.reply.text, hf.command_until }, { true, "hello next", nil })
     check("pace: input long, standby short", { select(2, voice.pace()) >= 4, hf.label() }, { true, "voice control: INPUT mode" })
     hf.reply = nil
     check("standby pace", { voice.pace() }, { 450, 4 })
     hf.on, voice.listener = false, real_listener
+end
+do -- 🧑 "give me some room to think after each question": a paragraph or bullet's last chunk ends with U+2029, the wtts and service pause marker
+    local blocks = voice.blocks("Intro line.\n\n- first bullet?\n- " .. ("Word word word. "):rep(40))
+    local chunks, block_of = voice.chunks(blocks), {}
+    for b, bl in ipairs(blocks) do for _ = 1, #voice.chunks({ bl }) do table.insert(block_of, b) end end
+    local mark = "\u{2029}"
+    check("paragraph ends", voice.with_paragraph_ends(chunks, block_of, 0, #chunks), { chunks[1] .. mark, chunks[2] .. mark, chunks[3], chunks[4], chunks[5] .. mark })
+    check("paragraph ends of a later slice", voice.with_paragraph_ends(chunks, block_of, 3, 2), { chunks[4], chunks[5] .. mark })
 end
 if not vim.env.ZULIPRC then
     os.exit(failures == 0 and 0 or 1)

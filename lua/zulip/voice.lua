@@ -165,6 +165,9 @@ function M.blocks(content)
     return blocks
 end
 
+--- U+2029, put at the end of a chunk that ends a paragraph or bullet: wtts and the voice service add a pause there.
+M.PARAGRAPH_END = "\226\128\169"
+
 --- The strings to say for `blocks`, in order.
 function M.chunks(blocks)
     local chunks = {}
@@ -172,6 +175,18 @@ function M.chunks(blocks)
         vim.list_extend(chunks, groups(block.speech))
     end
     return chunks
+end
+
+--- The `n` chunks of `chunks` after the first `idx`, each ending a paragraph or bullet (the next chunk is in another block of `block_of`, or none follows)
+--- ending with `PARAGRAPH_END`: the speech engine adds its `[pauses] paragraph_ms` silence there.
+function M.with_paragraph_ends(chunks, block_of, idx, n)
+    local texts = vim.list_slice(chunks, idx + 1, idx + n)
+    for i = 1, #texts do
+        if block_of[idx + i] ~= block_of[idx + i + 1] then
+            texts[i] = texts[i] .. M.PARAGRAPH_END
+        end
+    end
+    return texts
 end
 
 --- A bundle in `bundles` with the chunk `idx` of message `message_id`, or `nil`.
@@ -1042,6 +1057,35 @@ function M.earcon(kind, then_do)
         end)
         return function() pcall(function() proc:kill(15) end) end
     end)
+end
+
+--- 🧑 2026-12-01 "the loading notification sound must play IMMEDIATELY": a quiet phone ringback (440 + 480 Hz, 2 s on, 4 s off, as the web app's) through the audio actor,
+--- so it never overlaps speech and does not pause the reading. Returns `stop()`, which silences it at once (or keeps it from ever starting, if still queued).
+local ringback
+function M.loading_sound()
+    if not ringback then
+        local pcm = {}
+        for i = 0, 6 * 16000 - 1 do
+            local t = i / 16000
+            local env = t < 2 and math.min(1, t / 0.03, (2 - t) / 0.03) or 0
+            pcm[#pcm + 1] = le(math.floor(0.06 * 32767 * env * (math.sin(2 * math.pi * 440 * t) + math.sin(2 * math.pi * 480 * t))) % 65536, 2)
+        end
+        ringback = wav(table.concat(pcm))
+    end
+    local state = { stopped = false }
+    require("zulip.audio").enqueue({ holds = false, max_ms = 40000 }, function(done)
+        local function cycle()
+            if state.stopped then return done() end
+            M.mute_until_ms = vim.uv.now() + 2350
+            state.proc = spawn(config.voice.play_cmd, { stdin = ringback, text = false }, cycle)
+        end
+        cycle()
+        return function() state.stopped = true; if state.proc then pcall(function() state.proc:kill(15) end) end end
+    end)
+    return function()
+        state.stopped = true
+        if state.proc then pcall(function() state.proc:kill(15) end) end
+    end
 end
 
 --- Say a short confirmation such as "back three", then call `then_do` (also when speech fails, at once, so a command never waits on it).

@@ -83,7 +83,7 @@ check("reply still open, speech kept", hf.reply and hf.reply.text, "Just do them
 clock = clock + 57000
 local later = ". We have any bugs, we fix it for the old branch, but also port it to the new core if it still applies. Since this is somewhat a rewrite, try to do it clean. Tomato. Potato. Switch next. Switch next. "
 partial(0, later)
-local expect = "Just do them all. We don't need them deployed. Right now, so. We have any bugs, we fix it for the old branch, but also port it to the new core if it still applies. Since this is somewhat a rewrite, try to do it clean. Tomato. Potato. Switch next. Switch next."
+local expect = "Just do them all. We don't need them deployed. Right now, so. We have any bugs, we fix it for the old branch, but also port it to the new core if it still applies. Since this is somewhat a rewrite, try to do it clean. Tomato. Switch next. Switch next."
 check("a minute of new speech in one partial is not dropped (the reply keeps both stretches)", hf.reply and hf.reply.text, expect)
 -- the same without a reply: the utterance is all of the new speech (log 21:21:38: it was mapped to "")
 local stream = require("zulip.stream")
