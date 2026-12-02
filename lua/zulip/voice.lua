@@ -165,6 +165,9 @@ function M.blocks(content)
     return blocks
 end
 
+--- U+2029, put at the end of a chunk that ends a paragraph or bullet: wtts and the voice service add a pause there.
+M.PARAGRAPH_END = "\226\128\169"
+
 --- The strings to say for `blocks`, in order.
 function M.chunks(blocks)
     local chunks = {}
@@ -172,6 +175,18 @@ function M.chunks(blocks)
         vim.list_extend(chunks, groups(block.speech))
     end
     return chunks
+end
+
+--- The `n` chunks of `chunks` after the first `idx`, each ending a paragraph or bullet (the next chunk is in another block of `block_of`, or none follows)
+--- ending with `PARAGRAPH_END`: the speech engine adds its `[pauses] paragraph_ms` silence there.
+function M.with_paragraph_ends(chunks, block_of, idx, n)
+    local texts = vim.list_slice(chunks, idx + 1, idx + n)
+    for i = 1, #texts do
+        if block_of[idx + i] ~= block_of[idx + i + 1] then
+            texts[i] = texts[i] .. M.PARAGRAPH_END
+        end
+    end
+    return texts
 end
 
 --- A bundle in `bundles` with the chunk `idx` of message `message_id`, or `nil`.

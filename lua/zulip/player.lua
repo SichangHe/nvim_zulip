@@ -409,7 +409,8 @@ local function get_bundle(item, idx, on_done, now)
     end
     item.waiting[idx] = { on_done }
     local n = require("zulip.local_tts").enabled() and (now and 1 or LOCAL_BATCH) or voice.SPEECH_BATCH
-    voice.tts(vim.list_slice(item.chunks, idx + 1, idx + n), idx, function(err, rendered)
+    local texts = voice.with_paragraph_ends(item.chunks, item.block_of, idx, n)
+    voice.tts(texts, idx, function(err, rendered)
         local callbacks = item.waiting[idx]
         item.waiting[idx] = nil
         if rendered then
