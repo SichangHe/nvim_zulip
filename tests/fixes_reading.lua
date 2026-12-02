@@ -86,6 +86,26 @@ do -- 🧑 "move to the end of each chunk as soon as that chunk has played": the
     player.stop()
 end
 
+do -- 🧑 2026-12-01 "It got stuck after switching to an urgent thread that redirects back. It could not resume the playback, even after I said resume"
+    conv_messages = { message(1, 2, "Stuck paragraph one.\n\nStuck paragraph two.") }
+    conv.bufs, conv.shown = {}, {}
+    vim.cmd("silent! %bwipeout!")
+    conv.open(C)
+    flush()
+    buf = conv.bufs[C.key]
+    config.voice.play_cmd = { "sleep", "30" }
+    player.read(buf, C.key, { conv_messages[1] }, 0, function() end)
+    vim.wait(8000, function() return player.run and player.run.state == "playing" end, 20)
+    player.hold()                                   -- command mode holds the reading
+    player.run.held, player.run.holders = false, nil   -- a switch command drops the hold without resuming (release_after_command)
+    check("left stuck: not playing, not paused", { player.run.state ~= "playing", player.run.paused or false }, { true, false })
+    hf.on, hf.reply, hf.command_until, hf.choice = true, nil, nil, nil
+    hf.heard("Potato. Resume.")
+    hf.on = false
+    check("'resume' continues the stuck reading", vim.wait(8000, function() return player.run and player.run.state == "playing" end, 20), true)
+    player.stop()
+end
+
 do -- 🧑 "Why ... do you place the cursor back? To the beginning of the message after you finish talking": it stays at the end of what was read
     conv_messages = { message(1, 2, "Only paragraph, read to its end.") }
     conv.bufs, conv.shown = {}, {}

@@ -755,6 +755,24 @@ function M.change_speed(delta)
     M.paint()
 end
 
+--- Continue the current reading whatever stopped it: the human's pause, or a hold left behind (🧑 2026-12-01 "It got stuck after switching to an urgent thread that redirects back. It could not resume the playback, even after I said resume":
+--- command mode held the reading, the switch dropped the hold without resuming, and "resume" only undid a pause). Returns whether there was a reading.
+function M.continue()
+    local run = M.run
+    if not run then
+        return false
+    end
+    if run.paused then
+        M.toggle_pause()
+    elseif run.held or run.state ~= "playing" then
+        require("zulip.voice").log("player: resume: clearing a leftover hold (state %s)", tostring(run.state))
+        run.held, run.holders = false, nil
+        resume(run)
+        M.paint()
+    end
+    return true
+end
+
 --- Keep the spoken chunk in view, or stop doing so.
 function M.toggle_follow()
     config.voice.follow = not config.voice.follow
