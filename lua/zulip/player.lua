@@ -653,12 +653,15 @@ function feed(run, tag, a, b)
     end
 end
 
---- Who holds playback (input mode, command mode, the audio actor): outlives any one reading.
+--- Holds made while no reading exists; the next reading takes them over. While a reading exists its holds are `run.holders`, and a reading that replaces it inherits them.
 M.holders = {}
 
 --- Read `messages` (`{ id, sender_full_name, content }`) of the conversation buffer `buf` with key `key`
 --- from `idx` of the first one, replacing any reading; `mark(id)` is called as each message ends.
 function M.read(buf, key, messages, idx, mark)
+    local inherited = M.run and M.run.held and M.run.holders or M.holders   -- a hold outlives the reading it was made on
+    inherited = vim.deepcopy(inherited)
+    M.holders = {}
     M.stop()
     local ok, lib = pcall(core.lib)
     if not ok then
@@ -686,8 +689,8 @@ function M.read(buf, key, messages, idx, mark)
             end
         end
         feed(run, PLAY, flat_of(run, #run.items + 1, 0), start)
-        if next(M.holders) then   -- a hold is on: this reading waits for the release instead of talking over the human
-            run.holders, run.held = vim.deepcopy(M.holders), true
+        if next(inherited) then   -- a hold is on: this reading waits for the release instead of talking over the human
+            run.holders, run.held = inherited, true
             feed(run, PAUSE, 0)
             halt(run)
         end
@@ -892,7 +895,7 @@ end
 --- Hold playback while dictating or while a sound or prompt plays (`who`: "voice" by default, "actor" for the audio actor).
 --- The reading resumes only when nobody holds it any more.
 function M.hold(who)
-    M.holders[who or "voice"] = true   -- 2026-12-02 kept across runs: a reading started during the hold (switch, autoplay, gs) starts held, see M.read
+    if not M.run then M.holders[who or "voice"] = true end   -- 2026-12-02 no reading yet: the hold waits for the one a switch, autoplay or gs starts (M.read)
     for _, proc in pairs(M.procs) do
         proc:kill(15)
     end
