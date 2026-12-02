@@ -765,6 +765,26 @@ M.current, M.previous = nil, nil
 
 M.ctxs = {}   -- conversation key -> its hands-free context (compose buffer, stepping)
 M.resume_on_load = {}   -- conversation key -> the next load (from an open) may continue a reading cut off there
+--- THE conversation the human is on. The display, the playback and the reply target all read it (`M.current`; the hands-free context is `M.context()`), and this is the only
+--- place that changes it, for every way of getting there (an open, `:b`, a picker, a window). It is atomic: the previous one is remembered, and
+--- playback of any other buffer stops before anything of the new one starts (a held or half-loaded reading of the old thread used to stay `player.run`).
+--- 🧑 2026-12-02 "After switching to the work consolidation thread the display showed it, but terminal_viz kept playing and replies still went to terminal_viz".
+function M.set_current(conversation)
+    if M.current and M.current.key ~= conversation.key then
+        M.previous = M.current
+    end
+    M.current = conversation
+    local run = player.run
+    if run and run.buf ~= M.bufs[conversation.key] then
+        player.stop()
+    end
+end
+
+--- The hands-free context (compose buffer, stepping) of the conversation that is current now; `nil` before any conversation was opened.
+function M.context()
+    return M.current and M.ctxs[M.current.key]
+end
+
 function M.open(conversation)
     -- 🧑 "make the urgent channels just redirect the human to the real channels": an urgent-channel conversation opens the agent's AMH thread
     if conversation.channel and vim.tbl_contains(config.notify.channels, conversation.channel) and conversation.topic then
@@ -785,17 +805,11 @@ function M.open(conversation)
             conversation = real
         end
     end
-    if M.current and M.current.key ~= conversation.key then
-        M.previous = M.current
-    end
     M.resume_on_load[conversation.key] = true   -- 🧑 2026-12-01 "After switching. If autoplay is on, of course it should automatically play": every open, also one landing back on the same thread
-    M.current = conversation
+    M.set_current(conversation)
     -- 🧑 URGENT "I presume I'm sending messages to the wrong agents too": the hands-free context was set only when a conversation's buffer was
     -- first made, so after switching back to an existing buffer, voice replies went to the conversation opened last for the first time.
-    -- It follows every open now.
-    if M.ctxs[conversation.key] and require("zulip.handsfree").on then
-        require("zulip.handsfree").ctx = M.ctxs[conversation.key]
-    end
+    -- It follows every open now: `M.context()` reads `M.current`, there is no second copy to keep in step.
     local buf = M.bufs[conversation.key]
     if not valid(buf) then
         buf = vim.api.nvim_create_buf(true, true)
@@ -873,9 +887,6 @@ function M.open(conversation)
             end
         end
         local state = require("zulip.state")
-        if require("zulip.handsfree").on then
-            require("zulip.handsfree").ctx = handsfree_ctx   -- commands and replies follow the conversation now open
-        end
         if state.handsfree and not require("zulip.handsfree").on then
             state.handsfree = false
             vim.schedule(function()
@@ -907,10 +918,7 @@ function M.open(conversation)
                     return
                 end
                 voice.log("conversation: entered %s by hand: it is the current conversation now", conversation.key)
-                M.previous, M.current = M.current, conversation
-                if require("zulip.handsfree").on and M.ctxs[conversation.key] then
-                    require("zulip.handsfree").ctx = M.ctxs[conversation.key]
-                end
+                M.set_current(conversation)
             end,
         })
         vim.api.nvim_create_autocmd("BufWinEnter", {

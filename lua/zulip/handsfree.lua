@@ -327,7 +327,7 @@ local function open(rest)
     if target then
         return switch_to(target)
     end
-    local ctx = M.ctx
+    local ctx = require("zulip.conversation").context() or M.ctx
     local from_win = vim.api.nvim_get_current_win()
     local had_compose = false
     for _, w in ipairs(vim.api.nvim_list_wins()) do
@@ -463,7 +463,7 @@ local function run_commands(words)
     for _, c in ipairs(list) do
         voice.log("voice control: command %s", vim.inspect(c, { newline = " ", indent = "" }))
         if c.kind == "nav" then
-            local nav, ctx = c.nav, M.ctx
+            local nav, ctx = c.nav, require("zulip.conversation").context() or M.ctx
             navs[#navs + 1] = function()
                 if player.run and player.run.paused then
                     player.toggle_pause()
