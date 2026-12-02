@@ -51,10 +51,17 @@ function M.utterance(base, text)
     end
     -- Walk from the start so that a repeated word (a command word said twice) matches its first occurrence and the repeat stays new.
     -- A match that stands alone (neither neighbour matched) far from the end of the base is a coincidence of an old word, not an anchor.
-    local last_i, last_j, run, i, j = 0, 0, 0, 1, 1
+    local last_i, last_j, run, i, j, kept = 0, 0, 0, 1, 1, 0
     local function close_run(end_i, end_j)
         if run >= 2 or (run == 1 and (n <= 3 or end_i > n - 3)) then
-            last_i, last_j = end_i, end_j
+            -- The words of the take before this anchor must be mostly the old text. If not, the take moved on by more than the window
+            -- while nothing was heard, and the anchor is the human repeating a phrase ("tomato, potato, switch next" twice): everything
+            -- before it is new speech, not to be dropped.
+            if (kept + run) * 2 >= end_j then
+                last_i, last_j, kept = end_i, end_j, kept + run
+            else
+                last_i, last_j, kept = 0, 0, 0
+            end
         end
         run = 0
     end
@@ -78,7 +85,7 @@ function M.utterance(base, text)
     local from, edit = last_j + 1, require("zulip.handsfree").edit_distance
     -- a word right after the last match that only differs from the old text's word there is that word revised
     local k = 1
-    while words[from] and base_tail[last_i + k] and edit(words[from].norm, base_tail[last_i + k].norm) <= 2 do
+    while last_i > 0 and words[from] and base_tail[last_i + k] and edit(words[from].norm, base_tail[last_i + k].norm) <= 2 do
         from, k = from + 1, k + 1
     end
     return table.concat(vim.tbl_map(function(w) return w.raw end, vim.list_slice(words, from)), " ")
