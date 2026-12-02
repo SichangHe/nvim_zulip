@@ -1107,6 +1107,7 @@ local STALL_MS = 4000
 function M.listen_stream(on_text, on_done, on_kws)
     local stream = require("zulip.stream")
     local tr = stream.tracker(vim.uv.now())
+    require("zulip.handsfree").done_id = nil   -- ids start again at 1
     local listener = { tracker = tr, started_ms = vim.uv.now(), timer = vim.uv.new_timer() }
     local function ended()
         local now = vim.uv.now()
@@ -1114,11 +1115,33 @@ function M.listen_stream(on_text, on_done, on_kws)
         log("stream: utterance %d ended: %q", id, utt)
         on_text(utt, id, true)
     end
-    listener.timer:start(250, 250, vim.schedule_wrap(function()
+    local function tick()
         if stream.is_quiet(tr, vim.uv.now(), STALL_MS) and not listener.stopped then
             ended()
         end
-    end))
+    end
+    -- A reply that ended (sent or discarded) ends the utterance: what the take says next, the rest of the same breath ("tomato,
+    -- potato, switch next"), is a new utterance, not part of one `handsfree` has finished with.
+    local function split_done()
+        if tr.utt ~= "" and require("zulip.handsfree").done_id == tr.id then
+            local utt, id = stream.close(tr, vim.uv.now())
+            log("stream: utterance %d is done, the next words start utterance %d (it said %q)", id, tr.id, utt)
+        end
+    end
+    local function partial(text)
+        split_done()
+        local utt, id, changed = stream.feed(tr, text, vim.uv.now())
+        log("stream: partial %q -> utterance %d %q%s", text:sub(-200), id, utt, changed and "" or " (same)")
+        if changed and utt ~= "" then
+            on_text(utt, id, false)
+        end
+        split_done()
+        if stream.is_quiet(tr, vim.uv.now(), STALL_MS) then
+            ended()
+        end
+    end
+    listener.timer:start(250, 250, vim.schedule_wrap(tick))
+    listener.partial, listener.tick = partial, tick   -- the tests feed these directly
     M.listener = listener
     listener.recorder = stream.start(config.voice.stream_language or nil, {
         on_ready = function(ms)
@@ -1127,16 +1150,7 @@ function M.listen_stream(on_text, on_done, on_kws)
         on_kws = config.voice.kws ~= false and on_kws and function(word)
             on_kws(word, tr)
         end or nil,
-        on_partial = function(text)
-            local utt, id, changed = stream.feed(tr, text, vim.uv.now())
-            log("stream: partial %q -> utterance %d %q%s", text:sub(-200), id, utt, changed and "" or " (same)")
-            if changed and utt ~= "" then
-                on_text(utt, id, false)
-            end
-            if stream.is_quiet(tr, vim.uv.now(), STALL_MS) then
-                ended()
-            end
-        end,
+        on_partial = partial,
         on_exit = function(result)
             listener.stopped = true
             listener.timer:stop()

@@ -688,6 +688,12 @@ function M.heard(text)
         end
         local kinds = run_commands(words)
         M.release_after_command(kinds)
+        -- the start word is an order to take down what follows: when it is no command, it is a reply, not noise
+        local rest = M.after_start_word(text)
+        if #kinds == 0 and rest and rest ~= "" and not M.ends_with_cancel(rest) then
+            voice.log("voice control: the start word in command mode with no command after it, opening a reply with %q", rest)
+            open(rest)
+        end
         return player.paint()
     end
     if M.reply then
@@ -739,6 +745,21 @@ local function is_tail_of(old, new)
     return true
 end
 
+--- Whether `new` is a revision or extension of `old` (same utterance, later wording): at least a third of the words of the shorter
+--- one are in the other, or one is empty. Unrelated words mean a new stretch of speech.
+function M.overlaps(old, new)
+    local a, b = words_of(normalize(old)), words_of(normalize(new))
+    if #a == 0 or #b == 0 then
+        return true
+    end
+    local set, hits = {}, 0
+    for _, w in ipairs(a) do set[w] = true end
+    for _, w in ipairs(b) do
+        if set[w] then hits = hits + 1 end
+    end
+    return hits * 3 >= math.min(#a, #b)
+end
+
 --- Handle the utterance so far from the streaming listener (`wstt record`, see `zulip.stream`): `utt` is everything said since
 --- the last quiet and changes with each partial (about every 1.5 s); `quiet` is true when the speech stopped, and `utt` is then final.
 --- Keywords act on the partials: the start word opens a reply, a lone command word opens command mode, the end word marks the reply
@@ -781,7 +802,7 @@ function M.stream(utt, id, quiet)
         reply.done, reply.live, reply.utt_id = "", "", id
     end
     if reply.utt_id ~= id then
-        reply.done, reply.live, reply.utt_id = vim.trim(reply.done .. " " .. reply.live), "", id
+        reply.done, reply.live, reply.stash, reply.utt_id = vim.trim(reply.done .. " " .. (reply.stash or "") .. " " .. reply.live), "", nil, id
     end
     if M.ends_with_cancel(utt) then
         voice.log("voice control: cancel word, reply discarded")
@@ -789,6 +810,15 @@ function M.stream(utt, id, quiet)
         return cancel_reply(reply)
     end
     local live = M.after_start_word(utt) or utt
+    -- the same utterance came back with unrelated words (a segment is being transcribed, or the take moved on while nothing was
+    -- heard): the earlier words stay in the reply, and go when the later wording has them again at its start
+    if reply.stash and M.overlaps(reply.stash, table.concat(vim.list_slice(words_of(live), 1, #words_of(reply.stash)), " ")) then
+        reply.stash = nil
+    end
+    if reply.utt_id == id and reply.live ~= "" and not reply.command and not M.overlaps(reply.live, live) and not is_tail_of(reply.live, live) then
+        voice.log("voice control: the utterance changed to unrelated words, keeping the earlier ones: %q", reply.live)
+        reply.stash = vim.trim((reply.stash or "") .. " " .. reply.live)
+    end
     if reply.command and M.reply_command(reply, live, id, quiet) then
         return
     end
@@ -810,7 +840,7 @@ function M.stream(utt, id, quiet)
     if is_tail_of(reply.live, live) then
         return voice.log("voice control: partial lost its beginning (a segment is being transcribed), kept the longer text")
     end
-    local text = vim.trim(reply.done .. " " .. live)
+    local text = vim.trim(reply.done .. " " .. (reply.stash or "") .. " " .. live)
     if reply.end_seen and not M.strip_end_word(text) then
         if M.strip_end_word(without_noise(text)) then   -- only non-Latin noise follows the end word
             return voice.log("voice control: %q ignored, the end word was already said", live)
