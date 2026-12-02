@@ -1,5 +1,5 @@
 -- On-device keywords from `wstt record` (`kws: WORD t=SECONDS` lines), headless: `nvim --headless -u NONE -l tests/kws.lua`.
--- ATTENTION opens a reply, POTATO enters command mode (also inside a reply), TOMATO sends once the transcript confirms,
+-- ATTENTION opens a reply, POTATO enters command mode from standby only, TOMATO sends once the transcript confirms,
 -- TORNADO cancels; the partials of the same speech must neither repeat a sound nor undo any of it.
 vim.env.XDG_STATE_HOME = vim.fn.tempname()
 vim.opt.rtp:prepend(vim.fn.getcwd())
@@ -120,45 +120,16 @@ do -- POTATO from standby enters command mode at once; its transcript neither re
     hf.on, hf.command_until = false, nil
 end
 
-do -- POTATO inside a reply: words before it stay, the commands after it run, then the reply goes on
+do -- STANDING RULE (human, 2026-12-02): input and command mode never switch into each other mid-session; the command word is not reply text either
     later()
     local buf = fresh()
     hf.kws("ATTENTION", tr)
     hf.stream("Attention so the thing", 1, false)
+    local before = #earcons
     hf.kws("POTATO", tr)
-    check("command mode inside the reply", { hf.reply ~= nil, hf.reply.command ~= nil, earcons }, { true, true, { "ready", "command" } })
-    hf.stream("Attention so the thing potato", 1, false)
-    check("the command word is not reply text", { hf.reply.text, lines(buf) }, { "so the thing", "so the thing" })
+    check("POTATO inside a reply: no mode change, no sound", { hf.reply ~= nil, hf.reply.command, hf.command_until, #earcons }, { true, nil, nil, before })
     hf.stream("Attention so the thing potato stop", 1, true)
-    check("the command ran, input mode is back with the text kept", { hf.reply ~= nil, hf.reply and hf.reply.command, lines(buf), notes[#notes] }, { true, nil, "so the thing", "zulip voice: paused" })
-    hf.stream("and more words", 2, false)
-    check("later speech is reply text again", hf.reply and hf.reply.text ~= "", true)
-    hf.on, hf.reply = false, nil
-end
-
-do -- a lone command word inside a reply: the next utterance is the command
-    later()
-    local buf = fresh()
-    hf.kws("ATTENTION", tr)
-    hf.stream("Attention so the thing", 1, false)
-    hf.kws("POTATO", tr)
-    hf.stream("Attention so the thing potato", 1, false)
-    hf.stream("Attention so the thing potato", 1, true)
-    check("waiting for the command", hf.reply.command ~= nil, true)
-    hf.stream("next", 2, false)
-    hf.stream("next", 2, true)
-    check("the next utterance ran as a command (a step), the draft is kept", { steps, lines(buf), hf.reply }, { { { "chunk", 1 } }, "so the thing", nil })
-    hf.on = false
-end
-
-do -- a false command word inside a reply: the transcript lacks it, the speech is reply text
-    later()
-    local buf = fresh()
-    hf.kws("ATTENTION", tr)
-    hf.kws("POTATO", tr)
-    hf.stream("Attention nothing special", 1, false)
-    hf.stream("Attention nothing special", 1, true)
-    check("false hit: back to input, the words kept", { hf.reply and hf.reply.command, lines(buf) }, { nil, "nothing special" })
+    check("the command word is neither a command nor reply text", { hf.reply ~= nil, hf.reply.text, hf.command_until, notes[#notes] ~= "zulip voice: paused" }, { true, "so the thing stop", nil, true })
     hf.on, hf.reply = false, nil
 end
 

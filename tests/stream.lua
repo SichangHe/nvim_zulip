@@ -130,7 +130,7 @@ do -- the command word alone opens command mode from the partial; in input mode 
     partials({ "Attention", "Attention hello world", "Attention hello world Potato", "Attention hello world Potato next Tomato" })
     listen(buf)
     check("command word then start word then end word: sent", waited(function() return #sent == 1 end), true)
-    check("input mode never switched to command mode, the reply is the final wording", sent[1], "hello world Potato next")
+    check("input mode never switched to command mode, the command word is not sent", sent[1], "hello world next")
     check("back to standby", { hf.reply, hf.label() }, { nil, "voice control: standby (say attention or potato)" })
     stop()
 end

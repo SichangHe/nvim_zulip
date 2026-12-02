@@ -52,7 +52,7 @@ do
     check("the cancel word still discards a reply", hf.reply == nil, true)
     hf.heard("Attention.")
     hf.heard("Attention hello potato next")
-    check("command word inside a reply stays text", { hf.reply ~= nil, hf.reply and hf.reply.text, hf.command_until }, { true, "hello potato next", nil })
+    check("command word inside a reply is dropped, not a mode switch", { hf.reply ~= nil, hf.reply and hf.reply.text, hf.command_until }, { true, "hello next", nil })
     check("pace: input long, standby short", { select(2, voice.pace()) >= 4, hf.label() }, { true, "voice control: INPUT mode" })
     hf.reply = nil
     check("standby pace", { voice.pace() }, { 450, 4 })
