@@ -103,6 +103,14 @@ do -- 🧑 2026-12-01 "It got stuck after switching to an urgent thread that red
     hf.heard("Potato. Resume.")
     hf.on = false
     check("'resume' continues the stuck reading", vim.wait(8000, function() return player.run and player.run.state == "playing" end, 20), true)
+    -- 🧑 "After switching. If autoplay is on, of course it should automatically play": a switch landing back on the same thread continues by itself
+    player.hold()
+    player.run.held, player.run.holders = false, nil
+    config.voice.autoplay = true
+    conv.open(C)
+    flush()
+    check("a switch back to the same thread continues the reading", vim.wait(8000, function() return player.run and player.run.state == "playing" end, 20), true)
+    config.voice.autoplay = false
     player.stop()
 end
 

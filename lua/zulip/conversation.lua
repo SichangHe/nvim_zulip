@@ -348,9 +348,14 @@ function M.load(conversation)
                 mark_upto(buf, id)
             end)
             -- 🧑 "When I switched to a previous channel or thread, it did not resume playing": a reading cut off by switching away continues where it stopped
-            if #unread_others == 0 and M.resume_on_load[conversation.key] and config.voice.autoplay and not player.run and M.current and M.current.key == conversation.key then
+            -- One rule after a switch with autoplay on: unread messages play (above); else a reading of this thread stopped for any reason continues; else the "nothing" sound.
+            if #unread_others == 0 and M.resume_on_load[conversation.key] and config.voice.autoplay and M.current and M.current.key == conversation.key
+                and not voice.session and not require("zulip.handsfree").reply then
+                local run = player.run
+                if run and run.buf == buf then
+                    player.continue()
                 -- 🧑 "after I've just switched agent, [I need to know] whether I'm expecting something to play or not": nothing to play -> the end-of-queue sound
-                if not M.resume_reading(buf, conversation) then
+                elseif not run and not M.resume_reading(buf, conversation) then
                     voice.earcon("nothing")
                     voice.log("conversation: switched to %s: nothing to play", conversation.key)
                     vim.notify("zulip: nothing new to play here")
@@ -784,8 +789,8 @@ function M.open(conversation)
     end
     if M.current and M.current.key ~= conversation.key then
         M.previous = M.current
-        M.resume_on_load[conversation.key] = true
     end
+    M.resume_on_load[conversation.key] = true   -- 🧑 2026-12-01 "After switching. If autoplay is on, of course it should automatically play": every open, also one landing back on the same thread
     M.current = conversation
     -- 🧑 URGENT "I presume I'm sending messages to the wrong agents too": the hands-free context was set only when a conversation's buffer was
     -- first made, so after switching back to an existing buffer, voice replies went to the conversation opened last for the first time.
