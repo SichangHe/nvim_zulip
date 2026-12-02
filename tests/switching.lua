@@ -39,6 +39,8 @@ for name, go in pairs(methods) do
   flush()
   vim.wait(20)
   ck(name.." plain", row(), 40)
+  -- 🧑 2026-12-02 "It mismatches which agent it displays versus which agent I'm sending to": the shown conversation is the current one, whatever switched to it
+  ck(name.." target is the shown conversation", conv.current and conv.current.key, A.key)
   -- reload delivered while hidden
   conv.open(B) flush()
   conv.load(A) flush()

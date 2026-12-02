@@ -489,12 +489,10 @@ local function send(buf)
     local conversation = M.compose_of[buf] or vim.b[buf].zulip_conversation
     if not conversation then
         for key, compose_buf in pairs(M.composes) do
-            for _, known in ipairs({ M.current, M.previous }) do
-                if compose_buf == buf and known and known.key == key then conversation = known end
-            end
+            if compose_buf == buf then conversation = M.convs[key] end
         end
     end
-    conversation = conversation or M.current
+    -- 🧑 2026-12-02 "It mismatches which agent it displays versus which agent I'm sending to": never guess the target from the conversation open now
     if not conversation then
         return fail("no conversation for this compose buffer")
     end
@@ -900,6 +898,21 @@ function M.open(conversation)
         local function floating(win)
             return vim.api.nvim_win_get_config(win).relative ~= ""
         end
+        -- 🧑 2026-12-02 "It mismatches which agent it displays versus which agent I'm sending to": entering this conversation by any means (:b, a picker, a window)
+        -- makes it the current one, so voice replies and commands go to the agent shown, not to the one last opened through the plugin
+        vim.api.nvim_create_autocmd("BufEnter", {
+            buffer = buf,
+            callback = function()
+                if floating(vim.api.nvim_get_current_win()) or (M.current and M.current.key == conversation.key) then
+                    return
+                end
+                voice.log("conversation: entered %s by hand: it is the current conversation now", conversation.key)
+                M.previous, M.current = M.current, conversation
+                if require("zulip.handsfree").on and M.ctxs[conversation.key] then
+                    require("zulip.handsfree").ctx = M.ctxs[conversation.key]
+                end
+            end,
+        })
         vim.api.nvim_create_autocmd("BufWinEnter", {
             buffer = buf,
             callback = function()
