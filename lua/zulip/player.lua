@@ -37,6 +37,9 @@ local function fail(err)
     vim.notify("zulip voice: " .. err, vim.log.levels.ERROR)
 end
 
+--- Silence played before each start of speech, so the audio device's start-up never clips or fades in the first word.
+M.LEAD_IN_MS = 150
+
 --- Loading audio for longer than this plays the loading sound at once; a quicker load stays silent.
 M.LOADING_SOUND_AFTER_MS = 150
 
@@ -518,14 +521,18 @@ local function start_process(run, gen)
     if wav then
         local align = #wav.fmt >= 14 and (wav.fmt:byte(13) + 256 * wav.fmt:byte(14)) or 2
         local skip = math.floor(offset_ms / 1000 * wav.bytes_per_s / align) * align
-        bytes = require("zulip.local_tts").join_wavs({ { fmt = wav.fmt, data = wav.data:sub(skip + 1), bytes_per_s = wav.bytes_per_s } })
+        -- the lead-in absorbs the output device's start-up (it can swallow or ramp up the first ~100 ms): silence plays first, the first word starts at full level
+        local lead = wav.fmt:byte(15) == 16 and math.floor(M.LEAD_IN_MS * speed / 1000 * wav.bytes_per_s / align) * align or 0
+        bytes = require("zulip.local_tts").join_wavs({ { fmt = wav.fmt, data = ("\0"):rep(lead) .. wav.data:sub(skip + 1), bytes_per_s = wav.bytes_per_s } })
     else
         vim.list_extend(cmd, { "-ss", ("%.3f"):format(offset_ms / 1000) })
     end
     if speed ~= 1 then
         -- `atempo` takes 0.5 to 2.0, so faster speeds chain two.
         local filter = speed > 2 and ("atempo=2.0,atempo=%.3f"):format(speed / 2) or ("atempo=%.3f"):format(speed)
-        vim.list_extend(cmd, { "-af", filter })
+        vim.list_extend(cmd, { "-af", filter .. (wav and "" or (",adelay=%d:all=1"):format(M.LEAD_IN_MS)) })
+    elseif not wav then
+        vim.list_extend(cmd, { "-af", ("adelay=%d:all=1"):format(M.LEAD_IN_MS) })
     end
     vim.list_extend(cmd, vim.list_slice(config.voice.play_cmd, 2))
     log("player: start %s at chunk %d (+%d ms), %d bytes, %d chunk(s)", cmd[1], run.idx, offset_ms, #bytes, #bundle.texts)
@@ -555,7 +562,7 @@ local function start_process(run, gen)
         feed(run, ENDED)
     end)
     M.procs[proc_key] = run.proc
-    run.play = { item = item, bundle = bundle, offset_ms = offset_ms, started_ms = started_ms, speed = speed }
+    run.play = { item = item, bundle = bundle, offset_ms = offset_ms, started_ms = started_ms + M.LEAD_IN_MS, speed = speed }
     local next_idx = bundle.firstIdx + #bundle.texts
     if next_idx < item.n then
         get_bundle(item, next_idx, function() end)
@@ -646,6 +653,9 @@ function feed(run, tag, a, b)
     end
 end
 
+--- Who holds playback (input mode, command mode, the audio actor): outlives any one reading.
+M.holders = {}
+
 --- Read `messages` (`{ id, sender_full_name, content }`) of the conversation buffer `buf` with key `key`
 --- from `idx` of the first one, replacing any reading; `mark(id)` is called as each message ends.
 function M.read(buf, key, messages, idx, mark)
@@ -676,6 +686,11 @@ function M.read(buf, key, messages, idx, mark)
             end
         end
         feed(run, PLAY, flat_of(run, #run.items + 1, 0), start)
+        if next(M.holders) then   -- a hold is on: this reading waits for the release instead of talking over the human
+            run.holders, run.held = vim.deepcopy(M.holders), true
+            feed(run, PAUSE, 0)
+            halt(run)
+        end
     end
 end
 
@@ -877,6 +892,7 @@ end
 --- Hold playback while dictating or while a sound or prompt plays (`who`: "voice" by default, "actor" for the audio actor).
 --- The reading resumes only when nobody holds it any more.
 function M.hold(who)
+    M.holders[who or "voice"] = true   -- 2026-12-02 kept across runs: a reading started during the hold (switch, autoplay, gs) starts held, see M.read
     for _, proc in pairs(M.procs) do
         proc:kill(15)
     end
@@ -894,6 +910,7 @@ end
 
 --- Resume playback held by `who`, unless someone else still holds it.
 function M.release(who)
+    M.holders[who or "voice"] = nil
     local run = M.run
     if run then
         if run.holders then
