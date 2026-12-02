@@ -253,6 +253,39 @@ function M.quote(lines)
     return quoted
 end
 
+--- What to play after a switch to `conversation` (buffer `buf`), given its unread messages from others: they play (autoplay);
+--- else a reading of this thread cut off earlier continues; else the "nothing" sound. Runs once per open (`resume_on_load`), from the cached
+--- messages when the buffer was shown before (the web app does the same), else when the first load arrives; later loads only add new unread.
+function M.decide_playback(buf, conversation, unread_others)
+    player.autoplay(buf, conversation.key, unread_others, function(id)
+        mark_upto(buf, id)
+    end)
+    -- 🧑 "When I switched to a previous channel or thread, it did not resume playing": a reading cut off by switching away continues where it stopped
+    -- One rule after a switch with autoplay on: unread messages play (above); else a reading of this thread stopped for any reason continues; else the "nothing" sound.
+    -- 🧑 2026-12-02 "in voice control mode the plugin doesn't say which agent it switched to": as the web app (voicecontrol.mjs announceSwitch, "Now on {name}"),
+    -- spoken when nothing unread starts; it queues in the audio actor, so it never overlaps a message or a sound.
+    local announced = false
+    if #unread_others == 0 and M.announce[conversation.key] and M.resume_on_load[conversation.key] and require("zulip.handsfree").on and M.current and M.current.key == conversation.key
+        and not voice.session and not require("zulip.handsfree").reply then
+        announced = true
+        voice.say("Now on " .. (conversation.topic or conversation.name))
+    end
+    if #unread_others == 0 and M.resume_on_load[conversation.key] and config.voice.autoplay and M.current and M.current.key == conversation.key
+        and not voice.session and not require("zulip.handsfree").reply then
+        local run = player.run
+        if run and run.buf == buf then
+            player.continue()
+        -- 🧑 "after I've just switched agent, [I need to know] whether I'm expecting something to play or not": nothing to play -> the end-of-queue sound
+        elseif not run and not M.resume_reading(buf, conversation) and not announced then
+            voice.earcon("nothing")
+            voice.log("conversation: switched to %s: nothing to play", conversation.key)
+            vim.notify("zulip: nothing new to play here")
+        end
+    end
+    M.resume_on_load[conversation.key] = nil
+    M.announce[conversation.key] = nil
+end
+
 --- Fetch the conversation's newest messages into its buffer and mark where the new messages start.
 --- On the first load each cursor goes to that mark, or to the end when nothing is new;
 --- on a reload each window keeps its view on the same messages.
@@ -344,24 +377,7 @@ function M.load(conversation)
             local unread_others = vim.tbl_filter(function(message)
                 return unread_set[message.id]
             end, others)
-            player.autoplay(buf, conversation.key, unread_others, function(id)
-                mark_upto(buf, id)
-            end)
-            -- 🧑 "When I switched to a previous channel or thread, it did not resume playing": a reading cut off by switching away continues where it stopped
-            -- One rule after a switch with autoplay on: unread messages play (above); else a reading of this thread stopped for any reason continues; else the "nothing" sound.
-            if #unread_others == 0 and M.resume_on_load[conversation.key] and config.voice.autoplay and M.current and M.current.key == conversation.key
-                and not voice.session and not require("zulip.handsfree").reply then
-                local run = player.run
-                if run and run.buf == buf then
-                    player.continue()
-                -- 🧑 "after I've just switched agent, [I need to know] whether I'm expecting something to play or not": nothing to play -> the end-of-queue sound
-                elseif not run and not M.resume_reading(buf, conversation) then
-                    voice.earcon("nothing")
-                    voice.log("conversation: switched to %s: nothing to play", conversation.key)
-                    vim.notify("zulip: nothing new to play here")
-                end
-            end
-            M.resume_on_load[conversation.key] = nil
+            M.decide_playback(buf, conversation, unread_others)
             if before then
                 M.switch_to(buf, vim.tbl_filter(function(message)
                     return message.id > newest_before
@@ -764,6 +780,7 @@ end
 M.current, M.previous = nil, nil
 
 M.ctxs = {}   -- conversation key -> its hands-free context (compose buffer, stepping)
+M.announce = {}   -- conversation key -> the next decision (see `decide_playback`) says "Now on NAME" in voice control
 M.resume_on_load = {}   -- conversation key -> the next load (from an open) may continue a reading cut off there
 --- THE conversation the human is on. The display, the playback and the reply target all read it (`M.current`; the hands-free context is `M.context()`), and this is the only
 --- place that changes it, for every way of getting there (an open, `:b`, a picker, a window). It is atomic: the previous one is remembered, and
@@ -805,6 +822,7 @@ function M.open(conversation)
             conversation = real
         end
     end
+    M.announce[conversation.key] = not M.reopening and not (M.current and M.current.key == conversation.key)   -- only a real switch is announced, not a reload or a reopen of the thread shown
     M.resume_on_load[conversation.key] = true   -- 🧑 2026-12-01 "After switching. If autoplay is on, of course it should automatically play": every open, also one landing back on the same thread
     M.set_current(conversation)
     -- 🧑 URGENT "I presume I'm sending messages to the wrong agents too": the hands-free context was set only when a conversation's buffer was
@@ -971,6 +989,16 @@ function M.open(conversation)
     end
     vim.api.nvim_win_set_buf(0, buf)
     M.entering[buf] = vim.api.nvim_get_current_win()
+    -- 🧑 2026-12-02 "switching is slower than the web app": the web app shows and plays from its cache and refreshes behind; so do we.
+    -- The buffer already holds the last render; what to play is decided now from the cached messages, and the fetch only refreshes.
+    local cached = M.shown[buf]
+    if cached and api.account then
+        local started = vim.uv.hrtime()
+        M.decide_playback(buf, conversation, vim.tbl_filter(function(message)
+            return cached.unread[message.id] and message.sender_id ~= api.account.user_id
+        end, cached.messages))
+        voice.log("conversation: switched to %s from cache in %.1f ms", conversation.key, (vim.uv.hrtime() - started) / 1e6)
+    end
     M.load(conversation)
 end
 

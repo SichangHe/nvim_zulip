@@ -629,6 +629,11 @@ local function arm_command_timer()
     end))
 end
 
+--- Whether command mode is open now (the command word was heard and no command or timeout ended it).
+function M.in_command()
+    return M.command_until ~= nil and vim.uv.now() < M.command_until
+end
+
 --- Playback held by command mode continues unless a command took over playback (navigation, switching, pause, play).
 function M.release_after_command(kinds)
     if not M.cmd_held then return end
@@ -681,7 +686,9 @@ function M.heard(text)
         local was_in_command = M.command_until and vim.uv.now() < M.command_until
         M.command_until = nil
         -- 🧑 "If it's talking and I open the command mode, it keeps talking and everything overlaps": command mode holds playback
-        if player.run and not player.run.held and player.run.state == "playing" then
+        -- 🧑 2026-12-02 "playback kept talking after command mode started": any state, not only "playing": a chunk still loading would start over the commands
+        -- (log 22:05:09: the command word at :09, the held line only at :13 when the chunk had started)
+        if player.run and not player.run.held and not player.run.paused then
             player.hold()
             M.cmd_held = true
             voice.log("voice control: playback held for command mode")

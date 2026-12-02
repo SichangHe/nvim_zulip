@@ -686,6 +686,10 @@ function M.autoplay(buf, key, messages, mark)
     if not config.voice.autoplay or voice.session or require("zulip.handsfree").reply then
         return
     end
+    -- 🧑 2026-12-02 "playback kept talking after command mode started": nothing starts while command mode listens (log 22:05:09: a reload started a reading in command mode)
+    if require("zulip.handsfree").in_command() then
+        return
+    end
     -- 🧑 "It plays back other agents' messages while I am seeing a different thread": only the conversation open now autoplays
     local current = require("zulip.conversation").current
     if not current or current.key ~= key then
