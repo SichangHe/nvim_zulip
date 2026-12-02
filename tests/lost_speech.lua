@@ -1,3 +1,4 @@
+vim.g.zulip_handsfree_legacy = true   -- these tests drive the old implementation (`handsfree_legacy`, the fallback for a voice core without `vs_new`); `tests/core_voice.lua` covers the shell
 -- Replay of the speech lost on 2026-12-01 21:19-21:21 (Neovim voice control, wstt streaming, on-device `kws:` events):
 -- `nvim --headless -u NONE -l tests/lost_speech.lua`. The clock is faked, the partials and keywords are fed as `wstt record` printed them.
 vim.env.XDG_STATE_HOME = vim.fn.tempname()

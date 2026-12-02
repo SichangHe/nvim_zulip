@@ -1019,7 +1019,7 @@ end
 M.EARCON_NOTES = { ready = { 880, 1320 }, done = { 1320, 880 }, cancel = { 1319, 1047, 784 }, command = { 740, 0, 740 }, tick = { 1568 }, empty = { 1100, 0, 1100 },
     error = { 1400, 1000, 1400, 1000 }, pulseInput = { 220, 0, 330 }, pulseCommand = { 220, 0, 220 }, nothing = { 587, 440 }, notice = { 1047, 1319, 1568 } }   -- nothing: the web app's end-of-queue sound
 
-function M.earcon(kind)
+function M.earcon(kind, then_do)
     -- the web app's sounds (recorder.mjs EARCON_NOTES, 0.14 s per note, 0 = a rest), so both clients sound the same
     local notes = M.EARCON_NOTES[kind] or M.EARCON_NOTES.error
     local pcm, rate, note_s = {}, 16000, 0.14
@@ -1034,9 +1034,12 @@ function M.earcon(kind)
     end
     local ms = #notes * note_s * 1000
     -- 🧑 2026-12-01 sounds wait their turn in the audio actor (the voice core), pausing the reading, instead of playing over it
-    require("zulip.audio").enqueue({ holds = true, max_ms = ms + 3000 }, function(done)
+    require("zulip.audio").enqueue({ holds = true, max_ms = ms + 3000, dropped = then_do }, function(done)
         M.mute_until_ms = vim.uv.now() + ms + 350   -- + the player's start-up delay; kept short so a command spoken right after the beep is not zeroed
-        local proc = spawn(config.voice.play_cmd, { stdin = wav(table.concat(pcm)), text = false }, done)
+        local proc = spawn(config.voice.play_cmd, { stdin = wav(table.concat(pcm)), text = false }, function()
+            done()
+            if then_do then then_do() end
+        end)
         return function() pcall(function() proc:kill(15) end) end
     end)
 end
@@ -1147,8 +1150,8 @@ function M.listen_stream(on_text, on_done, on_kws)
         on_ready = function(ms)
             log("stream: recording after %d ms", ms)
         end,
-        on_kws = config.voice.kws ~= false and on_kws and function(word)
-            on_kws(word, tr)
+        on_kws = config.voice.kws ~= false and on_kws and function(word, seconds)
+            on_kws(word, tr, seconds)
         end or nil,
         on_partial = partial,
         on_exit = function(result)

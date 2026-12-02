@@ -1,3 +1,4 @@
+vim.g.zulip_handsfree_legacy = true   -- these tests drive the old implementation (`handsfree_legacy`, the fallback for a voice core without `vs_new`); `tests/core_voice.lua` covers the shell
 -- Voice against the live service: `ZULIPRC=<the human's zuliprc> nvim -l tests/voice.lua`.
 -- Posts only relay traffic to `voice-relay`. Needs `ffmpeg`; the speaker and the microphone are replaced by files.
 vim.env.XDG_STATE_HOME = vim.fn.tempname() -- settings saved by the tests stay out of the real state

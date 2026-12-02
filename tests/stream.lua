@@ -1,3 +1,4 @@
+vim.g.zulip_handsfree_legacy = true   -- these tests drive the old implementation (`handsfree_legacy`, the fallback for a voice core without `vs_new`); `tests/core_voice.lua` covers the shell
 -- Streaming speech to text (`wstt record`) and the end word, headless: `nvim -l tests/stream.lua`.
 -- `tests/fake/wstt record` prints partials in the real format (see lua/zulip/stream.lua).
 vim.env.XDG_STATE_HOME = vim.fn.tempname()

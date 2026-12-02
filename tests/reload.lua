@@ -1,3 +1,4 @@
+vim.g.zulip_handsfree_legacy = true   -- these tests drive the old implementation (`handsfree_legacy`, the fallback for a voice core without `vs_new`); `tests/core_voice.lua` covers the shell
 -- Live reload after a self-update, offline: `nvim --headless -u NONE -l tests/reload.lua`.
 -- The "new code" is a copy of the plugin on the runtime path with a marker in `compose`; the failing one has a module that raises.
 -- Stubs the Zulip API (a preload, so it survives the unload) and uses the fake wstt for the hands-free listener.

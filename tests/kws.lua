@@ -1,3 +1,4 @@
+vim.g.zulip_handsfree_legacy = true   -- these tests drive the old implementation (`handsfree_legacy`, the fallback for a voice core without `vs_new`); `tests/core_voice.lua` covers the shell
 -- On-device keywords from `wstt record` (`kws: WORD t=SECONDS` lines), headless: `nvim --headless -u NONE -l tests/kws.lua`.
 -- ATTENTION opens a reply, POTATO enters command mode (also inside a reply), TOMATO sends once the transcript confirms,
 -- TORNADO cancels; the partials of the same speech must neither repeat a sound nor undo any of it.

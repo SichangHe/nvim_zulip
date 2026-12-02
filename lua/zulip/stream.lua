@@ -12,6 +12,23 @@
 local config = require("zulip.config")
 local M = {}
 
+--- Levenshtein distance of two strings.
+function M.edit_distance(a, b)
+    local d = {}
+    for i = 0, #a do
+        d[i] = { [0] = i }
+    end
+    for j = 1, #b do
+        d[0][j] = j
+    end
+    for i = 1, #a do
+        for j = 1, #b do
+            d[i][j] = math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a:sub(i, i) == b:sub(j, j) and 0 or 1))
+        end
+    end
+    return d[#a][#b]
+end
+
 --- Words of `text` as `{ raw, norm }` pairs; `norm` is lower case without punctuation (CJK bytes kept) and never empty.
 local function tokens(text)
     local out = {}
@@ -82,7 +99,7 @@ function M.utterance(base, text)
     if run > 0 then
         close_run(i - 1, j - 1)
     end
-    local from, edit = last_j + 1, require("zulip.handsfree").edit_distance
+    local from, edit = last_j + 1, M.edit_distance
     -- a word right after the last match that only differs from the old text's word there is that word revised
     local k = 1
     while last_i > 0 and words[from] and base_tail[last_i + k] and edit(words[from].norm, base_tail[last_i + k].norm) <= 2 do

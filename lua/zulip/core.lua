@@ -67,9 +67,14 @@ function M.lib()
             uint32_t au_kind(uint32_t i);
             double au_id(uint32_t i);
             double au_current(uint32_t h);
+            uint32_t vs_new(void);
+            uint32_t vs_step(uint32_t h, uint32_t tag, const uint8_t *p, uint32_t len, double a, double b, double c, double d, double now);
+            const uint8_t *vs_out(void);
+            uint32_t vs_state(uint32_t h);
         ]])
     end
     local _, path = files()
+    path = vim.env.ZULIP_VOICE_CORE_LIB or path   -- tests and development: a library built from a checkout
     if not vim.uv.fs_stat(path) then
         if failed_at and vim.uv.now() - failed_at < 60000 then -- the download blocks; try at most once a minute
             error(last_err, 0)
@@ -85,8 +90,8 @@ function M.lib()
         error(("zulip: the voice core at %s has ABI %d, expected %d; delete it to download again"):format(path, loaded.vc_abi(), ABI))
     end
     lib = loaded
-    -- a library of the same ABI from before the audio actor (`au_new`) lacks it: fetch the current release in the background, used from the next start
-    if not pcall(function() return loaded.au_new end) and not M.refreshing then
+    -- a library of the same ABI from before the audio actor (`au_new`) or voice control (`vs_new`) lacks it: fetch the current release in the background, used from the next start
+    if not pcall(function() return loaded.au_new and loaded.vs_new end) and not M.refreshing then
         M.refreshing = true
         vim.schedule(function()
             vim.system({ "curl", "-fsSL", "--max-time", "60", "-o", path .. ".part", ("https://github.com/%s/releases/download/voice-core-abi%d/%s"):format(REPO, ABI, (files())) }, {}, function(r)

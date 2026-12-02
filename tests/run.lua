@@ -1,3 +1,4 @@
+vim.g.zulip_handsfree_legacy = true   -- these tests drive the old implementation (`handsfree_legacy`, the fallback for a voice core without `vs_new`); `tests/core_voice.lua` covers the shell
 --- Run with `ZULIPRC=path nvim -l tests/run.lua` against a live Zulip server.
 --- Sends one direct message from the account to itself. Marks nothing read.
 --- Prints only failures; exits non-zero when any check fails.

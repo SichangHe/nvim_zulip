@@ -1,3 +1,4 @@
+vim.g.zulip_handsfree_legacy = true   -- these tests drive the old implementation (`handsfree_legacy`, the fallback for a voice core without `vs_new`); `tests/core_voice.lua` covers the shell
 -- Offline tests of the 2026-11-29 reading fixes: `nvim --headless -u NONE -l tests/fixes_reading.lua`. Stubs the Zulip API; needs `ffmpeg` for the stand-in `wtts`.
 vim.env.XDG_STATE_HOME = vim.fn.tempname()
 vim.opt.rtp:prepend(vim.fn.getcwd())
