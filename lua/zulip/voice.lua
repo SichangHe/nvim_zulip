@@ -102,10 +102,26 @@ function M._speech_text(text)
     return speech_text(text)
 end
 
+--- The sentences of `text`, each with its trailing spaces. A `.`, `!` or `?` ends one only before whitespace,
+--- so "63.7", "v2.0" and "0.12.1" stay whole (a `[^.!?]+` pattern drops everything up to such a `.`: "63.7 vs 68.4 FPS" was read "7 vs 4 FPS"), and "vs. " is no end.
+local function sentences(text)
+    local out, pos = {}, 1
+    while pos <= #text do
+        local _, stop = text:find("[.!?]+%s+", pos)
+        while stop and text:sub(pos, stop):find("%f[%w]vs%.%s+$") do
+            _, stop = text:find("[.!?]+%s+", stop + 1)
+        end
+        stop = stop or #text
+        out[#out + 1] = text:sub(pos, stop)
+        pos = stop + 1
+    end
+    return out
+end
+
 --- Sentence groups of at most `MAX_CHUNK_CHARS` characters (one speech chunk each) in `text`.
 local function groups(text)
     local out, group = {}, ""
-    for sentence in (text .. " "):gmatch("[^.!?]+[.!?]*%s+") do
+    for _, sentence in ipairs(sentences(text .. " ")) do
         if group ~= "" and #group + #sentence > MAX_CHUNK_CHARS then
             out[#out + 1] = group
             group = ""

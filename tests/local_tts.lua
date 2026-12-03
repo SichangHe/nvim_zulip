@@ -46,6 +46,11 @@ vim.wait(5000, function() return hung ~= nil end)
 check("hung engine falls back instead of waiting", hung ~= nil)
 local fell = vim.iter(voice.log_lines()):any(function(l) return l:find("falling back to the voice service", 1, true) end)
 check("fallback is logged", fell)
+-- "63.7 vs 68.4 FPS" was read "seven verses four": a sentence pattern dropped the text before each "." that no space follows
+local text = "Got 63.7 vs. 68.4 FPS on v2.0 at 0.12.1. Is it ok? Yes."
+check("decimals and versions stay in the chunk", vim.deep_equal(voice.chunks(voice.blocks(text)), { text }), vim.inspect(voice.chunks(voice.blocks(text))))
+local line = "It ran 63.7 vs. 68.4 FPS here. "
+check("long text splits at sentence ends only", vim.deep_equal(voice.chunks(voice.blocks(line:rep(10))), { line:rep(7):sub(1, -2), line:rep(3):sub(1, -2) }), vim.inspect(voice.chunks(voice.blocks(line:rep(10)))))
 require("zulip.local_tts").stop()
 print(failures == 0 and "local_tts ok" or ("%d failures"):format(failures))
 os.exit(failures == 0 and 0 or 1)
