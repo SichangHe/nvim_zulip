@@ -54,11 +54,15 @@ function M.render(messages, new_id, site)
 end
 
 --- Dim the pending-item footers (`pending item created:` and their bullets) with the `Comment` highlight.
-function M.dim_footers(buf, lines)
+function M.dim_footers(buf, lines, offset)
     local ns = vim.api.nvim_create_namespace("zulip_footers")
-    vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
+    if not offset then
+        vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
+    end
+    offset = offset or 0
     local footer = false
     for row, line in ipairs(lines) do
+        row = row + offset
         if voice.is_footer_heading(line) then
             footer = true
         elseif footer and vim.trim(line) ~= "" and not line:match("^%s*[-*]%s+") then
@@ -67,6 +71,49 @@ function M.dim_footers(buf, lines)
         if footer and vim.trim(line) ~= "" then
             vim.api.nvim_buf_set_extmark(buf, ns, row - 1, 0, { end_row = row, hl_group = "Comment", hl_eol = true })
         end
+    end
+end
+
+--- Messages sent and not yet confirmed, per conversation key: `{ content, status = "sending" | "failed" | "queued", error }`.
+-- 🧑 2026-12-03 "I press send and it just hangs": the sent text appears in the conversation at once, marked while it goes out.
+M.echoes = {}
+
+--- Draw the unconfirmed messages below the rendered ones (the rendered rows are `shown.nlines`).
+function M.draw_echo(buf, key)
+    local shown = M.shown[buf]
+    if not (shown and valid(buf)) then
+        return
+    end
+    local lines = {}
+    for _, echo in ipairs(M.echoes[key] or {}) do
+        local mark = echo.status == "sending" and "sending…" or echo.status == "queued" and "queued, no connection" or ("NOT SENT: " .. tostring(echo.error))
+        lines[#lines + 1] = ("## you · %s"):format(mark)
+        lines[#lines + 1] = ""
+        vim.list_extend(lines, vim.split(echo.content, "\n"))
+        lines[#lines + 1] = ""
+    end
+    vim.bo[buf].modifiable = true
+    vim.api.nvim_buf_set_lines(buf, shown.nlines or 0, -1, false, lines)
+    vim.bo[buf].modifiable = false
+    if #lines > 0 then
+        for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+            pcall(vim.api.nvim_win_set_cursor, win, { vim.api.nvim_buf_line_count(buf), 0 })
+        end
+    end
+end
+
+--- Remove the unconfirmed message `echo` of `key` and redraw.
+function M.drop_echo(key, echo)
+    local list = M.echoes[key] or {}
+    for i, have in ipairs(list) do
+        if have == echo then
+            table.remove(list, i)
+            break
+        end
+    end
+    local buf = M.bufs[key]
+    if buf then
+        M.draw_echo(buf, key)
     end
 end
 
@@ -288,7 +335,7 @@ end
 
 --- Render `messages` (oldest first) as the conversation's buffer, playing and placing views as a load does.
 --- `entering` is the window being switched into; `quiet` renders a buffer nobody is looking at without deciding playback.
-local function apply(conversation, buf, messages, entering, quiet)
+local function apply_untracked(conversation, buf, messages, entering, quiet)
     local was_following = player.is_following(buf)
     local before = M.shown[buf]
     local newest_before = vim.b[buf].zulip_newest_id
@@ -316,14 +363,57 @@ local function apply(conversation, buf, messages, entering, quiet)
     -- 🧑 "Can't tell where new messages start"
     -- Marking read clears the unread flags, so the marker's message is kept across reloads.
     vim.b[buf].zulip_new_id = unread[1] or vim.b[buf].zulip_new_id
-    local lines, new_row, spans = M.render(messages, vim.b[buf].zulip_new_id, api.account and api.account.site)
-    vim.bo[buf].modifiable = true
-    vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
-    vim.bo[buf].modifiable = false
-    viz.show(buf)
-    M.dim_footers(buf, lines)
+    local site = api.account and api.account.site
+    -- 🧑 2026-12-03 "never re-render the whole buffer after a send or an event": when the shown messages are the same ones with newer after them,
+    -- only the new messages' lines are appended (a full render of 300 messages took 0.7-1.7 s).
+    local lines, new_row, spans
+    local n_old = before and #before.messages or 0
+    local appended = false
+    if before and before.nlines and #messages > n_old and n_old > 0 and messages[n_old].id == before.messages[n_old].id and messages[1].id == before.messages[1].id then
+        local fresh = vim.list_slice(messages, n_old + 1)
+        local marker = vim.b[buf].zulip_new_id
+        local marker_new = false
+        for _, message in ipairs(fresh) do
+            marker_new = marker_new or message.id == marker
+        end
+        local marker_old = false
+        for _, span in ipairs(before.spans) do
+            marker_old = marker_old or span.id == marker
+        end
+        if marker_new or marker_old or not marker then
+            local add, add_row, add_spans = M.render(fresh, marker_new and marker or nil, site)
+            for _, span in ipairs(add_spans) do
+                span.first, span.last = span.first + before.nlines, span.last + before.nlines
+            end
+            spans = vim.list_extend(vim.list_slice(before.spans), add_spans)
+            new_row = add_row and add_row + before.nlines or nil
+            vim.bo[buf].modifiable = true
+            vim.api.nvim_buf_set_lines(buf, before.nlines, -1, false, add)
+            vim.bo[buf].modifiable = false
+            local uploads = false
+            for _, line in ipairs(add) do
+                uploads = uploads or #viz.uploads(line) > 0
+            end
+            if uploads then
+                viz.show(buf)
+            end
+            M.dim_footers(buf, add, before.nlines)
+            lines = { n = before.nlines + #add }
+            appended = true
+        end
+    end
+    if not appended then
+        lines, new_row, spans = M.render(messages, vim.b[buf].zulip_new_id, site)
+        vim.bo[buf].modifiable = true
+        vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+        vim.bo[buf].modifiable = false
+        viz.show(buf)
+        M.dim_footers(buf, lines)
+        lines.n = #lines
+    end
     vim.b[buf].zulip_newest_id = #messages > 0 and messages[#messages].id or 0
-    M.shown[buf] = { spans = spans, messages = messages, unread = unread_set }
+    M.shown[buf] = { spans = spans, messages = messages, unread = unread_set, nlines = lines.n }
+    M.draw_echo(buf, conversation.key)
     player.refresh(buf)
     if api.account and (not quiet or #vim.fn.win_findbuf(buf) > 0) then
         local others = vim.tbl_filter(function(message)
@@ -346,10 +436,10 @@ local function apply(conversation, buf, messages, entering, quiet)
     --- `row` moved with the message `span` it was in; unchanged when that message is gone.
     local function moved(span, row)
         local first = span and first_rows[span.id]
-        return math.max(1, math.min(first and first + row - span.first or row, #lines))
+        return math.max(1, math.min(first and first + row - span.first or row, lines.n))
     end
     if not before then
-        M.unplaced[buf] = #vim.fn.win_findbuf(buf) == 0 and math.max(unread[1] and new_row or #lines, 1) or nil
+        M.unplaced[buf] = #vim.fn.win_findbuf(buf) == 0 and math.max(unread[1] and new_row or lines.n, 1) or nil
     end
     for _, win in ipairs(vim.fn.win_findbuf(buf)) do
         local kept = views[win]
@@ -365,12 +455,16 @@ local function apply(conversation, buf, messages, entering, quiet)
                 vim.fn.winrestview(view)
             end)
         elseif not before or win == entering then
-            vim.api.nvim_win_set_cursor(win, { math.max(unread[1] and new_row or #lines, 1), 0 })
+            vim.api.nvim_win_set_cursor(win, { math.max(unread[1] and new_row or lines.n, 1), 0 })
         end
         M.mark_seen(buf, win)
     end
     -- 🧑 "The cursor still does not move": a reading autoplay started during this reload did not exist at `was_following`, but the view restore above moved the cursor off its first chunk too
     player.refollow(buf, was_following or player.is_following(buf))
+end
+
+local function apply(conversation, buf, messages, entering, quiet)
+    return require("zulip.watchdog").track("render " .. conversation.key, apply_untracked, conversation, buf, messages, entering, quiet)
 end
 
 --- Fetch the conversation's newest messages into its buffer and mark where the new messages start.
@@ -451,8 +545,12 @@ function M.on_message(event)
     local merged = vim.list_slice(shown.messages)
     message = vim.tbl_extend("force", message, { flags = event.flags or message.flags or {} })
     merged[#merged + 1] = message
-    while #merged > config.n_shown do
-        table.remove(merged, 1)
+    -- an unconfirmed echo of the same text is this message
+    for _, echo in ipairs(M.echoes[key] or {}) do
+        if message.sender_id == (api.account or {}).user_id and echo.content == message.content then
+            M.drop_echo(key, echo)
+            break
+        end
     end
     apply(conversation, buf, merged, nil, true)
     return true
@@ -493,9 +591,6 @@ function M.fetch_newer(conversation)
         local merged = vim.list_slice(M.shown[buf].messages)
         for _, message in ipairs(reply.messages) do
             merged[#merged + 1] = message
-        end
-        while #merged > config.n_shown do
-            table.remove(merged, 1)
         end
         apply(conversation, buf, merged, nil, #vim.fn.win_findbuf(buf) == 0)
         if pending[buf] then
@@ -560,11 +655,16 @@ local function deliver(item, done)
     end
     local p = item.params
     if req == 1 then
-        return api.request("POST", "/messages", p, function(err, reply, offline)
+        local began = vim.uv.now()
+        local job
+        job = api.request("POST", "/messages", p, function(err, reply, offline)
+            item.queued_ms = (job and job.started_at or began) - began
+            item.request_ms = vim.uv.now() - (job and job.started_at or began)
             item.err, item.offline = err, offline or false
             ob_step(item, err and (offline and 3 or 2) or 1, reply and reply.id or 0)
             done()
-        end)
+        end, nil, true)
+        return job
     end
     local narrow = p.type == "stream" and { { operator = "channel", operand = p.to }, { operator = "topic", operand = p.topic } }
         or { { operator = "dm", operand = p.to } }
@@ -581,7 +681,7 @@ local function deliver(item, done)
             return deliver(item, done)
         end
         done()
-    end)
+    end, nil, true)
 end
 
 --- Send the compose buffer `buf`, then close it and reload the conversation.
@@ -620,25 +720,40 @@ local function send(buf)
             and { type = "stream", to = conversation.stream_id, topic = conversation.topic, content = content, read_by_sender = true }
         or { type = "direct", to = conversation.user_ids, content = content, read_by_sender = true }
     -- read_by_sender: a message posted through the API is otherwise unread for its own sender, which kept threads unread in the web app (633 such messages, 2026-11-29)
-    local item = { params = params, name = conversation.name, sent_at = os.time() }
-    deliver(item, function()
-        if not valid(buf) then
-            return
-        end
-        vim.b[buf].zulip_sending = false
-        local tag = item.ob[1]
-        if tag == 3 then
+    local item = { params = params, name = conversation.name, sent_at = os.time(), enter_ms = vim.uv.now() }
+    -- 🧑 2026-12-03 "I press send and it just hangs ... should just be async": at once the compose box goes away and the text shows in the conversation as
+    -- "sending…"; the post goes ahead of every queued call; the outcome only changes that mark.
+    local echo = { content = content, status = "sending" }
+    M.echoes[conversation.key] = M.echoes[conversation.key] or {}
+    table.insert(M.echoes[conversation.key], echo)
+    local shown_buf = M.bufs[conversation.key]
+    if shown_buf then
+        M.draw_echo(shown_buf, conversation.key)
+    end
+    vim.schedule(function()
+        if valid(buf) then
             vim.api.nvim_buf_delete(buf, { force = true })
-            vim.notify("zulip: sent to " .. conversation.name)
+        end
+    end)
+    deliver(item, function()
+        local tag = item.ob[1]
+        local took = vim.uv.now() - item.enter_ms
+        voice.log("send: %s: queued %d ms, request %d ms, total %d ms (%s)", conversation.key, item.queued_ms or 0, item.request_ms or 0, took,
+            tag == 3 and "sent" or item.offline and "offline" or "refused")
+        if tag == 3 then
+            M.drop_echo(conversation.key, echo)
             if valid(M.bufs[conversation.key]) then
-                M.load(conversation)
+                M.fetch_newer(conversation)
             end
         elseif item.offline then -- as in the web app: no answer, so the message waits in the outbox, checked before it is posted again
             M.outbox_add(item)
-            vim.api.nvim_buf_delete(buf, { force = true })
+            echo.status = "queued"
+            if M.bufs[conversation.key] then M.draw_echo(M.bufs[conversation.key], conversation.key) end
             vim.notify("zulip: no connection; " .. conversation.name .. " message queued, sent when the connection is back")
-        else -- the server refused it: the text stays in the compose buffer
+        else -- the server refused it: the text comes back in a compose box to retry, and stays marked in the conversation
             M.last_sent[conversation.key] = nil
+            M.drop_echo(conversation.key, echo)
+            M.compose(conversation, vim.split(content, "\n"))
             fail(item.err or "not sent")
         end
     end)

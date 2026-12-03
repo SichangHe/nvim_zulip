@@ -26,6 +26,7 @@ function M.setup(opts)
     })
     require("zulip.notify").start()
     require("zulip.update").start()
+    require("zulip.watchdog").start()
     -- speech on the Mac by default when wstt / wtts are installed and no `via` is set
     local v = config.voice
     if #v.via == 0 then

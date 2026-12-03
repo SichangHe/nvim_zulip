@@ -267,6 +267,7 @@ function M.refresh()
                 return fail(get_err)
             end
             local fetched = vim.uv.now()
+            M.last_full = fetched
             local conversations = M.conversations(reply.messages, api.account.user_id)
             M.add_open_tasks(conversations, subs and subs.subscriptions or {})
             render(conversations)
@@ -334,6 +335,106 @@ function M.toggle()
     M.start_events(true)
 end
 
+-- 🧑 2026-12-03 "why nvim send so slow": after every event the sidebar refetched all conversations (1.5-2 s each, several per second), all through the 60 calls a minute.
+-- A message event carries the whole message, so the row is updated from it; only what an event cannot tell (flags of messages not cached) asks for a full refresh,
+-- debounced to at most one every `M.full_refresh_ms`.
+M.full_refresh_ms = 30000
+M.last_full = 0
+local full_timer
+
+--- A full refresh soon, but never more often than every `M.full_refresh_ms`.
+function M.schedule_refresh()
+    if full_timer or not window() then
+        return
+    end
+    full_timer = vim.uv.new_timer()
+    full_timer:start(math.max(200, M.last_full + M.full_refresh_ms - vim.uv.now()), 0, vim.schedule_wrap(function()
+        full_timer:close()
+        full_timer = nil
+        if window() then
+            M.refresh()
+        end
+    end))
+end
+
+--- Put the message of a `message` event into its row (a new row when the conversation is new). Returns false when the row cannot be told from it.
+function M.apply_event(event)
+    local message = event.message
+    if not (api.account and type(message) == "table" and type(message.id) == "number" and message.type) or #M.rows == 0 then
+        return false
+    end
+    local ok, list = pcall(M.conversations, { vim.tbl_extend("force", message, { flags = event.flags or message.flags or {} }) }, api.account.user_id)
+    local fresh = ok and list[1]
+    if not fresh then
+        return false
+    end
+    if fresh.stream_id and M.muted[fresh.stream_id] then
+        return true
+    end
+    local unread = message.sender_id ~= api.account.user_id and not vim.list_contains(event.flags or {}, "read")
+    local row
+    for _, have in ipairs(M.rows) do
+        if have.key == fresh.key then
+            row = have
+        end
+    end
+    if row then
+        if message.id <= (row.newest_id or 0) then
+            return true
+        end
+        row.newest_id = message.id
+        row.n_unread = (row.n_unread or 0) + (unread and 1 or 0)
+    else
+        row = fresh
+        row.n_unread = unread and 1 or 0
+        M.rows[#M.rows + 1] = row
+    end
+    local rows = vim.list_slice(M.rows)
+    M.sort(rows)
+    render(rows)
+    return true
+end
+
+--- Messages marked read or unread: the rows whose cached conversation holds them are updated; `false` when some are not cached.
+function M.apply_flags(event)
+    if event.flag ~= "read" or type(event.messages) ~= "table" then
+        return event.flag ~= "read"
+    end
+    local conv = require("zulip.conversation")
+    local delta, left = {}, {}
+    for _, id in ipairs(event.messages) do
+        left[id] = true
+    end
+    for key, buf in pairs(conv.bufs) do
+        local shown = vim.api.nvim_buf_is_valid(buf) and conv.shown[buf]
+        for _, message in ipairs(shown and shown.messages or {}) do
+            if left[message.id] then
+                left[message.id] = nil
+                if event.op == "add" and shown.unread[message.id] then
+                    shown.unread[message.id] = nil
+                    delta[key] = (delta[key] or 0) - 1
+                elseif event.op == "remove" and not shown.unread[message.id] and message.sender_id ~= (api.account or {}).user_id then
+                    shown.unread[message.id] = true
+                    delta[key] = (delta[key] or 0) + 1
+                end
+            end
+        end
+    end
+    local changed = false
+    for _, row in ipairs(M.rows) do
+        if delta[row.key] then
+            row.n_unread = math.max(0, (row.n_unread or 0) + delta[row.key])
+            changed = true
+        end
+    end
+    if changed then
+        local rows = vim.list_slice(M.rows)
+        M.sort(rows)
+        render(rows)
+    end
+    return next(left) == nil
+end
+
 --- Run the main event queue (when it is not running, or `restart`): events reload the open conversations at once
 --- (in parallel with the snapshot) and refresh the sidebar when it is visible.
 function M.start_events(restart)
@@ -343,16 +444,30 @@ function M.start_events(restart)
     end
     events.start(function(received)
         local conv = require("zulip.conversation")
+        local need_full = not received
         for _, event in ipairs(received or {}) do
             local message = event.type == "message" and event.message
             if message then
                 if not conv.on_message(event) then
                     conv.load_for(message)
                 end
+                if window() and not M.apply_event(event) then
+                    need_full = true
+                end
+            elseif event.type == "update_message_flags" then
+                if window() and not M.apply_flags(event) then
+                    need_full = true
+                end
+            else -- an event this cannot read: the snapshot decides
+                need_full = true
             end
         end
         if window() then
-            M.refresh()
+            if not received then
+                M.refresh()
+            elseif need_full then
+                M.schedule_refresh()
+            end
         elseif not received then -- a new queue: what arrived in between is only in a fresh load
             for _, conversation in pairs(conv.convs) do
                 if vim.api.nvim_buf_is_valid(conv.bufs[conversation.key]) and #vim.fn.win_findbuf(conv.bufs[conversation.key]) > 0 then
