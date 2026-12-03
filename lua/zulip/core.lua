@@ -8,27 +8,114 @@ local M = {}
 local ABI = 1
 local REPO = "SichangHe/agent_manager"
 
---- The release asset for this machine, and where it is kept.
+--- The release asset for this machine; the library files live in `dir`.
+-- 🧑 2026-12-02 "name the loaded library by content hash": the release asset changes on almost every release while the ABI number stays,
+-- and a C library cannot be unloaded, so each content is kept as its own file `abi<ABI>-<sha256 prefix>-<asset>` and `abi<ABI>-<asset>.current` names the newest.
+-- A process loads a new file beside the old one, so a core change needs no restart.
 local function files()
     local u = vim.uv.os_uname()
     local arch = (u.machine == "arm64" or u.machine == "aarch64") and "aarch64" or "x86_64"
     local asset = u.sysname == "Darwin" and arch .. "-apple-darwin-libvoice_core.dylib" or arch .. "-unknown-linux-gnu-libvoice_core.so"
-    return asset, vim.fs.joinpath(vim.fn.stdpath("data"), "zulip", ("abi%d-%s"):format(ABI, asset))
+    local dir = vim.fs.joinpath(vim.fn.stdpath("data"), "zulip")
+    return asset, vim.fs.joinpath(dir, ("abi%d-%s"):format(ABI, asset)), dir
 end
 
---- Downloads the library for this machine (blocking, at most 60 s); returns an error string on failure.
-function M.download()
-    local asset, path = files()
-    vim.fn.mkdir(vim.fs.dirname(path), "p")
-    local url = ("https://github.com/%s/releases/download/voice-core-abi%d/%s"):format(REPO, ABI, asset)
-    local r = vim.system({ "curl", "-fsSL", "--max-time", "60", "-o", path .. ".part", url }):wait()
-    if r.code ~= 0 then
-        return "downloading the voice core from " .. url .. " failed: " .. vim.trim(r.stderr)
+--- The newest downloaded library file: the one `.current` names, else the unversioned file of older installs.
+local function current_path()
+    local asset, legacy, dir = files()
+    local f = io.open(legacy .. ".current")
+    if f then
+        local name = vim.trim(f:read("*a"))
+        f:close()
+        local path = vim.fs.joinpath(dir, name)
+        if name ~= "" and vim.uv.fs_stat(path) then
+            return path
+        end
     end
-    local ok, err = vim.uv.fs_rename(path .. ".part", path)
-    if not ok then
+    return vim.uv.fs_stat(legacy) and legacy or nil
+end
+
+local function run(cmd, on_done)
+    if on_done then
+        vim.system(cmd, { text = true }, vim.schedule_wrap(on_done))
+    else
+        return cmd and vim.system(cmd, { text = true }):wait()
+    end
+end
+
+--- Downloads the library for this machine (at most 60 s) unless the release asset is unchanged, and keeps it as a file named by its content.
+--- Blocking, returning an error string or nil; with `on_done(err, changed)` it runs in the background.
+function M.download(on_done, force)
+    local asset, legacy, dir = files()
+    vim.fn.mkdir(dir, "p")
+    local url = ("https://github.com/%s/releases/download/voice-core-abi%d/%s"):format(REPO, ABI, asset)
+    local part, have = legacy .. ".part", current_path()
+    os.remove(part)
+    local cmd = { "curl", "-fsSL", "--max-time", "60", "-o", part }
+    if have and not force then -- a conditional request: nothing is sent when the asset is older than our copy
+        vim.list_extend(cmd, { "-z", have })
+    end
+    table.insert(cmd, url)
+    local function finish(r_curl, r_sum)
+        local hash = r_sum and r_sum.code == 0 and r_sum.stdout:match("^(%x+)")
+        if not hash then
+            os.remove(part)
+            return "hashing the voice core failed: " .. vim.trim(r_sum and r_sum.stderr or "")
+        end
+        local final = vim.fs.joinpath(dir, ("abi%d-%s-%s"):format(ABI, hash:sub(1, 16), asset))
+        local ok, err = true, nil
+        if vim.uv.fs_stat(final) then
+            os.remove(part)
+        else
+            ok, err = vim.uv.fs_rename(part, final)
+        end
+        if not ok then
+            return err
+        end
+        local f = io.open(legacy .. ".current", "w")
+        if f then
+            f:write(vim.fs.basename(final), "\n")
+            f:close()
+        end
+    end
+    local function hash_cmd()
+        return { vim.fn.executable("sha256sum") == 1 and "sha256sum" or "shasum", unpack(vim.fn.executable("sha256sum") == 1 and {} or { "-a", "256" }), part }
+    end
+    local function after_curl(r)
+        if r.code ~= 0 then
+            os.remove(part)
+            return "downloading the voice core from " .. url .. " failed: " .. vim.trim(r.stderr or "")
+        end
+        if not vim.uv.fs_stat(part) then -- not modified
+            return nil, false
+        end
+    end
+    if on_done then
+        vim.system(cmd, { text = true }, vim.schedule_wrap(function(r)
+            local err, unchanged = after_curl(r)
+            if err or unchanged == false then
+                return on_done(err, false)
+            end
+            vim.system(hash_cmd(), { text = true }, vim.schedule_wrap(function(sum)
+                local ferr = finish(r, sum)
+                on_done(ferr, ferr == nil and current_path() ~= M.loaded_path)
+            end))
+        end))
+        return
+    end
+    local err, unchanged = after_curl(vim.system(cmd, { text = true }):wait())
+    if err or unchanged == false then
         return err
     end
+    return finish(nil, vim.system(hash_cmd(), { text = true }):wait())
+end
+
+--- The newest library file on disk (nil when none).
+M.current_path = current_path
+
+--- Whether a newer library file than the loaded one is on disk.
+function M.changed()
+    return M.loaded_path ~= nil and current_path() ~= M.loaded_path
 end
 
 local lib, declared, failed_at, last_err
@@ -73,15 +160,15 @@ function M.lib()
             uint32_t vs_state(uint32_t h);
         ]])
     end
-    local _, path = files()
-    path = vim.env.ZULIP_VOICE_CORE_LIB or path   -- tests and development: a library built from a checkout
-    if not vim.uv.fs_stat(path) then
+    local path = vim.env.ZULIP_VOICE_CORE_LIB or current_path()   -- tests and development: a library built from a checkout
+    if not path or not vim.uv.fs_stat(path) then
         if failed_at and vim.uv.now() - failed_at < 60000 then -- the download blocks; try at most once a minute
             error(last_err, 0)
         end
         local err = M.download()
-        if err then
-            failed_at, last_err = vim.uv.now(), "zulip: " .. err
+        path = vim.env.ZULIP_VOICE_CORE_LIB or current_path()
+        if err or not path then
+            failed_at, last_err = vim.uv.now(), "zulip: " .. (err or "no voice core file")
             error(last_err, 0)
         end
     end
@@ -90,14 +177,12 @@ function M.lib()
         error(("zulip: the voice core at %s has ABI %d, expected %d; delete it to download again"):format(path, loaded.vc_abi(), ABI))
     end
     lib = loaded
-    -- a library of the same ABI from before the audio actor (`au_new`) or voice control (`vs_new`) lacks it: fetch the current release in the background, used from the next start
+    M.loaded_path = path
+    -- a library of the same ABI from before the audio actor (`au_new`) or voice control (`vs_new`) lacks it: fetch the current release in the background,
+    -- kept as a new file, loaded by the next update check or start
     if not pcall(function() return loaded.au_new and loaded.vs_new end) and not M.refreshing then
         M.refreshing = true
-        vim.schedule(function()
-            vim.system({ "curl", "-fsSL", "--max-time", "60", "-o", path .. ".part", ("https://github.com/%s/releases/download/voice-core-abi%d/%s"):format(REPO, ABI, (files())) }, {}, function(r)
-                if r.code == 0 then vim.uv.fs_rename(path .. ".part", path) end
-            end)
-        end)
+        vim.schedule(function() M.download(function() end, true) end)
     end
     return lib
 end

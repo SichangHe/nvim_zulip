@@ -34,6 +34,36 @@ function M.ci_green(sha, on_done)
     end)
 end
 
+--- Refresh the voice core library: download it when the release asset changed (kept under its content's name), load it beside the running one and
+--- hand it to the reload (`reload.new_core`). `done(core_err, changed)`; `core_err` set means a restart is needed to use the new core.
+-- 🧑 2026-12-02 the core's code changes on almost every release while its ABI number stays: any change in the library's content is taken in place.
+function M.core_refresh(done)
+    local fresh, load_err = loadfile(M.root() .. "/lua/zulip/core.lua")
+    if not fresh then
+        return done(tostring(load_err), false)
+    end
+    local new = fresh()
+    new.download(function(err)
+        if err then
+            return done(err, false)
+        end
+        local running = package.loaded["zulip.core"]
+        local path = new.current_path()
+        if not path or (running and running.loaded_path == path) then
+            return done(nil, false)
+        end
+        local ok, lib_err = pcall(new.lib)
+        if not ok then
+            return done(tostring(lib_err), true)
+        end
+        local reload = package.loaded["zulip.reload"]
+        if reload then
+            reload.new_core = new
+        end
+        done(nil, true)
+    end)
+end
+
 M.pending = nil   -- the commit fetched and taken, waiting for a restart
 
 --- Checks once; `manual` reports every outcome (`:ZulipUpdate`), the timer only reports an update.
@@ -43,7 +73,29 @@ function M.check(manual)
         if not ok then return say("checking for updates failed: " .. err, vim.log.levels.WARN) end
         git({ "rev-parse", "HEAD", "origin/main" }, function(_, out)
             local head, remote = unpack(vim.split(out, "\n"))
-            if not remote or head == remote then return say(M.pending and ("updated to " .. M.pending:sub(1, 7) .. "; restart Neovim to use it") or "up to date") end
+            if not remote or head == remote then
+                if M.pending then return say("updated to " .. M.pending:sub(1, 7) .. "; restart Neovim to use it") end
+                return M.core_refresh(function(core_err, changed)
+                    local reload = package.loaded["zulip.reload"]
+                    if core_err then
+                        if not M.core_warned then
+                            M.core_warned = true
+                            vim.notify("zulip: new voice core not usable (" .. core_err .. (changed and "); restart Neovim to use it" or ")"), vim.log.levels.WARN)
+                        end
+                        return log("voice core: %s", core_err)
+                    end
+                    if not changed then return say("up to date") end
+                    log("new voice core loaded beside the old one")
+                    if reload and (package.loaded["zulip"] or {}).opts then
+                        vim.notify("zulip: new voice core, reloading now")
+                        reload.at_once(function(err)
+                            log("%s", err and ("core reload failed: " .. err) or "reloaded with the new voice core")
+                        end)
+                    else
+                        say("new voice core downloaded; restart Neovim to use it")
+                    end
+                end)
+            end
             git({ "merge-base", "--is-ancestor", "HEAD", "origin/main" }, function(ancestor)
                 if not ancestor then return say("local commits not on origin/main: not updating", vim.log.levels.WARN) end
                 git({ "status", "--porcelain", "--untracked-files=no" }, function(_, dirty)
@@ -58,19 +110,7 @@ function M.check(manual)
                             -- 🧑 "The same should be true for Neovim plugin." (live reload): the new code is loaded in place at once, whatever the human is doing.
                             -- A changed voice core: LuaJIT cannot unload a C library, but the new core.lua names its library file by ABI, so the new library is loaded from its own
                             -- file beside the old one (`reload.new_core`); if that is impossible (download failed, declarations clash), a restart is needed and the human is told once.
-                            local core_err
-                            if files:find("lua/zulip/core.lua", 1, true) then
-                                local fresh, load_err = loadfile(M.root() .. "/lua/zulip/core.lua")
-                                if fresh then
-                                    local new = fresh()
-                                    core_err = new.download()
-                                    local ok, lib_err = pcall(new.lib)
-                                    if core_err == nil and not ok then core_err = tostring(lib_err) end
-                                    if core_err == nil and reload then reload.new_core = new end
-                                else
-                                    core_err = tostring(load_err)
-                                end
-                            end
+                            M.core_refresh(function(core_err)
                             local in_place = reload and (package.loaded["zulip"] or {}).opts and not core_err
                             local msg = ("nvim_zulip updated %s -> %s%s; %s"):format(head:sub(1, 7), remote:sub(1, 7),
                                 core_err and (" (voice core download failed: " .. core_err .. ")") or "",
@@ -85,6 +125,7 @@ function M.check(manual)
                                     vim.notify("zulip: " .. done, err and vim.log.levels.WARN or vim.log.levels.INFO)
                                 end)
                             end
+                            end)
                             end)
                         end)
                     end)
