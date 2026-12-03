@@ -85,7 +85,10 @@ local CALLS_PER_MIN = 60
 local rate
 --- Send a request as the connected account, once the call cap has a slot (it waits otherwise).
 --- Returns a job whose `kill(signal)` stops it, waiting or running; a stopped job answers `cancelled`.
-function M.request(method, path, params, on_done, timeout_seconds)
+-- 🧑 2026-12-02 "an unread thread shows its new messages only after 20 s": calls waited their turn behind the sidebar's refreshes.
+-- `urgent` (what the human is waiting to see) takes the next slot ahead of every waiting normal call.
+local urgent_waiting = 0
+function M.request(method, path, params, on_done, timeout_seconds, urgent)
     local core = require("zulip.core")
     local loaded, lib = pcall(core.lib)
     if not loaded then -- errors are returned, never thrown
@@ -98,9 +101,20 @@ function M.request(method, path, params, on_done, timeout_seconds)
         if job.killed then
             return on_done("cancelled")
         end
+        if not urgent and urgent_waiting > 0 then
+            return vim.defer_fn(go, 20)
+        end
         local retry_at = lib.rate_take(rate, core.now(), 0)
         if retry_at == retry_at then -- not NaN: refused until then
+            if urgent and not job.counted then
+                job.counted = true
+                urgent_waiting = urgent_waiting + 1
+            end
             return vim.defer_fn(go, math.max(10, retry_at - core.now()))
+        end
+        if job.counted then
+            job.counted = nil
+            urgent_waiting = urgent_waiting - 1
         end
         job.proc = request(M.account, method, path, params, function(err, reply, offline, code)
             if code == "RATE_LIMIT_HIT" then -- another user of the key used it up: nobody here starts a call for a while
@@ -111,6 +125,10 @@ function M.request(method, path, params, on_done, timeout_seconds)
     end
     function job.kill(_, signal)
         job.killed = true
+        if job.counted then
+            job.counted = nil
+            urgent_waiting = urgent_waiting - 1
+        end
         if job.proc then
             job.proc:kill(signal)
         end

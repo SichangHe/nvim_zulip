@@ -286,6 +286,93 @@ function M.decide_playback(buf, conversation, unread_others)
     M.announce[conversation.key] = nil
 end
 
+--- Render `messages` (oldest first) as the conversation's buffer, playing and placing views as a load does.
+--- `entering` is the window being switched into; `quiet` renders a buffer nobody is looking at without deciding playback.
+local function apply(conversation, buf, messages, entering, quiet)
+    local was_following = player.is_following(buf)
+    local before = M.shown[buf]
+    local newest_before = vim.b[buf].zulip_newest_id
+    -- 🧑 "don't scroll when new messages appear": note which message each window's cursor and top line are in.
+    local views = {}
+    if before then
+        for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+            if entering == win then
+                goto continue
+            end
+            local view = vim.api.nvim_win_call(win, vim.fn.winsaveview)
+            local at, top = M.span_at(before.spans, view.lnum), M.span_at(before.spans, view.topline)
+            views[win] = { view = view, at = at, top = top }
+            ::continue::
+        end
+    end
+    local unread, unread_set = {}, {}
+    -- 🧑 "Don't show messages I sent as unread"
+    for _, message in ipairs(messages) do
+        if not vim.list_contains(message.flags, "read") and not (api.account and message.sender_id == api.account.user_id) then
+            unread[#unread + 1] = message.id
+            unread_set[message.id] = true
+        end
+    end
+    -- 🧑 "Can't tell where new messages start"
+    -- Marking read clears the unread flags, so the marker's message is kept across reloads.
+    vim.b[buf].zulip_new_id = unread[1] or vim.b[buf].zulip_new_id
+    local lines, new_row, spans = M.render(messages, vim.b[buf].zulip_new_id, api.account and api.account.site)
+    vim.bo[buf].modifiable = true
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+    vim.bo[buf].modifiable = false
+    viz.show(buf)
+    M.dim_footers(buf, lines)
+    vim.b[buf].zulip_newest_id = #messages > 0 and messages[#messages].id or 0
+    M.shown[buf] = { spans = spans, messages = messages, unread = unread_set }
+    player.refresh(buf)
+    if api.account and (not quiet or #vim.fn.win_findbuf(buf) > 0) then
+        local others = vim.tbl_filter(function(message)
+            return message.sender_id ~= api.account.user_id
+        end, messages)
+        local unread_others = vim.tbl_filter(function(message)
+            return unread_set[message.id]
+        end, others)
+        M.decide_playback(buf, conversation, unread_others)
+        if before then
+            M.switch_to(buf, vim.tbl_filter(function(message)
+                return message.id > newest_before
+            end, others))
+        end
+    end
+    local first_rows = {}
+    for _, span in ipairs(spans) do
+        first_rows[span.id] = span.first
+    end
+    --- `row` moved with the message `span` it was in; unchanged when that message is gone.
+    local function moved(span, row)
+        local first = span and first_rows[span.id]
+        return math.max(1, math.min(first and first + row - span.first or row, #lines))
+    end
+    if not before then
+        M.unplaced[buf] = #vim.fn.win_findbuf(buf) == 0 and math.max(unread[1] and new_row or #lines, 1) or nil
+    end
+    for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+        local kept = views[win]
+        local left = M.left[conversation.key]
+        if not kept and left and (win == entering or not before) then
+            kept = { view = vim.api.nvim_win_call(win, vim.fn.winsaveview), at = left.at, top = left.top }
+            kept.view.lnum, kept.view.topline = left.lnum, left.topline
+        end
+        if kept then
+            local view = kept.view
+            view.lnum, view.topline = moved(kept.at, view.lnum), moved(kept.top, view.topline)
+            vim.api.nvim_win_call(win, function()
+                vim.fn.winrestview(view)
+            end)
+        elseif not before or win == entering then
+            vim.api.nvim_win_set_cursor(win, { math.max(unread[1] and new_row or #lines, 1), 0 })
+        end
+        M.mark_seen(buf, win)
+    end
+    -- 🧑 "The cursor still does not move": a reading autoplay started during this reload did not exist at `was_following`, but the view restore above moved the cursor off its first chunk too
+    player.refollow(buf, was_following or player.is_following(buf))
+end
+
 --- Fetch the conversation's newest messages into its buffer and mark where the new messages start.
 --- On the first load each cursor goes to that mark, or to the end when nothing is new;
 --- on a reload each window keeps its view on the same messages.
@@ -333,89 +420,7 @@ function M.load(conversation)
         if not valid(buf) then
             return
         end
-        local messages = reply.messages
-        local was_following = player.is_following(buf)
-        local before = M.shown[buf]
-        local newest_before = vim.b[buf].zulip_newest_id
-        -- 🧑 "don't scroll when new messages appear": note which message each window's cursor and top line are in.
-        local views = {}
-        if before then
-            for _, win in ipairs(vim.fn.win_findbuf(buf)) do
-                if entering == win then
-                    goto continue
-                end
-                local view = vim.api.nvim_win_call(win, vim.fn.winsaveview)
-                local at, top = M.span_at(before.spans, view.lnum), M.span_at(before.spans, view.topline)
-                views[win] = { view = view, at = at, top = top }
-                ::continue::
-            end
-        end
-        local unread, unread_set = {}, {}
-        -- 🧑 "Don't show messages I sent as unread"
-        for _, message in ipairs(messages) do
-            if not vim.list_contains(message.flags, "read") and not (api.account and message.sender_id == api.account.user_id) then
-                unread[#unread + 1] = message.id
-                unread_set[message.id] = true
-            end
-        end
-        -- 🧑 "Can't tell where new messages start"
-        -- Marking read clears the unread flags, so the marker's message is kept across reloads.
-        vim.b[buf].zulip_new_id = unread[1] or vim.b[buf].zulip_new_id
-        local lines, new_row, spans = M.render(messages, vim.b[buf].zulip_new_id, api.account and api.account.site)
-        vim.bo[buf].modifiable = true
-        vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
-        vim.bo[buf].modifiable = false
-        viz.show(buf)
-        M.dim_footers(buf, lines)
-        vim.b[buf].zulip_newest_id = #messages > 0 and messages[#messages].id or 0
-        M.shown[buf] = { spans = spans, messages = messages, unread = unread_set }
-        player.refresh(buf)
-        if api.account then
-            local others = vim.tbl_filter(function(message)
-                return message.sender_id ~= api.account.user_id
-            end, messages)
-            local unread_others = vim.tbl_filter(function(message)
-                return unread_set[message.id]
-            end, others)
-            M.decide_playback(buf, conversation, unread_others)
-            if before then
-                M.switch_to(buf, vim.tbl_filter(function(message)
-                    return message.id > newest_before
-                end, others))
-            end
-        end
-        local first_rows = {}
-        for _, span in ipairs(spans) do
-            first_rows[span.id] = span.first
-        end
-        --- `row` moved with the message `span` it was in; unchanged when that message is gone.
-        local function moved(span, row)
-            local first = span and first_rows[span.id]
-            return math.max(1, math.min(first and first + row - span.first or row, #lines))
-        end
-        if not before then
-            M.unplaced[buf] = #vim.fn.win_findbuf(buf) == 0 and math.max(unread[1] and new_row or #lines, 1) or nil
-        end
-        for _, win in ipairs(vim.fn.win_findbuf(buf)) do
-            local kept = views[win]
-            local left = M.left[conversation.key]
-            if not kept and left and (win == entering or not before) then
-                kept = { view = vim.api.nvim_win_call(win, vim.fn.winsaveview), at = left.at, top = left.top }
-                kept.view.lnum, kept.view.topline = left.lnum, left.topline
-            end
-            if kept then
-                local view = kept.view
-                view.lnum, view.topline = moved(kept.at, view.lnum), moved(kept.top, view.topline)
-                vim.api.nvim_win_call(win, function()
-                    vim.fn.winrestview(view)
-                end)
-            elseif not before or win == entering then
-                vim.api.nvim_win_set_cursor(win, { math.max(unread[1] and new_row or #lines, 1), 0 })
-            end
-            M.mark_seen(buf, win)
-        end
-        -- 🧑 "The cursor still does not move": a reading autoplay started during this reload did not exist at `was_following`, but the view restore above moved the cursor off its first chunk too
-        player.refollow(buf, was_following or player.is_following(buf))
+        apply(conversation, buf, reply.messages, entering)
         if pending[buf] then
             pending[buf] = nil
             M.load(conversation)
@@ -423,19 +428,100 @@ function M.load(conversation)
     end)
 end
 
---- Reload the displayed conversation `message` belongs to, if any (does not wait for the sidebar's snapshot).
-function M.load_for(message)
-    local key
+--- 🧑 2026-12-02 "a thread marked unread shows its new messages only after ~20 s when opened": a message event carries the whole message,
+--- so it goes into its conversation's cached render the moment it arrives (shown or not); opening then needs no fetch.
+function M.on_message(event)
+    local message = event.message
+    local key = message and type(message.id) == "number" and type(message.content) == "string" and M.key_of(message) -- a whole message
+    local buf = key and M.bufs[key]
+    local shown = buf and valid(buf) and M.shown[buf]
+    local conversation = key and M.convs[key]
+    if not (shown and conversation) then
+        return false
+    end
+    for _, have in ipairs(shown.messages) do
+        if have.id == message.id then
+            return true
+        end
+    end
+    local last = shown.messages[#shown.messages]
+    if last and last.id > message.id then
+        return false
+    end
+    local merged = vim.list_slice(shown.messages)
+    message = vim.tbl_extend("force", message, { flags = event.flags or message.flags or {} })
+    merged[#merged + 1] = message
+    while #merged > config.n_shown do
+        table.remove(merged, 1)
+    end
+    apply(conversation, buf, merged, nil, true)
+    return true
+end
+
+--- The cache of `conversation` is behind when the sidebar knows a newer message, or more unread than the cache shows.
+function M.cache_behind(conversation, shown)
+    local last = shown.messages[#shown.messages]
+    if (conversation.newest_id or 0) > (last and last.id or 0) then
+        return true
+    end
+    local n = 0
+    for _ in pairs(shown.unread) do
+        n = n + 1
+    end
+    return (conversation.n_unread or 0) > n
+end
+
+--- Fetch only the messages after the newest cached one, ahead of every other queued call, and render them on arrival.
+function M.fetch_newer(conversation)
+    local buf = M.bufs[conversation.key]
+    local shown = valid(buf) and M.shown[buf]
+    if not shown or loading[buf] then
+        return M.load(conversation)
+    end
+    local last = shown.messages[#shown.messages]
+    local narrow = conversation.stream_id
+            and { { operator = "channel", operand = conversation.stream_id }, { operator = "topic", operand = conversation.topic } }
+        or { { operator = "dm", operand = conversation.user_ids } }
+    local began = vim.uv.now()
+    loading[buf] = true
+    api.request("GET", "/messages", { narrow = narrow, anchor = last and last.id or "newest", include_anchor = false, num_before = 0, num_after = config.n_shown, apply_markdown = false }, function(err, reply)
+        loading[buf] = nil
+        voice.log("conversation: newer messages of %s in %d ms (%d)", conversation.key, vim.uv.now() - began, err and 0 or #reply.messages)
+        if err or not valid(buf) then
+            return M.load(conversation)
+        end
+        local merged = vim.list_slice(M.shown[buf].messages)
+        for _, message in ipairs(reply.messages) do
+            merged[#merged + 1] = message
+        end
+        while #merged > config.n_shown do
+            table.remove(merged, 1)
+        end
+        apply(conversation, buf, merged, nil, #vim.fn.win_findbuf(buf) == 0)
+        if pending[buf] then
+            pending[buf] = nil
+            M.load(conversation)
+        end
+    end, nil, true)
+end
+
+--- The key of the conversation `message` belongs to.
+function M.key_of(message)
     if message.type == "stream" then
-        key = message.stream_id .. "/" .. tostring(message.subject):lower()
+        return message.stream_id .. "/" .. tostring(message.subject):lower()
     elseif type(message.display_recipient) == "table" then
         local ids = {}
         for _, user in ipairs(message.display_recipient) do
             ids[#ids + 1] = user.id
         end
         table.sort(ids)
-        key = table.concat(ids, ",")
+        return table.concat(ids, ",")
     end
+end
+
+--- Reload the displayed conversation `message` belongs to, if any (does not wait for the sidebar's snapshot).
+function M.load_for(message)
+    local key = M.key_of(message)
     local buf = key and M.bufs[key]
     if valid(buf) and #vim.fn.win_findbuf(buf) > 0 then
         local conversation = M.convs[key]
@@ -998,6 +1084,12 @@ function M.open(conversation)
             return cached.unread[message.id] and message.sender_id ~= api.account.user_id
         end, cached.messages))
         voice.log("conversation: switched to %s from cache in %.1f ms", conversation.key, (vim.uv.hrtime() - started) / 1e6)
+    end
+    if cached and api.account and not M.cache_behind(conversation, cached) then
+        return -- events keep the cache current (`on_message`): nothing to fetch
+    end
+    if cached and api.account then
+        return M.fetch_newer(conversation)
     end
     M.load(conversation)
 end

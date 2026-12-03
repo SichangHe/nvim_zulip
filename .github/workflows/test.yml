@@ -14,6 +14,6 @@ jobs:
       - name: tests
         # run.lua ("conversations", "saved settings load") and stream.lua ("dip handled", "text kept") have known failures, tracked separately
         run: |
-          for t in tests/core_voice.lua tests/kws.lua tests/lost_speech.lua tests/fixes_voice.lua tests/fixes_reading.lua tests/fixes_box.lua tests/voice.lua tests/switching.lua tests/events.lua tests/local_tts.lua tests/update.lua tests/reload.lua; do
+          for t in tests/core_voice.lua tests/kws.lua tests/lost_speech.lua tests/fixes_voice.lua tests/fixes_reading.lua tests/fixes_box.lua tests/voice.lua tests/switching.lua tests/events.lua tests/local_tts.lua tests/update.lua tests/reload.lua tests/fixes_target.lua tests/fixes_switch.lua tests/switch_speed.lua tests/cache_events.lua; do
             echo "== $t"; nvim --headless -u NONE -l "$t"
           done

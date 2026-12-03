@@ -47,7 +47,7 @@ print(("warm switch, nothing to play: first sound after %.1f ms (fetch lag %d ms
 ck("warm switch decides before the fetch returns", d < BUDGET, d)
 ck("sound is 'nothing'", events[1] and events[1][1] == "nothing", vim.inspect(events[1]))
 vim.wait(LAG * 2)
-ck("the refresh still happens", fetches == 1, fetches)
+ck("a current cache is not fetched again (events keep it current)", fetches == 0, fetches)
 ck("no second decision after the refresh", #events == 1, vim.inspect(events))
 -- warm switch where the cached copy has unread agent messages: they play at once
 conv.open(B) vim.wait(LAG * 2)

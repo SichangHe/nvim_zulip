@@ -346,7 +346,9 @@ function M.start_events(restart)
         for _, event in ipairs(received or {}) do
             local message = event.type == "message" and event.message
             if message then
-                conv.load_for(message)
+                if not conv.on_message(event) then
+                    conv.load_for(message)
+                end
             end
         end
         if window() then
