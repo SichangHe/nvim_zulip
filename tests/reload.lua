@@ -56,7 +56,7 @@ handsfree.toggle(conv.ctxs[A.key])
 vim.wait(5000, function() return handsfree.on end)
 check("setup: hands-free on", handsfree.on, true)
 local timers, autocmds = active_timers(), n_autocmds()
-check("setup: timers of each kind (update, listener, its 3 s, pulse)", timers, 4)
+check("setup: timers of each kind (update, listener, its 3 s, pulse, watchdog)", timers, 5)
 
 version("conversation.lua", function(s) return (s:gsub("function M.compose%(conversation, quoted%)\n", "%0    vim.g.zulip_version = 2\n")) end)
 local old_conv = conv

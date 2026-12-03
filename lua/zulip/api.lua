@@ -116,6 +116,7 @@ function M.request(method, path, params, on_done, timeout_seconds, urgent)
             job.counted = nil
             urgent_waiting = urgent_waiting - 1
         end
+        job.started_at = vim.uv.now()
         job.proc = request(M.account, method, path, params, function(err, reply, offline, code)
             if code == "RATE_LIMIT_HIT" then -- another user of the key used it up: nobody here starts a call for a while
                 lib.rate_pause(rate, core.now() + 10000)

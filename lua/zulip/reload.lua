@@ -5,7 +5,7 @@
 --- This module is the code that was running, so it only uses what the running modules have: `package.loaded`, `setup`, `toggle`, `open`.
 local M = {}
 
-local WAIT_LISTENER_MS = 3000
+local WAIT_LISTENER_MS = 500
 
 local function mod(name)
     local m = package.loaded["zulip." .. name]
@@ -80,6 +80,7 @@ local function teardown(snap)
     call("sidebar", "stop")
     call("conversation", "shutdown")
     call("update", "stop")
+    call("watchdog", "stop")
     vim.wait(WAIT_LISTENER_MS, function()
         return not (mod("voice") and mod("voice").listener)
     end, 20)

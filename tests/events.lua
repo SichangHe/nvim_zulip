@@ -3,6 +3,7 @@
 vim.env.XDG_STATE_HOME = vim.fn.tempname() -- settings saved by the tests stay out of the real state
 vim.opt.runtimepath:prepend(vim.fn.getcwd())
 local api, sidebar = require("zulip.api"), require("zulip.sidebar")
+sidebar.full_refresh_ms = 0   -- these events carry no whole message, so each needs a full refresh; the debounce has its own test
 local config = require("zulip.config")
 config.refresh_ms, config.mark_read = 20, false
 require("zulip.config").voice.autoplay = false
