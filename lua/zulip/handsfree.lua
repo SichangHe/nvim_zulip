@@ -280,6 +280,9 @@ function M.kws(word, _, seconds)
 end
 
 --- Whether command mode is open now (`player` holds reading that starts meanwhile).
+--- Whether a sound of the core's is playing or queued.
+function M.sound_busy() return lib ~= nil and bit.band(state(), STATE.sound) ~= 0 end
+
 function M.in_command() return lib ~= nil and bit.band(state(), STATE.command) ~= 0 end
 
 function M.switch_back() act.switch_back() end

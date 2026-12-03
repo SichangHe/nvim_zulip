@@ -79,6 +79,9 @@ check("command mode closed after the command", hf.label() ~= "voice control: COM
 
 -- 🧑 2026-12-02 "the urgent-message voice notice plays over my own speech": the core releases the notice only in standby while the human is silent and not dictating
 do
+    -- the sounds still queued by the scenario before (a command's tick) are not the notice: let them finish first
+    vim.wait(8000, function() return not hf.sound_busy() end, 20)
+    check("no sound left over from the scenario before", hf.sound_busy(), false)
     local sounds = {}
     local real_earcon, real_say = voice.earcon, voice.say
     voice.earcon = function(kind, then_do) sounds[#sounds + 1] = kind; if then_do then then_do() end end
