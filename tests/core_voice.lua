@@ -77,6 +77,25 @@ partial(1, "Fix the build and tell me. Tomato. Potato. Switch back.")   -- the s
 after_end()
 check("command mode closed after the command", hf.label() ~= "voice control: COMMAND mode", true)
 
+-- 🧑 2026-12-03 (19:42 log) "the new core cuts me off mid-dictation": the wstt stream is one continuous utterance that starts with the start word, which the on-device keyword also reports first
+do
+    sent = {}
+    kws(30, "ATTENTION"); settle()
+    check("start word inside the stream: session open", hf.reply ~= nil, true)
+    partial(0.2, "Attention.")
+    partial(2, "Attention! I did not.")
+    partial(1, "Attention! I did not read any of your previous.")
+    partial(2, "Attention. I did not read any of your previous responses. Give me.")
+    partial(2, "Attention. I did not read any of your previous responses. Give me a new summary of.")
+    clock = clock + 100; settle(300)
+    partial(2, "Attention. I did not read any of your previous responses. Give me a new summary of the whole plan.")
+    check("start word inside the stream: still open after 8 s of speech", hf.reply ~= nil, true)
+    partial(1, "Attention. I did not read any of your previous responses. Give me a new summary of the whole plan, of what we do.")
+    kws(1, "TOMATO"); partial(0.5, "Attention. I did not read any of your previous responses. Give me a new summary of the whole plan, of what we do. Tomato.")
+    after_end()
+    check("start word inside the stream: sent", sent, { "I did not read any of your previous responses. Give me a new summary of the whole plan, of what we do." })
+end
+
 -- 🧑 2026-12-02 "the urgent-message voice notice plays over my own speech": the core releases the notice only in standby while the human is silent and not dictating
 do
     -- the sounds still queued by the scenario before (a command's tick) are not the notice: let them finish first
@@ -106,6 +125,23 @@ do
     check("urgent notice after the dictation", sounds, { "notice", "Urgent message from paper writeup" })
     voice.earcon, voice.say = real_earcon, real_say
 end
+-- 🧑 2026-12-03 "the new core cuts me off mid-dictation" (second take): voice control off and on again restarts the stream's utterance ids at 1; the core must not treat them as handled
+do
+    hf.toggle(hf.ctx)   -- off
+    hf.toggle(hf.ctx)   -- on: a new take
+    vim.wait(8000, function() return hf.on and voice.listener ~= nil and voice.listener.partial ~= nil end, 20)
+    L = voice.listener
+    sent = {}
+    kws(30, "ATTENTION"); settle()
+    partial(0.2, "Attention. Second take.")
+    partial(2, "Attention. Second take, still talking.")
+    clock = clock + 9000; L.tick(); settle(300)
+    check("second take: the session is not closed as empty after 9 s of speech", hf.reply ~= nil, true)
+    kws(1, "TOMATO"); partial(0.5, "Attention. Second take, still talking. Tomato.")
+    after_end()
+    check("second take: sent", sent, { "Second take, still talking." })
+end
+
 if vim.env.DBG then for _, l in ipairs(voice.log_lines()) do print(l) end end
 vim.uv.now = real_now
 hf.toggle(hf.ctx)
