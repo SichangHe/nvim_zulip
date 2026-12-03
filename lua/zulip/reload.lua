@@ -1,11 +1,10 @@
 --- Load new code in place after a self-update, 🧑 "The web app should not refresh itself. It should live reload the script it's running. The same should be true for Neovim plugin."
---- When idle: remember what the human has open, stop the old modules (timers, processes, autocmds, buffers with keymaps bound to old closures),
+--- At any time (🧑 2026-12-02 "plane flying while swapping parts": the human is rarely idle with voice control on): remember what the human has open, stop the old modules (timers, processes, autocmds, buffers with keymaps bound to old closures),
 --- unload `zulip.*`, run `setup` again with the same options, and reopen the windows. On failure the old modules are put back and set up again.
 --- Kept loaded: `zulip.core`, because LuaJIT cannot unload a C library (`update` restarts instead when that file changed).
 --- This module is the code that was running, so it only uses what the running modules have: `package.loaded`, `setup`, `toggle`, `open`.
 local M = {}
 
-local RETRY_MS = 30000
 local WAIT_LISTENER_MS = 3000
 
 local function mod(name)
@@ -18,23 +17,6 @@ local function call(name, fn, ...)
     local m = mod(name)
     if type(m) == "table" and m[fn] then
         pcall(m[fn], ...)
-    end
-end
-
---- Why now is no time to reload, or `nil` when idle.
-local function busy()
-    local player, voice, handsfree, conv = mod("player"), mod("voice"), mod("handsfree"), mod("conversation")
-    if player and player.run then
-        return "playing"
-    elseif voice and (voice.session or voice.busy()) then
-        return "dictating"
-    elseif handsfree and handsfree.reply then
-        return "a hands-free reply is open"
-    end
-    for _, buf in pairs(conv and conv.composes or {}) do
-        if vim.api.nvim_buf_is_valid(buf) and vim.trim(table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n")) ~= "" then
-            return "unsent compose text"
-        end
     end
 end
 
@@ -52,8 +34,20 @@ local function snapshot()
         account = (mod("api") or {}).account,   -- 2026-11-30 reload failed at api.lua:31: the fresh api had no account yet when reopened windows made requests
         current = conv.current, previous = conv.previous, left = conv.left, last = mod("player").last,
         handsfree = mod("handsfree").on, autoplay = config.voice.autoplay, follow = config.voice.follow,
-        focus = vim.api.nvim_get_current_win(), wins = {},
+        focus = vim.api.nvim_get_current_win(), wins = {}, composes = {},
     }
+    -- carried across: the reading (position is `player.last`; the key says which conversation was being read), an open reply or command mode, a dictation, unsent compose text
+    local run, hf, voice = mod("player").run, mod("handsfree"), mod("voice")
+    if run and not run.paused and not run.held then snap.reading = run.key end
+    local in_command = hf.in_command and hf.in_command()
+    if hf.reply and not hf.reply.command then snap.session = "reply" elseif in_command or (hf.reply and hf.reply.command) then snap.session = "command" end
+    if voice and voice.session then snap.dictating = conv.current and conv.current.key end
+    for key, cbuf in pairs(conv.composes or {}) do
+        if vim.api.nvim_buf_is_valid(cbuf) then
+            local text = table.concat(vim.api.nvim_buf_get_lines(cbuf, 0, -1, false), "\n")
+            if vim.trim(text) ~= "" then snap.composes[key] = { conversation = conv.convs[key] or conv.compose_of[cbuf], lines = vim.api.nvim_buf_get_lines(cbuf, 0, -1, false), shown = vim.fn.bufwinid(cbuf) ~= -1 } end
+        end
+    end
     local key_of = {}
     for key, buf in pairs(conv.bufs) do
         key_of[buf] = key
@@ -158,34 +152,64 @@ local function restore(snap)
             snap.focus = win
         end
     end
+    for _, c in pairs(snap.composes) do   -- unsent text comes back in its compose buffer (shown again when it was)
+        if c.conversation then
+            local keep = vim.api.nvim_get_current_win()
+            conv.compose(c.conversation)
+            local buf = conv.composes[c.conversation.key]
+            vim.api.nvim_buf_set_lines(buf, 0, -1, false, c.lines)
+            if not c.shown and vim.fn.bufwinid(buf) ~= -1 then vim.api.nvim_win_close(vim.fn.bufwinid(buf), true) end
+            if vim.api.nvim_win_is_valid(keep) then vim.api.nvim_set_current_win(keep) end
+        end
+    end
     if vim.api.nvim_win_is_valid(snap.focus) then
         vim.api.nvim_set_current_win(snap.focus)
     end
+    M.carry_on(snap)
 end
 
---- Reload now when idle. Returns `"busy", why`, `"ok"`, or `"failed", err` (the old code is running again then).
-function M.now()
-    local why = busy()
-    if why then
-        return "busy", why
+--- Once the new code is up: the reading continues where it was, voice control reopens the session it had, a dictation starts again.
+--- (The listener takes a moment to start; the conversation's messages arrive with the first load.)
+function M.carry_on(snap)
+    if not (snap.reading or snap.session or snap.dictating) then return end
+    local tries = 0
+    local function step()
+        tries = tries + 1
+        local conv, hf, player = require("zulip.conversation"), require("zulip.handsfree"), require("zulip.player")
+        local c = snap.current
+        local buf = c and conv.bufs[c.key]
+        local ready = buf and conv.shown[buf] and (not snap.handsfree or hf.on)
+        if not ready then
+            if tries < 100 then vim.defer_fn(step, 100) end
+            return
+        end
+        if snap.reading and c.key == snap.reading and not player.run then conv.resume_reading(buf, c) end
+        if snap.session == "reply" and not hf.reply then hf.kws("ATTENTION", { id = 0 }, 0) elseif snap.session == "command" and not hf.reply and not (hf.in_command and hf.in_command()) then hf.kws("POTATO", { id = 0 }, 0) end
+        if snap.dictating and not require("zulip.voice").session and conv.composes[snap.dictating] then require("zulip.voice").dictate(conv.composes[snap.dictating]) end
     end
+    vim.schedule(step)
+end
+
+--- Reload now. Returns `"ok"` or `"failed", err` (the old code is running again then).
+function M.now()
     local snap = snapshot()
     local old = {}
     for name, m in pairs(package.loaded) do
-        if (name == "zulip" or name:match("^zulip%.")) and name ~= "zulip.core" then
+        if (name == "zulip" or name:match("^zulip%.")) and (name ~= "zulip.core" or M.new_core) then
             old[name] = m
         end
     end
     --- Make `mods` (the old modules, or `nil` for the code on disk) the loaded ones and set them up.
     local function up(mods)
         for name in pairs(package.loaded) do
-            if (name == "zulip" or name:match("^zulip%.")) and name ~= "zulip.core" then
+            if (name == "zulip" or name:match("^zulip%.")) and (name ~= "zulip.core" or M.new_core) then
                 package.loaded[name] = nil
             end
         end
         for name, m in pairs(mods or {}) do
             package.loaded[name] = m
         end
+        if not mods and M.new_core then package.loaded["zulip.core"] = M.new_core end   -- the library of the new version, loaded from its own file beside the old one
         if not mods and snap.account then
             require("zulip.api").account = snap.account
         end
@@ -201,33 +225,24 @@ function M.now()
     teardown(snap)
     local ok, err = up(nil)
     if ok then
+        M.new_core = nil
         return "ok"
     end
     local back_ok, back_err = up(old)
+    M.new_core = nil
     if not back_ok then
         return "failed", ("%s; and the old code did not come back: %s"):format(err, back_err)
     end
     return "failed", tostring(err)
 end
 
-local timer
---- Reload when idle, trying again every `RETRY_MS`; `on_done(err)` runs once, with `nil` on success.
-function M.when_idle(on_done)
-    if timer then
-        return
-    end
-    local function attempt()
+--- Reload now (at any time), then `on_done(err)` with `nil` on success (on failure the old code is back and running).
+function M.at_once(on_done)
+    vim.schedule(function()
         local status, err = M.now()
-        if status == "busy" then
-            return
-        end
-        timer:stop()
-        timer:close()
-        timer = nil
         on_done(status == "failed" and err or nil)
-    end
-    timer = vim.uv.new_timer()
-    timer:start(0, RETRY_MS, vim.schedule_wrap(attempt))
+    end)
 end
+M.when_idle = M.at_once   -- the name the first version of `update` used
 
 return M

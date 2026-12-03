@@ -85,10 +85,38 @@ vim.g.zulip_version = nil
 press_enter()
 check("keymap calls the new code", vim.g.zulip_version, 2)
 
+-- 🧑 2026-12-02 "reload at any time": unsent compose text, a reading and an open session no longer make the reload wait; they come back.
 local compose = conv.composes[A.key]
 vim.api.nvim_buf_set_lines(compose, 0, -1, false, { "draft" })
-check("unsent compose text waits", { require("zulip.reload").now() }, { "busy", "unsent compose text" })
-vim.api.nvim_buf_set_lines(compose, 0, -1, false, {})
+local player = require("zulip.player")
+local hf = require("zulip.handsfree")
+player.last[A.key] = { id = 1, idx = 0 }
+player.run = { buf = conv.bufs[A.key], key = A.key, state = "playing", items = {}, i = 1, idx = 0, gen = 0 }   -- a reading under way
+hf.command_until = vim.uv.now() + 600000   -- command mode open
+version("conversation.lua", function(s) return (s:gsub("function M.compose%(conversation, quoted%)\n", "%0    vim.g.zulip_version = 2\n")) .. "\n-- v3" end)
+do   -- no sounds (and so no timers of theirs) in this step: the same copy, voice.lua with earcon and say silenced
+    local path = vim.opt.rtp:get()[1] .. "/lua/zulip/voice.lua"
+    local text = table.concat(vim.fn.readfile(path), "\n"):gsub("function M.earcon%(kind%)\n", "%0    if true then return end\n"):gsub("function M.say%(text, then_do%)\n", "%0    if true then return end\n")
+    vim.fn.writefile(vim.split(text, "\n"), path)
+    local ppath = vim.opt.rtp:get()[1] .. "/lua/zulip/player.lua"   -- `read` only notes that the reading was resumed (a real one starts speech and its timers)
+    local ptext = table.concat(vim.fn.readfile(ppath), "\n"):gsub("function M.read%(buf, key, messages, idx, mark%)\n", "%0    vim.g.zulip_resumed = { key, idx }\n    if true then return end\n")
+    vim.fn.writefile(vim.split(ptext, "\n"), ppath)
+end
+local status2 = require("zulip.reload").now()
+check("reload with a reading, a session and unsent text goes ahead", status2, "ok")
+conv = require("zulip.conversation")
+flush()
+vim.wait(5000, function() return require("zulip.handsfree").on end)
+check("unsent compose text is back", conv.composes[A.key] and vim.api.nvim_buf_get_lines(conv.composes[A.key], 0, -1, false), { "draft" })
+local hf2 = require("zulip.handsfree")
+vim.wait(5000, function() return hf2.in_command() end, 50)
+check("the command session is open again", hf2.in_command(), true)
+check("the reading carries on where it was", vim.g.zulip_resumed, { A.key, 0 })
+vim.api.nvim_buf_set_lines(conv.composes[A.key], 0, -1, false, {})
+if require("zulip.player").run then require("zulip.player").stop() end
+vim.wait(300)
+hf2.command_until = nil
+if hf2.command_timer then hf2.command_timer:stop() hf2.command_timer:close() hf2.command_timer = nil end
 
 version("sidebar.lua", function(s) return "error('boom')\n" .. s end)
 local before_fail = require("zulip.conversation")
@@ -97,6 +125,7 @@ check("failed reload says so", { fstatus, tostring(ferr):find("boom", 1, true) ~
 flush()
 vim.wait(5000, function() return require("zulip.handsfree").on end)
 check("old modules are back", require("zulip.conversation"), before_fail)
+vim.wait(2600)   -- a one-shot of the earlier step (a sound or prompt timeout) runs out
 check("failure: no duplicate timers", active_timers(), timers)
 check("failure: no duplicate autocmds", n_autocmds(), autocmds)
 check("failure: hands-free still on", require("zulip.handsfree").on, true)
