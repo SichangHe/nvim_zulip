@@ -21,7 +21,8 @@ function M.show(title, body, topic)
     M.alert(title, body)
     local hf = require("zulip.handsfree")
     if hf.urgent then
-        hf.urgent(topic or title)
+        local ok, err = pcall(hf.urgent, topic or title)   -- the desktop notice above never depends on it
+        if not ok then require("zulip.voice").log("urgent notice sound failed: %s", tostring(err)) end
     else   -- the old hands-free (no voice core): wait for the reading, then beep
         require("zulip.player").after_reading(function() require("zulip.voice").earcon("notice") end)
     end

@@ -128,6 +128,44 @@ do
     notify.alert = real
 end
 
+-- the desktop notification (notify-send / osascript) is independent of the voice gate: it runs at once, even while the human speaks or the core is broken
+do
+    local notify = require("zulip.notify")
+    local dir = vim.fn.tempname(); vim.fn.mkdir(dir, "p")
+    local out = dir .. "/calls"
+    vim.fn.writefile({ "#!/bin/sh", 'echo "$@" >> ' .. out }, dir .. "/notify-send"); vim.fn.setfperm(dir .. "/notify-send", "rwxr-xr-x")
+    local old_path = vim.env.PATH
+    vim.env.PATH = dir .. ":" .. old_path
+    local hf = require("zulip.handsfree")
+    local real_urgent = hf.urgent
+    hf.urgent = function() error("the voice core is unavailable") end
+    pcall(notify.show, "Zulip urgent > topic", "agent: please look", "topic")
+    vim.wait(2000, function() return vim.fn.filereadable(out) == 1 end, 20)
+    local calls = vim.fn.filereadable(out) == 1 and vim.fn.readfile(out) or {}
+    check("a desktop notification went out with the voice core broken", #calls == 1 and calls[1]:find("Zulip urgent > topic", 1, true) ~= nil, true)
+    hf.urgent = real_urgent
+    vim.env.PATH = old_path
+    -- the whole path: the event queue delivers an urgent-channel message, the desktop notice goes out
+    vim.fn.delete(out)
+    vim.env.PATH = dir .. ":" .. old_path
+    local events, real_start, real_account = require("zulip.events"), require("zulip.events").start, require("zulip.api").account
+    local deliver
+    events.start = function(cb) deliver = cb end
+    require("zulip.api").account = { user_id = 1 }
+    local cfg, real_rc = require("zulip.config"), require("zulip.config").zuliprc
+    cfg.zuliprc = vim.fn.tempname(); vim.fn.writefile({ "x" }, cfg.zuliprc)
+    notify.start()
+    cfg.zuliprc = real_rc
+    if deliver then
+        deliver({ { type = "message", message = { type = "stream", sender_id = 2, display_recipient = "urgent", subject = "paper_writeup", sender_full_name = "Agent", content = "done" } } })
+        vim.wait(2000, function() return vim.fn.filereadable(out) == 1 end, 20)
+    end
+    check("an urgent-channel message from the event queue produces a desktop notification", vim.fn.filereadable(out) == 1, true)
+    events.start, require("zulip.api").account = real_start, real_account
+    vim.env.PATH = old_path
+    check("notify.wanted: urgent channel message from someone else", notify.wanted({ type = "stream", sender_id = 2, display_recipient = "urgent" }, 1), true)
+end
+
 -- 🧑 2026-12-01 "it registers switchback as one single word and fails to recognize the command"
 do
     local commands = require("zulip.commands")
