@@ -65,7 +65,7 @@ modules in `lua/zulip/`
         - refused by the server: the compose buffer stays with the error; a queued one is dropped with the error
         - a library that cannot be loaded is reported; the compose buffer stays
     - `render` prepends the server address to links starting `](/`, so Neovim can open them
-- `update`: every `update.check_hours` fast-forwards to origin/main when its CI passed, then calls `reload.when_idle`
+- `update`: every `update.check_minutes` (1) fast-forwards to origin/main when its CI passed, then calls `reload.at_once` (any time: reading position, voice control, open session, compose text and windows are carried; a changed voice core library is loaded under its own versioned file name, else `:restart` is announced once)
     - a changed `core.lua` or a failed reload leaves the new code for the next restart
 - `reload`: loads new code in place when idle (no playback, dictation, open hands-free reply, unsent compose text; else retries every 30 s)
     - snapshot: setup options, sidebar and conversation windows with cursors (as `conversation.left`), current and previous conversation, hands-free, autoplay, follow

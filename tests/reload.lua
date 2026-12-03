@@ -125,7 +125,7 @@ check("failed reload says so", { fstatus, tostring(ferr):find("boom", 1, true) ~
 flush()
 vim.wait(5000, function() return require("zulip.handsfree").on end)
 check("old modules are back", require("zulip.conversation"), before_fail)
-vim.wait(2600)   -- a one-shot of the earlier step (a sound or prompt timeout) runs out
+vim.wait(6000, function() return active_timers() == timers end, 200)   -- the discarded copy's sound in flight runs out
 check("failure: no duplicate timers", active_timers(), timers)
 check("failure: no duplicate autocmds", n_autocmds(), autocmds)
 check("failure: hands-free still on", require("zulip.handsfree").on, true)
