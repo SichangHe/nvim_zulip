@@ -37,6 +37,10 @@ function M.setup(opts)
             v.local_tts = { "wtts" }
         end
     end
+    -- 🧑 "Nvim plugin does not run TTS locally??": say which speech is used and why, so a log shows it
+    require("zulip.voice").log("speech: %s (via=%s, wtts on PATH=%s, wstt on PATH=%s)",
+        #v.local_tts > 0 and ("local: " .. table.concat(v.local_tts, " ")) or "voice service",
+        #v.via > 0 and table.concat(v.via, " ") or "none", tostring(vim.fn.executable("wtts") == 1), tostring(vim.fn.executable("wstt") == 1))
     require("zulip.local_tts").warm()
     local voice = require("zulip.voice")
     local player = require("zulip.player")

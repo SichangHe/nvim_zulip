@@ -421,6 +421,11 @@ function M.tts(texts, first_idx, on_done)
             if err then
                 -- local speech must never leave play silent: the service renders this clip instead
                 log("tts: local speech failed (%s), falling back to the voice service", tostring(err))
+                -- 🧑 "Nvim plugin does not run TTS locally??": a silent fallback hid a broken local engine until the service went down
+                if not M.local_tts_warned then
+                    M.local_tts_warned = true
+                    vim.notify("zulip: local speech (" .. table.concat(config.voice.local_tts, " ") .. ") failed, using the voice service: " .. tostring(err), vim.log.levels.WARN)
+                end
                 return from_server()
             end
             on_done(nil, bundle)
