@@ -76,6 +76,33 @@ check("command mode", hf.label(), "voice control: COMMAND mode")
 partial(1, "Fix the build and tell me. Tomato. Potato. Switch back.")   -- the stream keeps one utterance running: the words after the end word are the command
 after_end()
 check("command mode closed after the command", hf.label() ~= "voice control: COMMAND mode", true)
+
+-- 🧑 2026-12-02 "the urgent-message voice notice plays over my own speech": the core releases the notice only in standby while the human is silent and not dictating
+do
+    local sounds = {}
+    local real_earcon, real_say = voice.earcon, voice.say
+    voice.earcon = function(kind, then_do) sounds[#sounds + 1] = kind; if then_do then then_do() end end
+    voice.say = function(text, then_do) sounds[#sounds + 1] = text; if then_do then then_do() end end
+    -- mid-speech in standby: words arrive (no transcript yet), the notice arrives, nothing sounds until the speech is over
+    partial(0.5, "hello")
+    hf.urgent("terminal_viz")
+    settle(500)
+    check("urgent notice held while the human speaks", sounds, {})
+    after_end()
+    clock = clock + 2000; settle(1500)
+    check("urgent notice after the speech: beeps, then the topic", { sounds[#sounds - 1], sounds[#sounds] }, { "notice", "Urgent message from terminal viz" })
+    -- mid-dictation: held until the dictation ends
+    sounds = {}
+    voice.session = {}
+    settle(500)
+    hf.urgent("paper_writeup")
+    clock = clock + 2000; settle(1500)
+    check("urgent notice held during dictation", sounds, {})
+    voice.session = nil
+    clock = clock + 2000; settle(1800)
+    check("urgent notice after the dictation", sounds, { "notice", "Urgent message from paper writeup" })
+    voice.earcon, voice.say = real_earcon, real_say
+end
 if vim.env.DBG then for _, l in ipairs(voice.log_lines()) do print(l) end end
 vim.uv.now = real_now
 hf.toggle(hf.ctx)

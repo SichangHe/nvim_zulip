@@ -114,18 +114,17 @@ else -- 🧑 2026-12-01 sounds play one at a time (audio actor in the voice core
     player.hold, player.release, player.run = real_hold, real_release, nil
 end
 
--- 🧑 "urgent message notification ... overlaps with whatever it's playing ... should wait until the current thing stops": same in Neovim
+-- 🧑 "urgent message notification ... overlaps with whatever it's playing": the desktop notice shows at once; its sound is the voice core's (tests/core_voice.lua)
 do
-    local player, notify = require("zulip.player"), require("zulip.notify")
+    local notify = require("zulip.notify")
     local shown, real = {}, notify.alert
     notify.alert = function(title) shown[#shown + 1] = title end
-    notify.show("idle", "x")
-    check("urgent notice shows at once when nothing plays", shown, { "idle" })
-    player.run = { buf = 0 }
-    notify.show("a", "x")
-    notify.show("b", "x")
-    check("urgent notices wait while reading", #shown, 1)
-    player.on_idle, player.run = nil, nil
+    local hf = require("zulip.handsfree")
+    local real_urgent, asked = hf.urgent, {}
+    hf.urgent = function(topic) asked[#asked + 1] = topic end
+    notify.show("idle", "x", "t1")
+    check("urgent notice shows at once and its sound goes to the core", { shown, asked }, { { "idle" }, { "t1" } })
+    hf.urgent = real_urgent
     notify.alert = real
 end
 

@@ -22,7 +22,7 @@ local M = {
 }
 
 local lib, h
-local TAG = { config = 0, topics = 1, voice_on = 2, dictating = 3, keyword = 4, onset = 5, partial = 6, final = 7, failed = 8, chunk_started = 9, chunk_ended = 10, message = 11, thread = 12, tap = 13, timer = 14, sound_done = 15 }
+local TAG = { config = 0, topics = 1, voice_on = 2, dictating = 3, keyword = 4, onset = 5, partial = 6, final = 7, failed = 8, chunk_started = 9, chunk_ended = 10, message = 11, thread = 12, tap = 13, timer = 14, sound_done = 15, urgent = 16 }
 local KW = { ATTENTION = 0, POTATO = 1, TORNADO = 2, TOMATO = 3 }
 local STATE = { session = 1, command = 2, suspended = 4, choice = 8, held = 16, sound = 32 }
 local EARCON = { ready = "ready", command = "command", done = "done", cancel = "cancel", empty = "empty", tick = "tick", pulse_input = "pulseInput", pulse_command = "pulseCommand" }
@@ -145,6 +145,10 @@ function act.pause() if player.run and not player.run.paused then player.toggle_
 function act.sound(a)
     local done = function() M.step(TAG.sound_done, "", a.id) end
     if a.earcon then return voice.earcon(EARCON[a.earcon] or "tick", done) end
+    if a.urgent then   -- an urgent notice, released by the core only in standby while the human is silent: three high beeps, then the topic when voice control is on
+        local topic = (a.urgent.topic:gsub("^urgent [>·] ", ""):gsub("[_>]", " "))
+        return voice.earcon("notice", a.urgent.speak and function() voice.say("Urgent message from " .. topic, done) end or done)
+    end
     local text = a.announce and ("Now on " .. a.announce:gsub("[_>]", " ")) or words(a.say)
     if text == "" then return done() end
     voice.say(text, done)
@@ -207,7 +211,7 @@ function M.step(tag, text, a, b, c, d)
         local f = vim.split(rec, "\31", { plain = true })
         local kind = f[1]
         local a_ = { id = tonumber(f[2]), text = f[2], ms = tonumber(f[2]) }
-        if kind == "sound" then a_ = { id = tonumber(f[2]), earcon = f[3] == "earcon" and f[4] or nil, say = f[3] == "say" and prompt(f[4]) or nil, announce = f[3] == "announce" and f[4] or nil }
+        if kind == "sound" then a_ = { id = tonumber(f[2]), earcon = f[3] == "earcon" and f[4] or nil, say = f[3] == "say" and prompt(f[4]) or nil, announce = f[3] == "announce" and f[4] or nil, urgent = f[3] == "urgent" and { topic = f[4], speak = f[5] == "1" } or nil }
         elseif kind == "navigate" then a_ = { nav = { dir = tonumber(f[2]), count = tonumber(f[3]), whole = f[4] == "1", unread = f[5] == "1", restart = f[6] == "1" } }
         elseif kind == "notify" then a_ = { prompt = prompt(f[2]) }
         elseif kind == "start_timer" then a_ = { timer = tonumber(f[2]), ms = tonumber(f[3]) }
@@ -225,7 +229,13 @@ function M.step(tag, text, a, b, c, d)
 end
 
 --- Reading and thread changes, as the core's events (polled: `player` and `conversation` have no hooks for them).
+local function sync_dictating()
+    local now_dictating = voice.session ~= nil
+    if now_dictating ~= dictating then dictating = now_dictating; M.step(TAG.dictating, "", dictating and 1 or 0) end
+end
+
 local function watch()
+    sync_dictating()
     local run = player.run
     local playing = run ~= nil and not run.held and not run.paused and (run.state == "playing" or run.state == "loading")
     local content = run ~= nil
@@ -248,12 +258,18 @@ end
 --- What the listener calls with the words said since the last quiet (`quiet`: the speech stopped).
 function M.on_text(text, id, quiet)
     if not M.on or text == "" or not id then return end
-    local now_dictating = voice.session ~= nil
-    if now_dictating ~= dictating then dictating = now_dictating; M.step(TAG.dictating, "", dictating and 1 or 0) end
+    sync_dictating()
     if dictating then return end
     if id > seen_utt then seen_utt = id; M.step(TAG.onset, "", id) end
     M.step(TAG.topics, topic_lines())
     M.step(quiet and TAG.final or TAG.partial, text, id, 1000, 0, 0)
+end
+
+--- An urgent message arrived in `topic`: the core releases its sound only in standby while the human is neither speaking nor dictating (it runs, quietly, even with voice control off).
+function M.urgent(topic)
+    if not lib then lib = core.lib(); h = lib.vs_new(); push_config() end
+    if not poll then poll = vim.uv.new_timer(); poll:start(250, 250, vim.schedule_wrap(watch)) end
+    M.step(TAG.urgent, topic)
 end
 
 --- An on-device keyword; `seconds` is the audio clock of the word (`kws: WORD t=SECONDS`).

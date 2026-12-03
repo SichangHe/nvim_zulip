@@ -15,16 +15,19 @@ local function command(title, body)
     end
 end
 
-function M.show(title, body)
-    -- an urgent notice (its sound) must not overlap the reading: it waits for the reading in progress to end
-    require("zulip.player").after_reading(function()
-        M.alert(title, body)
-    end)
+--- The desktop notification and the message now; the notice's sound (beeps and the spoken topic) is the voice core's: it releases it only in standby while the
+--- human is neither speaking nor dictating, between the reading's chunks (🧑 2026-12-02 "the urgent notice plays over my own speech").
+function M.show(title, body, topic)
+    M.alert(title, body)
+    local hf = require("zulip.handsfree")
+    if hf.urgent then
+        hf.urgent(topic or title)
+    else   -- the old hands-free (no voice core): wait for the reading, then beep
+        require("zulip.player").after_reading(function() require("zulip.voice").earcon("notice") end)
+    end
 end
 
 function M.alert(title, body)
-    -- the sound is a tone in the audio actor, not the system's own: it waits for the reading or prompt instead of playing over it
-    require("zulip.voice").earcon("notice")
     local cmd = command(title, body:gsub("%s+", " "):sub(1, 200))
     if cmd then
         vim.system(cmd)
@@ -52,7 +55,7 @@ function M.start()
         for _, event in ipairs(events or {}) do
             local message = event.message
             if event.type == "message" and message and M.wanted(message, api.account and api.account.user_id) then
-                M.show(("Zulip %s > %s"):format(message.display_recipient, message.subject), message.sender_full_name .. ": " .. message.content)
+                M.show(("Zulip %s > %s"):format(message.display_recipient, message.subject), message.sender_full_name .. ": " .. message.content, message.subject)
             end
         end
     end, { name = "notify", event_types = { "message" } })
