@@ -92,12 +92,22 @@ function M.draw_echo(buf, key)
         vim.list_extend(lines, vim.split(echo.content, "\n"))
         lines[#lines + 1] = ""
     end
+    -- 🧑 2026-12-03 "nvim teleports the cursor after sending": only a window whose cursor sat on the last line follows the end; every other view stays put.
+    local views = {}
+    local old_count = vim.api.nvim_buf_line_count(buf)
+    for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+        local view = vim.api.nvim_win_call(win, vim.fn.winsaveview)
+        views[win] = { view = view, at_end = view.lnum >= old_count }
+    end
     vim.bo[buf].modifiable = true
     vim.api.nvim_buf_set_lines(buf, shown.nlines or 0, -1, false, lines)
     vim.bo[buf].modifiable = false
-    if #lines > 0 then
-        for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+    for win, kept in pairs(views) do
+        if kept.at_end and #lines > 0 then
             pcall(vim.api.nvim_win_set_cursor, win, { vim.api.nvim_buf_line_count(buf), 0 })
+        else
+            kept.view.lnum = math.min(kept.view.lnum, vim.api.nvim_buf_line_count(buf))
+            pcall(vim.api.nvim_win_call, win, function() vim.fn.winrestview(kept.view) end)
         end
     end
 end
@@ -732,7 +742,17 @@ local function send(buf)
     end
     vim.schedule(function()
         if valid(buf) then
+            -- closing the compose window changes the layout: the conversation windows keep their cursor and top line
+            local kept = {}
+            for _, win in ipairs(shown_buf and vim.fn.win_findbuf(shown_buf) or {}) do
+                kept[win] = vim.api.nvim_win_call(win, vim.fn.winsaveview)
+            end
             vim.api.nvim_buf_delete(buf, { force = true })
+            for win, view in pairs(kept) do
+                if vim.api.nvim_win_is_valid(win) then
+                    pcall(vim.api.nvim_win_call, win, function() vim.fn.winrestview(view) end)
+                end
+            end
         end
     end)
     deliver(item, function()

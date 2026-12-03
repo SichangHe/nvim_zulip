@@ -12,6 +12,8 @@ voice.earcon = function() end
 player.read = function() end
 api.account = { user_id = 1, site = "https://x.y" }
 local posts, gets, held = {}, 0, {}
+local served = {}
+for i = 1, 5 do served[i] = { id = i, sender_id = 2, sender_full_name = "P", timestamp = 0, content = "old " .. i, flags = { "read" } } end
 api.request = function(method, path, params, cb, _, urgent)
     if method == "POST" and path == "/messages" then
         posts[#posts + 1] = { at = vim.uv.hrtime(), urgent = urgent, content = params.content }
@@ -21,7 +23,13 @@ api.request = function(method, path, params, cb, _, urgent)
         return job
     elseif method == "GET" and path == "/messages" and params.anchor == "newest" then
         gets = gets + 1
-        vim.schedule(function() cb(nil, { messages = { { id = 5, sender_id = 2, sender_full_name = "P", timestamp = 0, content = "old", flags = { "read" } } } }) end)
+        vim.schedule(function() cb(nil, { messages = vim.deepcopy(served) }) end)
+    elseif method == "GET" and path == "/messages" and type(params.anchor) == "number" then -- only the newer messages
+        vim.schedule(function()
+            local newer = {}
+            for _, m in ipairs(served) do if m.id > params.anchor then newer[#newer + 1] = vim.deepcopy(m) end end
+            cb(nil, { messages = newer })
+        end)
     elseif method == "GET" and path == "/messages" then
         held[#held + 1] = cb   -- anything else (a sidebar refresh) hangs in the queue
     else cb(nil, {}) end
@@ -52,6 +60,31 @@ vim.wait(100)
 ck("compose box is gone", not vim.api.nvim_buf_is_valid(compose))
 vim.wait(300, function() return not text():find("sending", 1, true) end, 5)
 ck("the mark goes once it is sent", not text():find("sending", 1, true), text())
+-- the cursor and view do not move: a long thread, the cursor in the middle, send, echo, server event
+for i = 1, 60 do served[i] = { id = i, sender_id = 2, sender_full_name = "P", timestamp = 0, content = "message " .. i, flags = { "read" } } end
+A.newest_id = 60
+local cbuf = conv.bufs[A.key]
+conv.open(A) conv.load(A) vim.wait(500, function() return #conv.shown[cbuf].messages == 60 end, 2)
+local cwin = vim.fn.bufwinid(cbuf)
+vim.api.nvim_set_current_win(cwin)
+vim.api.nvim_win_set_cursor(cwin, { 100, 0 })
+vim.fn.winrestview({ topline = 90, lnum = 100 })
+local function view() local v = vim.api.nvim_win_call(cwin, vim.fn.winsaveview) return { v.lnum, v.topline } end
+conv.compose(A)
+local want = view()   -- opening the compose split itself may scroll; sending must not
+vim.api.nvim_buf_set_lines(vim.api.nvim_get_current_buf(), 0, -1, false, { "second message" })
+vim.cmd("write")
+ck("echo shown", table.concat(vim.api.nvim_buf_get_lines(cbuf, 0, -1, false), "\n"):find("second message", 1, true))
+ck("view unchanged after the echo", vim.deep_equal(view(), want), vim.inspect({ view(), want }))
+vim.wait(200)
+ck("view unchanged after the compose box closed and the post confirmed", vim.deep_equal(view(), want), vim.inspect({ view(), want }))
+conv.on_message({ flags = { "read" }, message = { id = 61, type = "stream", stream_id = 1, subject = "t", sender_id = 1, sender_full_name = "me", timestamp = 0, content = "second message" } })
+ck("view unchanged after the server event", vim.deep_equal(view(), want), vim.inspect({ view(), want }))
+ck("one copy of the message, no mark left", select(2, table.concat(vim.api.nvim_buf_get_lines(cbuf, 0, -1, false), "\n"):gsub("second message", "")) == 1)
+-- an event for a message of someone else keeps the cursor too
+vim.api.nvim_win_set_cursor(cwin, { vim.api.nvim_buf_line_count(cbuf), 0 })
+conv.on_message({ flags = {}, message = { id = 62, type = "stream", stream_id = 1, subject = "t", sender_id = 2, sender_full_name = "P", timestamp = 0, content = "late" } })
+vim.wait(50)
 -- the sidebar: an event updates the row with no fetch, and a flood of unreadable events makes at most one refresh per debounce
 sidebar.rows = { { key = "1/t", name = "c > 1", stream_id = 1, channel = "c", topic = "t", newest_id = 5, n_unread = 0 } }
 sidebar.buf = vim.api.nvim_create_buf(false, true)
