@@ -196,6 +196,9 @@ end
 local function render(conversations)
     local win = window()
     local at_cursor = win and M.rows[vim.api.nvim_win_get_cursor(win)[1]]
+    -- 🧑 2026-12-04 "nvim scrolls the sidebar without reasons": the view (top line, cursor column) is kept across every redraw; the cursor follows its conversation.
+    local view = win and vim.api.nvim_win_call(win, vim.fn.winsaveview)
+    local top_row = win and M.rows[view.topline]
     local lines = {}
     M.rows = conversations
     for row, conversation in ipairs(conversations) do
@@ -204,10 +207,17 @@ local function render(conversations)
     vim.bo[M.buf].modifiable = true
     vim.api.nvim_buf_set_lines(M.buf, 0, -1, false, lines)
     vim.bo[M.buf].modifiable = false
-    for row, conversation in ipairs(conversations) do
-        if at_cursor and conversation.key == at_cursor.key then
-            vim.api.nvim_win_set_cursor(win, { row, 0 })
+    if win then
+        local function row_of(c)
+            for row, conversation in ipairs(conversations) do
+                if c and conversation.key == c.key then return row end
+            end
         end
+        local cur = row_of(at_cursor) or math.min(view.lnum, math.max(#lines, 1))
+        view.lnum = math.max(cur, 1)
+        -- the top line stays the same row number (the user's scroll), unless the cursor would fall out of the window
+        view.topline = math.min(view.topline, math.max(#lines, 1))
+        vim.api.nvim_win_call(win, function() vim.fn.winrestview(view) end)
     end
 end
 
