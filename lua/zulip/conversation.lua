@@ -1312,7 +1312,7 @@ function M.open(conversation)
         M.decide_playback(buf, conversation, vim.tbl_filter(function(message)
             return cached.unread[message.id] and message.sender_id ~= api.account.user_id
         end, cached.messages))
-        voice.log("conversation: switched to %s from cache in %.1f ms", conversation.key, (vim.uv.hrtime() - started) / 1e6)
+        voice.log("conversation: open-to-render, switched to %s from cache in %.1f ms (no fetch waited for)", conversation.key, (vim.uv.hrtime() - started) / 1e6)
     end
     if cached and api.account and not M.cache_behind(conversation, cached) then
         return -- events keep the cache current (`on_message`): nothing to fetch

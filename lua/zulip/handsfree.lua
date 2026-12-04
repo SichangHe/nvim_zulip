@@ -140,7 +140,7 @@ function act.sound(a)
         local topic = (a.urgent.topic:gsub("^urgent [>·] ", ""):gsub("[_>]", " "))
         return voice.earcon("notice", a.urgent.speak and function() voice.say("Urgent message from " .. topic, done) end or done)
     end
-    local text = a.announce and ("Now on " .. a.announce:gsub("[_>]", " ")) or words(a.say)
+    local text = a.announce and ("Now on " .. ((a.announce:match("([^>]*)$") or a.announce):gsub("^%s+", ""):gsub("[_>]", " "))) or words(a.say)
     if text == "" then return done() end
     voice.say(text, done)
 end
