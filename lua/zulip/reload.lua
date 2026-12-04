@@ -52,10 +52,12 @@ local function snapshot()
     for key, buf in pairs(conv.bufs) do
         key_of[buf] = key
     end
+    snap.sizes, snap.equalalways = {}, vim.o.equalalways
     for _, win in ipairs(vim.api.nvim_list_wins()) do
         local buf = vim.api.nvim_win_get_buf(win)
         local view = vim.api.nvim_win_call(win, vim.fn.winsaveview)
         if vim.api.nvim_win_get_config(win).relative == "" then
+            snap.sizes[win] = { vim.api.nvim_win_get_width(win), vim.api.nvim_win_get_height(win) }
             if buf == sidebar.buf then
                 snap.sidebar = { win = win, row = view.lnum }
             elseif key_of[buf] and vim.b[buf].zulip_conversation then
@@ -130,6 +132,10 @@ local function restore(snap)
     require("zulip.local_tts").warm()
     conv.left, require("zulip.player").last = snap.left, snap.last
     conv.reopening = true   -- reopening the windows is not a switch: nothing is announced
+    -- 🧑 2026-12-04 "after a reload the windows get equal widths, but the sidebar should be narrow": splits and closes while the windows come back re-equalize them;
+    -- that is off meanwhile, and every window gets its size back at the end.
+    local equalalways = vim.o.equalalways
+    vim.o.equalalways = false
     local current_win
     for _, w in ipairs(snap.wins) do
         if snap.current and w.conversation.key == snap.current.key then
@@ -174,6 +180,22 @@ local function restore(snap)
             if vim.api.nvim_win_is_valid(keep) then vim.api.nvim_set_current_win(keep) end
         end
     end
+    local function sizes_back()
+        local sidebar_win = require("zulip.sidebar").window and require("zulip.sidebar").window()
+        for win, size in pairs(snap.sizes or {}) do
+            if vim.api.nvim_win_is_valid(win) and win ~= sidebar_win and vim.api.nvim_win_get_config(win).relative == "" then
+                pcall(vim.api.nvim_win_set_width, win, size[1])
+                pcall(vim.api.nvim_win_set_height, win, size[2])
+            end
+        end
+        if sidebar_win then
+            vim.wo[sidebar_win].winfixwidth = true
+            pcall(vim.api.nvim_win_set_width, sidebar_win, config.sidebar_width)
+        end
+    end
+    sizes_back()
+    vim.o.equalalways = equalalways   -- turning it back on equalizes the windows once: so the sizes are put back again
+    sizes_back()
     if vim.api.nvim_win_is_valid(snap.focus) then
         vim.api.nvim_set_current_win(snap.focus)
     end

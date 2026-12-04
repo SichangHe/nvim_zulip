@@ -43,6 +43,7 @@ end
 local function press_enter() vim.api.nvim_feedkeys(vim.keycode("<CR>"), "x", false) end
 
 require("zulip").setup({ zuliprc = "/nonexistent", voice = { local_stt = { root .. "/tests/fake/wstt" }, local_tts = {}, follow = false, autoplay = false } })
+vim.o.columns = 200
 local conv, sidebar, handsfree = require("zulip.conversation"), require("zulip.sidebar"), require("zulip.handsfree")
 local A, B = { key = "1/t", name = "c > 1", stream_id = 1, topic = "t" }, { key = "2/t", name = "c > 2", stream_id = 2, topic = "t" }
 conv.open(B) flush()
@@ -62,6 +63,21 @@ version("conversation.lua", function(s) return (s:gsub("function M.compose%(conv
 local old_conv = conv
 local login = { site = "https://z", email = "e", key = "k", user_id = 1 }
 require("zulip.api").account = login   -- 2026-11-30: a fresh api module had no account, and reopened windows' requests failed at api.lua:31
+local function layout()
+    local sizes = {}
+    for _, w in ipairs(vim.api.nvim_list_wins()) do
+        if vim.api.nvim_win_get_config(w).relative == "" then
+            local name = vim.bo[vim.api.nvim_win_get_buf(w)].filetype == "zulip" and "sidebar" or vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(w)):match("^zulip://(%S+)") or "?"
+            sizes[name] = { vim.api.nvim_win_get_width(w), vim.api.nvim_win_get_height(w) }
+        end
+    end
+    return sizes
+end
+for _, w in ipairs(vim.api.nvim_list_wins()) do
+    if w == win_a then vim.api.nvim_win_set_width(w, 47) end
+end
+local layout_before = layout()
+check("setup: the sidebar has its configured width", layout_before.sidebar and layout_before.sidebar[1], require("zulip.config").sidebar_width)
 local old_pid = require("zulip.voice").listener.recorder.proc.pid
 check("setup: the old wstt runs", vim.uv.kill(old_pid, 0), 0)
 local status, err = require("zulip.reload").now()
@@ -109,6 +125,7 @@ check("window shows the current conversation", vim.api.nvim_buf_get_name(vim.api
 check("cursor restored", vim.api.nvim_win_get_cursor(win_a)[1], 7)
 check("other window kept its conversation", #vim.tbl_filter(function(w) return vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(w)):match("^zulip://2/t") end, vim.api.nvim_list_wins()), 1)
 check("sidebar reopened", #vim.tbl_filter(function(w) return vim.bo[vim.api.nvim_win_get_buf(w)].filetype == "zulip" end, vim.api.nvim_list_wins()), 1)
+check("window sizes kept, the sidebar at its configured width", layout(), layout_before)
 check("follow and autoplay kept", { require("zulip.config").voice.follow, require("zulip.config").voice.autoplay }, { false, false })
 vim.api.nvim_set_current_win(win_a)
 vim.g.zulip_version = nil

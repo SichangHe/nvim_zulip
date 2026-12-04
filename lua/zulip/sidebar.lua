@@ -332,6 +332,7 @@ function M.toggle()
     for option, value in pairs({ winfixwidth = true, number = false, relativenumber = false, cursorline = true, wrap = false }) do
         vim.wo[win][0][option] = value
     end
+    vim.api.nvim_win_set_width(win, config.sidebar_width)
     M.start_events(true)
 end
 
@@ -479,5 +480,6 @@ function M.start_events(restart)
 end
 
 M.stop = stop
+M.window = window
 
 return M
