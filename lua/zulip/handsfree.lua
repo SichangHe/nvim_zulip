@@ -266,6 +266,23 @@ local function watch()
     local content = run ~= nil
     if playing and not was_playing then M.step(TAG.chunk_started) elseif not playing and was_playing then M.step(TAG.chunk_ended, "", content and 1 or 0) end
     was_playing, had_content = playing, content
+    -- 🧑 2026-12-04 "switching agents makes playback pause": a hold whose reason is gone (the audio actor idle, no dictation) for 2 s is released, and logged with who held it
+    if run and run.held and run.holders then
+        local audio = require("zulip.audio")
+        local stale = (run.holders.actor and audio.current() == nil and not M.sound_busy()) or (run.holders.voice and not voice.session and not M.reply)
+        if stale then
+            run.stale_since = run.stale_since or vim.uv.now()
+            if vim.uv.now() - run.stale_since > 2000 then
+                local who = {}
+                for k in pairs(run.holders) do who[#who + 1] = k end
+                voice.log("player: reading held for 2 s with nothing playing a sound or dictating (holders: %s): releasing", table.concat(who, ","))
+                run.stale_since = nil
+                for _, k in ipairs(who) do player.release(k) end
+            end
+        else
+            run.stale_since = nil
+        end
+    end
     local cur = require("zulip.conversation").current
     if cur and cur.key ~= last_key then
         if last_key then M.step(TAG.thread, cur.name or "", (cur.n_unread or 0) > 0 and 1 or 0) end

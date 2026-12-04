@@ -227,6 +227,8 @@ function M.start(language, handlers)
     end)
     return {
         proc = proc,
+        handlers = handlers,   -- read at call time: a reload hands the running process to the new modules by replacing these
+        pid = proc.pid,
         write = function(self, text)
             if text == "q" then
                 self.proc:kill(2)

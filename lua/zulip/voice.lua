@@ -1053,7 +1053,7 @@ end
 
 --- Play a short tone sequence: `ready`, `done` or `error`; the microphone ignores it meanwhile.
 M.EARCON_NOTES = { ready = { 880, 1320 }, done = { 1320, 880 }, cancel = { 1319, 1047, 784 }, command = { 740, 0, 740 }, tick = { 1568 }, empty = { 1100, 0, 1100 },
-    error = { 1400, 1000, 1400, 1000 }, pulseInput = { 220, 0, 330 }, pulseCommand = { 220, 0, 220 }, nothing = { 587, 440 }, notice = { 1047, 1319, 1568 } }   -- nothing: the web app's end-of-queue sound
+    error = { 1400, 1000, 1400, 1000 }, pulseInput = { 220, 0, 330 }, pulseCommand = { 220, 0, 220 }, nothing = { 587, 440 }, reload = { 784, 1047, 0, 1568 }, notice = { 1047, 1319, 1568 } }   -- nothing: the web app's end-of-queue sound
 
 function M.earcon(kind, then_do)
     -- the web app's sounds (recorder.mjs EARCON_NOTES, 0.14 s per note, 0 = a rest), so both clients sound the same
@@ -1175,7 +1175,12 @@ M.STREAM_DEAD_MS = 10000
 --- about one partial interval (1.5 s) after it is said, the final wording in the second.
 function M.listen_stream(on_text, on_done, on_kws)
     local stream = require("zulip.stream")
-    local tr = stream.tracker(vim.uv.now())
+    -- 🧑 2026-12-04 "restart should not break the current session": a live reload leaves the running `wstt record` alone (`detach_listener`) and the new modules take it over,
+    -- with its tracker, so the take goes on without a gap; a process killed mid-take left the next ones deaf.
+    local adopted = rawget(_G, "__zulip_stream")
+    _G.__zulip_stream = nil
+    if adopted and not (adopted.pid and vim.uv.kill(adopted.pid, 0) == 0) then adopted = nil end
+    local tr = adopted and adopted.tracker or stream.tracker(vim.uv.now())
     require("zulip.handsfree").done_id = nil   -- ids start again at 1
     local listener = { tracker = tr, started_ms = vim.uv.now(), timer = vim.uv.new_timer() }
     local function ended()
@@ -1188,9 +1193,14 @@ function M.listen_stream(on_text, on_done, on_kws)
     -- is logged and restarted once.
     listener.last_output_ms = vim.uv.now()
     local function tick()
-        if not listener.stopped and not listener.restarting and not M.restarted_stream and vim.uv.now() - listener.last_output_ms > M.STREAM_DEAD_MS then
-            log("stream: no output from wstt for %d s while voice control is on; restarting the stream once", (vim.uv.now() - listener.last_output_ms) / 1000)
+        local silent = vim.uv.now() - listener.last_output_ms
+        if not listener.stopped and not listener.restarting and silent > M.STREAM_DEAD_MS and (not M.restarted_stream or not M.quit_tried) then
+            -- a restarted stream that is still deaf: the daemon `wstt quit` stops is restarted too, once
+            local quit = M.restarted_stream
+            log("stream: no output from wstt for %d s while voice control is on; %s", silent / 1000, quit and "running `wstt quit` and restarting the stream" or "restarting the stream once")
             listener.restarting, listener.stopped_by_user = true, true
+            listener.quit = quit
+            M.quit_tried = M.quit_tried or quit
             listener.recorder:kill(15)
             return
         end
@@ -1221,7 +1231,7 @@ function M.listen_stream(on_text, on_done, on_kws)
     listener.timer:start(250, 250, vim.schedule_wrap(tick))
     listener.partial, listener.tick = partial, tick   -- the tests feed these directly
     M.listener = listener
-    listener.recorder = stream.start(config.voice.stream_language or nil, {
+    local handlers = {
         on_ready = function(ms)
             log("stream: recording after %d ms", ms)
         end,
@@ -1229,7 +1239,7 @@ function M.listen_stream(on_text, on_done, on_kws)
             on_kws(word, tr, seconds)
         end or nil,
         on_partial = partial,
-        on_output = function() listener.last_output_ms = vim.uv.now() M.restarted_stream = false end,
+        on_output = function() listener.last_output_ms = vim.uv.now() M.restarted_stream = false M.quit_tried = false end,
         on_exit = function(result)
             listener.stopped = true
             listener.timer:stop()
@@ -1240,13 +1250,26 @@ function M.listen_stream(on_text, on_done, on_kws)
             M.listener = nil
             if listener.restarting then
                 M.restarted_stream = true
+                if listener.quit then
+                    local cmd = vim.list_extend(vim.deepcopy(config.voice.local_stt), { "quit" })
+                    pcall(function() M.spawn(cmd, { text = true }, function(r) log("stream: wstt quit exited %d", r.code) vim.schedule(function() M.listen_stream(on_text, function() end, on_kws) end) end) end)
+                    return
+                end
                 return M.listen_stream(on_text, function() end, on_kws)
             end
             if M.on_listener_stop and not listener.stopped_by_user then
                 M.on_listener_stop()
             end
         end,
-    })
+    }
+    if adopted then
+        log("stream: taking over the running wstt (pid %d) from the code before the reload", adopted.pid)
+        for k, v in pairs(handlers) do adopted.recorder.handlers[k] = v end
+        listener.recorder = adopted.recorder
+    else
+        listener.recorder = stream.start(config.voice.stream_language or nil, handlers)
+        listener.recorder.handlers = handlers
+    end
     on_done()
 end
 
@@ -1283,6 +1306,25 @@ function M.shutdown()
         M.watching:close()
         M.watching = nil
     end
+end
+
+--- A live reload: leave the running stream process alone and keep it for the next modules (`listen_stream` takes it over). Returns whether it did.
+function M.detach_listener()
+    local l = M.listener
+    if not (l and not l.stopped and l.tracker and l.recorder and l.recorder.handlers and l.recorder.pid) then
+        return false
+    end
+    l.timer:stop()
+    l.timer:close()
+    l.stopped = true
+    M.listener = nil
+    local noop = function() end
+    local h = l.recorder.handlers
+    h.on_partial, h.on_kws, h.on_ready, h.on_output = noop, noop, noop, noop
+    h.on_exit = function() _G.__zulip_stream = nil end
+    _G.__zulip_stream = { recorder = l.recorder, tracker = l.tracker, pid = l.recorder.pid }
+    log("stream: left running for the reload (pid %d)", l.recorder.pid)
+    return true
 end
 
 --- Stop the hands-free listener.

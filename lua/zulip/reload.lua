@@ -73,6 +73,7 @@ end
 --- Stop whatever the loaded modules run and remove every zulip buffer (their keymaps and autocmds die with them); windows keep a blank buffer.
 local function teardown(snap)
     call("player", "stop")
+    call("voice", "detach_listener")   -- the running wstt stays, for the new modules
     call("handsfree", "shutdown")
     call("voice", "shutdown")
     call("local_tts", "stop")
@@ -88,7 +89,7 @@ local function teardown(snap)
     local began = vim.uv.now()
     local killed = false
     vim.wait(WAIT_LISTENER_MS, function()
-        if pid and not killed and vim.uv.now() - began > 1000 and vim.uv.kill(pid, 0) == 0 then
+        if pid and not killed and vim.uv.now() - began > 2500 and vim.uv.kill(pid, 0) == 0 then
             killed = true
             pcall(vim.uv.kill, pid, 9)
         end
@@ -239,6 +240,8 @@ function M.now()
         M.new_core = nil
         return "ok"
     end
+    local stray = rawget(_G, "__zulip_stream")
+    if stray and not (old["zulip.voice"] and old["zulip.voice"].detach_listener) and stray.pid then pcall(vim.uv.kill, stray.pid, 2) _G.__zulip_stream = nil end   -- code that cannot take it over
     local back_ok, back_err = up(old)
     M.new_core = nil
     if not back_ok then
@@ -251,6 +254,11 @@ end
 function M.at_once(on_done)
     vim.schedule(function()
         local status, err = M.now()
+        if status ~= "failed" then
+            -- 🧑 2026-12-04 a live reload is heard: a short distinct sound through the audio actor, and a notice
+            pcall(function() require("zulip.voice").earcon("reload") end)
+            vim.notify("zulip: reloaded the plugin; voice control and reading carried on")
+        end
         on_done(status == "failed" and err or nil)
     end)
 end
