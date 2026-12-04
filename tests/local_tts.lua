@@ -51,6 +51,7 @@ local text = "Got 63.7 vs. 68.4 FPS on v2.0 at 0.12.1. Is it ok? Yes."
 check("decimals and versions stay in the chunk", vim.deep_equal(voice.chunks(voice.blocks(text)), { text }), vim.inspect(voice.chunks(voice.blocks(text))))
 local line = "It ran 63.7 vs. 68.4 FPS here. "
 check("long text splits at sentence ends only", vim.deep_equal(voice.chunks(voice.blocks(line:rep(10))), { line:rep(7):sub(1, -2), line:rep(3):sub(1, -2) }), vim.inspect(voice.chunks(voice.blocks(line:rep(10)))))
+check("block quote is read quote ... unquote", voice.blocks("> Be careful here.")[1].speech == "quote: Be careful here. unquote", vim.inspect(voice.blocks("> Be careful here.")))
 require("zulip.local_tts").stop()
 print(failures == 0 and "local_tts ok" or ("%d failures"):format(failures))
 os.exit(failures == 0 and 0 or 1)

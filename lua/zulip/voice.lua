@@ -93,7 +93,7 @@ local function speech_text(text)
     for _ = 1, 2 do
         text = text:gsub("(%w)_(%w)", "%1 %2")
     end
-    text = speak_numbers(text:gsub("^>%s?", ""))
+    text = speak_numbers(text:gsub("^>%s?(.*)$", "quote: %1 unquote"))
     return vim.trim(text:gsub("%s+", " "))
 end
 
