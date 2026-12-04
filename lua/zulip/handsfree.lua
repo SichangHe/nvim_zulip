@@ -27,7 +27,7 @@ local KW = { ATTENTION = 0, POTATO = 1, TORNADO = 2, TOMATO = 3 }
 local STATE = { session = 1, command = 2, suspended = 4, choice = 8, held = 16, sound = 32 }
 local EARCON = { ready = "ready", command = "command", done = "done", cancel = "cancel", empty = "empty", tick = "tick", pulse_input = "pulseInput", pulse_command = "pulseCommand" }
 local timers, rows_by_name = {}, {}
-local seen_utt, dictating, paused_by_us, last_key, was_playing, had_content = 0, false, false, nil, false, false
+local seen_utt, dictating, last_key, was_playing, had_content = 0, false, nil, false, false
 local poll
 
 local function state() return lib.vs_state(h) end
@@ -104,7 +104,6 @@ end
 local function open_reply(command)
     if command then   -- command mode: reading pauses, but there is no compose box
         M.reply = { command = true }
-        if player.run and not player.run.paused then player.toggle_pause(); paused_by_us = true end
         return
     end
     local from_win, had_compose = vim.api.nvim_get_current_win(), false
@@ -117,28 +116,6 @@ local function open_reply(command)
         reply.base = vim.trim(table.concat(vim.api.nvim_buf_get_lines(reply.buf, 0, -1, false), "\n"))
     end
     M.reply = reply
-    if player.run and not player.run.paused then
-        player.toggle_pause()
-        paused_by_us = true
-    end
-end
-
---- Reading continues after a session when the session paused it (once the microphone has been quiet, at most 5 s).
-local function resume_reading(waited)
-    if not paused_by_us or not config.voice.autoplay or M.reply or bit.band(state(), STATE.held + STATE.suspended + STATE.choice) ~= 0 then return end
-    if voice.quiet_ms() < 700 and (waited or 0) < 5000 then
-        return vim.defer_fn(function() resume_reading((waited or 0) + 200) end, 200)
-    end
-    paused_by_us = false
-    -- 🧑 2026-12-04 "randomly paused": reading that a command or a switch had held (not paused) and a reply then paused stayed held after the reply was sent; the session
-    -- is over and the core holds nothing, so both the pause and a leftover hold end here.
-    local run = player.run
-    if run and run.paused then player.toggle_pause() end
-    run = player.run
-    if run and run.held then
-        voice.log("voice control: session over, reading still held (state %s): releasing the hold", tostring(run.state))
-        player.continue()
-    end
 end
 
 local function switch_row(row)
@@ -247,8 +224,7 @@ function M.step(tag, text, a, b, c, d)
     if bit.band(after, STATE.session) == 0 and bit.band(before, STATE.session) ~= 0 and M.reply then
         local reply = M.reply
         M.reply = nil
-        close_box(reply)
-        resume_reading()
+        close_box(reply)   -- reading resumes by the core's Play (its one rule: after a session, reading that was playing or held comes back)
     end
     require("zulip.player").paint()
 end
@@ -264,7 +240,7 @@ local function watch()
     local run = player.run
     local playing = run ~= nil and not run.held and not run.paused and (run.state == "playing" or run.state == "loading")
     local content = run ~= nil
-    if playing and not was_playing then M.step(TAG.chunk_started) elseif not playing and was_playing then M.step(TAG.chunk_ended, "", content and 1 or 0) end
+    if playing and not was_playing then M.step(TAG.chunk_started) elseif (not playing and was_playing) or (not playing and content ~= had_content) then M.step(TAG.chunk_ended, "", content and 1 or 0) end   -- also when reading appears or goes while nothing plays (held): the core resumes it after a session
     was_playing, had_content = playing, content
     -- 🧑 2026-12-04 "switching agents makes playback pause": a hold whose reason is gone (the audio actor idle, no dictation) for 2 s is released, and logged with who held it
     if run and run.held and run.holders then

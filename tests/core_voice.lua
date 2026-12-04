@@ -95,8 +95,8 @@ do
     player.toggle_pause = function() player.run.paused = not player.run.paused end
     player.continue = function() continued = continued + 1; player.run.held = false end
     config.voice.autoplay = true
+    settle(600)   -- the shell's poll tells the core there is reading content
     kws(10, "ATTENTION"); settle()
-    check("held reading: the reply pauses it", player.run and player.run.paused, true)
     partial(1.5, "Check the logs please. Tomato.")
     partial(1.5, "Check the logs please. Tomato.")
     settle(600)
