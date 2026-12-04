@@ -20,9 +20,14 @@ function M.setup(opts)
     vim.api.nvim_create_autocmd("VimLeavePre", {
         group = vim.api.nvim_create_augroup("zulip", { clear = true }),
         callback = function()
+            pcall(require("zulip.sidebar").save_layout)
             require("zulip.events").stop_all()
             require("zulip.local_tts").stop()
         end,
+    })
+    vim.api.nvim_create_autocmd("SessionLoadPost", {
+        group = "zulip",
+        callback = function() vim.schedule(function() pcall(require("zulip.sidebar").after_session) end) end,
     })
     require("zulip.notify").start()
     require("zulip.update").start()

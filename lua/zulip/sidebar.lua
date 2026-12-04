@@ -336,6 +336,52 @@ function M.toggle()
     M.start_events(true)
 end
 
+-- 🧑 2026-12-04 "after :restart the windows are equal, the sidebar should be narrow": `:restart` brings the windows back from a session. The sidebar's buffer is a scratch one,
+-- so the session holds it as a blank window (and a session without `winsize`/`localoptions` loses its width and `winfixwidth`). The sidebar's presence is kept in
+-- `stdpath("state")/zulip_layout.json` and, after the session loads, that blank window becomes the sidebar again (never a second one) at its configured width.
+local function layout_path()
+    return vim.fs.joinpath(vim.fn.stdpath("state"), "zulip_layout.json")
+end
+
+--- Remember whether the sidebar is open (at exit).
+function M.save_layout()
+    vim.fn.mkdir(vim.fs.dirname(layout_path()), "p")
+    vim.fn.writefile({ vim.json.encode({ sidebar = window() ~= nil, width = window() and vim.api.nvim_win_get_width(window()) or nil }) }, layout_path())
+end
+
+--- After a session was loaded: put the sidebar back where the session left its blank window, or open it.
+function M.after_session()
+    local ok, lines = pcall(vim.fn.readfile, layout_path())
+    local decoded_ok, saved = pcall(vim.json.decode, ok and table.concat(lines, "\n") or "")
+    if not (decoded_ok and type(saved) == "table" and saved.sidebar) or window() then
+        return false
+    end
+    local candidate
+    for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+        local buf = vim.api.nvim_win_get_buf(win)
+        local pos = vim.api.nvim_win_get_position(win)
+        if vim.api.nvim_win_get_config(win).relative == "" and pos[2] == 0 and vim.api.nvim_buf_get_name(buf) == "" and vim.bo[buf].buftype == "" and vim.api.nvim_buf_line_count(buf) == 1
+            and vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1] == "" and #vim.api.nvim_tabpage_list_wins(0) > 1 then
+            candidate = win
+            break
+        end
+    end
+    if not candidate then
+        M.toggle()
+        return true
+    end
+    if not (M.buf and vim.api.nvim_buf_is_valid(M.buf)) then
+        create_buffer()
+    end
+    vim.api.nvim_win_set_buf(candidate, M.buf)
+    for option, value in pairs({ winfixwidth = true, number = false, relativenumber = false, cursorline = true, wrap = false }) do
+        vim.wo[candidate][option] = value
+    end
+    vim.api.nvim_win_set_width(candidate, config.sidebar_width)
+    M.start_events(true)
+    return true
+end
+
 -- 🧑 2026-12-03 "why nvim send so slow": after every event the sidebar refetched all conversations (1.5-2 s each, several per second), all through the 60 calls a minute.
 -- A message event carries the whole message, so the row is updated from it; only what an event cannot tell (flags of messages not cached) asks for a full refresh,
 -- debounced to at most one every `M.full_refresh_ms`.
