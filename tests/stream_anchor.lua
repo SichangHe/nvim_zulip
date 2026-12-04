@@ -112,6 +112,16 @@ do -- the parser reads `seg:` lines, and still reads partials and keywords aroun
     ck("parser: seg line", vim.deep_equal(kinds, { "ready", "partial", "seg", "partial", "kws" }), vim.inspect(kinds))
     ck("parser: seg fields", items[3] and items[3].index == 3 and items[3].text == "hello world" and items[3].seconds == 12.5, vim.inspect(items[3]))
 end
+do -- a takeover after a reload: an old tracker (without segment fields) holding a take with an old "tornado" delivers only new words afterwards
+    local old = { base = {}, text = "", utt = "", id = 206, same = 0, changed_ms = 0 }
+    old.text = "Please do this. Tornado. And tell the audience about the arrows. Tomato."
+    local tr5 = stream.adopt(old, 5000)
+    now = 5000
+    local u0 = stream.feed(tr5, old.text, 6000)
+    ck("takeover: the old take is not delivered again", u0 == "", u0)
+    local u1 = stream.feed(tr5, old.text .. " Attention. New words here.", 7500)
+    ck("takeover: only the new words, no old tornado", u1 == "Attention. New words here." and not u1:lower():find("tornado"), u1)
+end
 if fails > 0 then print(fails .. " failure(s)") vim.cmd("cquit 1") end
 print("stream anchor ok")
 vim.cmd("qa!")

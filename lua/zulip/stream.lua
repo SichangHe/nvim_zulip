@@ -153,6 +153,18 @@ local function take_words(tr, text)
     return words
 end
 
+--- A tracker handed over by the code before a reload: fields it lacks are added, and when no utterance is going on, everything the take says now counts as consumed
+--- (so nothing said before the reload is delivered again, whatever the old tracker held).
+function M.adopt(tr, now_ms)
+    tr.segs, tr.nseg, tr.pos, tr.words = tr.segs or {}, tr.nseg or 0, tr.pos or 0, tr.words or {}
+    tr.n_committed, tr.tail_n, tr.segmented = tr.n_committed or 0, tr.tail_n or 0, tr.segmented or false
+    if tr.utt == "" then
+        tr.base = tail(tokens(tr.text or ""))
+        tr.same, tr.changed_ms = 0, now_ms
+    end
+    return tr
+end
+
 --- Take one partial. Returns the utterance so far and its id, and whether it changed.
 function M.feed(tr, text, now_ms)
     local utt

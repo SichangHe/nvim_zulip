@@ -1180,7 +1180,7 @@ function M.listen_stream(on_text, on_done, on_kws)
     local adopted = rawget(_G, "__zulip_stream")
     _G.__zulip_stream = nil
     if adopted and not (adopted.pid and vim.uv.kill(adopted.pid, 0) == 0) then adopted = nil end
-    local tr = adopted and adopted.tracker or stream.tracker(vim.uv.now())
+    local tr = adopted and stream.adopt(adopted.tracker, vim.uv.now()) or stream.tracker(vim.uv.now())
     require("zulip.handsfree").done_id = nil   -- ids start again at 1
     local listener = { tracker = tr, started_ms = vim.uv.now(), timer = vim.uv.new_timer() }
     local function ended()
