@@ -674,11 +674,14 @@ local function deliver(item, done)
     if req == 1 then
         local began = vim.uv.now()
         local job
-        job = api.request("POST", "/messages", p, function(err, reply, offline)
+        job = api.request("POST", "/messages", p, function(err, reply, offline, code)
             item.queued_ms = (job and job.started_at or began) - began
             item.request_ms = vim.uv.now() - (job and job.started_at or began)
             item.err, item.offline = err, offline or false
-            ob_step(item, err and (offline and 3 or 2) or 1, reply and reply.id or 0)
+            -- 🧑 2026-12-04 "old messages are re-posted again and again": only an answer from Zulip itself (an error code) is a refusal; a timeout or any other failure may have
+            -- posted the message, so its outcome is unknown and it is looked for before it is ever posted again.
+            item.refused = err ~= nil and code ~= nil
+            ob_step(item, err and (item.refused and 2 or 3) or 1, reply and reply.id or 0)
             done()
         end, nil, true)
         return job
@@ -772,7 +775,7 @@ local function send(buf)
             if valid(M.bufs[conversation.key]) then
                 M.fetch_newer(conversation)
             end
-        elseif item.offline then -- as in the web app: no answer, so the message waits in the outbox, checked before it is posted again
+        elseif item.offline or not item.refused then -- as in the web app: no answer, so the message waits in the outbox, checked before it is posted again
             M.outbox_add(item)
             echo.status = "queued"
             if M.bufs[conversation.key] then M.draw_echo(M.bufs[conversation.key], conversation.key) end
@@ -780,7 +783,12 @@ local function send(buf)
         else -- the server refused it: the text comes back in a compose box to retry, and stays marked in the conversation
             M.last_sent[conversation.key] = nil
             M.drop_echo(conversation.key, echo)
-            M.compose(conversation, vim.split(content, "\n"))
+            -- a voice reply never comes back as text in the box: the next reply would start with it (`reply.base`) and send it again
+            if require("zulip.handsfree").reply or voice.session then
+                item.ob = { 0, 0, 0, 0 }
+            else
+                M.compose(conversation, vim.split(content, "\n"))
+            end
             fail(item.err or "not sent")
         end
     end)
@@ -851,6 +859,14 @@ function M.outbox_flush()
 end
 function M.outbox_add(item)
     local list = outbox_read()
+    item.id = item.id or (tostring(os.time()) .. "-" .. tostring(vim.uv.hrtime()))
+    for _, have in ipairs(list) do
+        if have.id == item.id or (have.params and have.params.content == item.params.content and vim.deep_equal(have.params.to, item.params.to) and have.params.topic == item.params.topic) then
+            return   -- one message, at most one entry
+        end
+    end
+    -- whatever happened to the post, it is checked for on the server before it is posted again
+    if item.ob and item.ob[1] ~= 3 then item.ob = { 0, item.ob[2] or 0, 0, 1 } end
     list[#list + 1] = item
     outbox_write(list)
     M.outbox_start()
