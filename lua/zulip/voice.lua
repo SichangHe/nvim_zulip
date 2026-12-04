@@ -1239,6 +1239,7 @@ function M.listen_stream(on_text, on_done, on_kws)
             on_kws(word, tr, seconds)
         end or nil,
         on_partial = partial,
+        on_segment = function(index, text) stream.commit(tr, index, text) end,
         on_output = function() listener.last_output_ms = vim.uv.now() M.restarted_stream = false M.quit_tried = false end,
         on_exit = function(result)
             listener.stopped = true
@@ -1320,7 +1321,7 @@ function M.detach_listener()
     M.listener = nil
     local noop = function() end
     local h = l.recorder.handlers
-    h.on_partial, h.on_kws, h.on_ready, h.on_output = noop, noop, noop, noop
+    h.on_partial, h.on_kws, h.on_ready, h.on_output, h.on_segment = noop, noop, noop, noop, noop
     h.on_exit = function() _G.__zulip_stream = nil end
     _G.__zulip_stream = { recorder = l.recorder, tracker = l.tracker, pid = l.recorder.pid }
     log("stream: left running for the reload (pid %d)", l.recorder.pid)

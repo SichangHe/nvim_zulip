@@ -112,14 +112,59 @@ function M.utterance(base, text)
     return table.concat(vim.tbl_map(function(w) return w.raw end, vim.list_slice(words, from)), " ")
 end
 
---- A tracker of the take: `{ base, text, utt, id, same, changed_ms }`.
+--- A tracker of the take: `{ base, text, utt, id, same, changed_ms }`. `segs` holds the committed segments by index once the
+--- recognizer reports them (`seg:` lines, `M.commit`); the tracker then follows the take by word position (`pos`), with no phrase search.
 function M.tracker(now_ms)
-    return { base = {}, text = "", utt = "", id = 1, same = 0, changed_ms = now_ms or 0 }
+    return { base = {}, text = "", utt = "", id = 1, same = 0, changed_ms = now_ms or 0, segs = {}, nseg = 0, pos = 0, words = {}, tail_n = 0, n_committed = 0, segmented = false }
+end
+
+--- The words of the committed segments that follow one another from the start of the take, and how many segments that is.
+local function committed(tr)
+    local words, k = {}, 0
+    while tr.segs[k] ~= nil do
+        for _, w in ipairs(tokens(tr.segs[k])) do words[#words + 1] = w end
+        k = k + 1
+    end
+    return words, k
+end
+
+--- A segment was committed (`seg: INDEX START TEXT` of a recognizer that has them): its text can no longer change. What was consumed stays consumed:
+--- a position inside the unfinished tail moves with that tail into the committed segment.
+function M.commit(tr, index, text)
+    local before, k = committed(tr)
+    tr.segmented = true
+    if tr.segs[index] ~= nil then return end
+    tr.segs[index] = text
+    if index == k and tr.pos > #before then
+        local seg_n = #tokens(text)
+        tr.pos = #before + math.min(tr.pos - #before, seg_n)
+    end
+end
+
+--- The words of the take: the committed segments, then what the partial `text` holds after them. `nil` when the partial lacks a committed segment
+--- (one still being transcribed is missing from the partials for a moment): the last words stay.
+local function take_words(tr, text)
+    local head = committed(tr)
+    local all = tokens(text)
+    if #all < #head then return nil end
+    local words = head
+    for i = #head + 1, #all do words[#words + 1] = all[i] end
+    tr.n_committed, tr.tail_n = #head, #all - #head
+    return words
 end
 
 --- Take one partial. Returns the utterance so far and its id, and whether it changed.
 function M.feed(tr, text, now_ms)
-    local utt = M.utterance(tr.base, text)
+    local utt
+    if tr.segmented then
+        local words = take_words(tr, text)
+        if words then tr.words = words end
+        words = tr.words
+        local from = math.min(tr.pos, #words) + 1
+        utt = table.concat(vim.tbl_map(function(w) return w.raw end, vim.list_slice(words, from)), " ")
+    else
+        utt = M.utterance(tr.base, text)
+    end
     tr.text = text
     local changed = utt ~= tr.utt
     if changed then
@@ -135,9 +180,10 @@ function M.is_quiet(tr, now_ms, stall_ms)
     return tr.utt ~= "" and (tr.same >= 1 or now_ms - tr.changed_ms >= stall_ms)
 end
 
---- Close the utterance: what the take says now is the base of the next one.
+--- Close the utterance: what the take says now is the base of the next one (by position when the recognizer reports segments).
 function M.close(tr, now_ms)
     local utt, id = tr.utt, tr.id
+    if tr.segmented then tr.pos = #tr.words end
     tr.base, tr.utt, tr.id, tr.same, tr.changed_ms = tail(tokens(tr.text)), "", tr.id + 1, 0, now_ms
     return utt, id
 end
@@ -173,9 +219,15 @@ function M.parser()
             end
             if mode == "note" and buf ~= "" then
                 local word, seconds = buf:match("^kws: (%S+) t=([%d.]+)$")
+                local index, start, text = buf:match("^seg: (%d+) ([%d.]+) ?(.*)$")
+                if index then
+                    items[#items + 1] = { kind = "seg", index = tonumber(index), seconds = tonumber(start), text = text }
+                    goto continue
+                end
                 local kind = word and "kws" or buf:match("^recording;") and "ready" or buf:match("^streaming input") and "ready" or buf:match("^speech_seconds=") and "stats" or "error"
                 items[#items + 1] = { kind = kind, text = buf, word = word, seconds = seconds and tonumber(seconds) }
             end
+            ::continue::
             buf, mode, pos = "", len == #MARK and "partial" or "note", at + len
         end
         return items
@@ -211,6 +263,8 @@ function M.start(language, handlers)
                 for _, item in ipairs(parse(data)) do
                     if item.kind == "partial" then
                         handlers.on_partial(item.text)
+                    elseif item.kind == "seg" then
+                        if handlers.on_segment then handlers.on_segment(item.index, item.text) end
                     elseif item.kind == "kws" then
                         log("stream: keyword %s at %.2f s of the take", item.word, item.seconds)
                         if handlers.on_kws then
