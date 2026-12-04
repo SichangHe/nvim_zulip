@@ -203,6 +203,7 @@ function M.start(language, handlers)
                 return
             end
             vim.schedule(function()
+                if handlers.on_output then handlers.on_output() end
                 for _, item in ipairs(parse(data)) do
                     if item.kind == "partial" then
                         handlers.on_partial(item.text)

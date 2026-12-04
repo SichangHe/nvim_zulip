@@ -62,7 +62,11 @@ version("conversation.lua", function(s) return (s:gsub("function M.compose%(conv
 local old_conv = conv
 local login = { site = "https://z", email = "e", key = "k", user_id = 1 }
 require("zulip.api").account = login   -- 2026-11-30: a fresh api module had no account, and reopened windows' requests failed at api.lua:31
+local old_pid = require("zulip.voice").listener.recorder.proc.pid
+check("setup: the old wstt runs", vim.uv.kill(old_pid, 0), 0)
+local reload_began = vim.uv.now()
 local status, err = require("zulip.reload").now()
+check("the old wstt is gone when the new one starts", vim.uv.kill(old_pid, 0) ~= 0, true)
 check("login kept across the reload", require("zulip.api").account, login)
 check("reload status", { status, err }, { "ok", nil })
 conv = require("zulip.conversation")
@@ -72,6 +76,21 @@ vim.wait(5000, function() return require("zulip.handsfree").on end)
 check("no duplicate timers", active_timers(), timers)
 check("no duplicate autocmds", n_autocmds(), autocmds)
 check("hands-free restored", require("zulip.handsfree").on, true)
+-- voice control's stream belongs to the new modules: the new wstt's output reaches the new listener's callbacks
+local nv = require("zulip.voice")
+vim.wait(3000, function() return nv.listener and nv.listener.last_output_ms > reload_began end, 20)
+check("the new listener heard its own wstt", nv.listener and nv.listener.last_output_ms > reload_began, true)
+-- a stream that gives no output is restarted once
+nv.STREAM_DEAD_MS = 600
+local first_listener = nv.listener
+first_listener.last_output_ms = vim.uv.now() - 5000
+vim.fn.writefile({ "Hello after the restart" }, vim.env.WSTT_FAKE_SCRIPT)
+vim.wait(5000, function() return nv.listener and nv.listener ~= first_listener end, 50)
+check("silent stream restarted", nv.listener ~= nil and nv.listener ~= first_listener, true)
+vim.wait(5000, function() return nv.listener and nv.listener.tracker.text:find("Hello after the restart", 1, true) end, 20)
+check("the restarted stream delivers partials", nv.listener and nv.listener.tracker.text, "Hello after the restart")
+vim.fn.writefile({}, vim.env.WSTT_FAKE_SCRIPT)
+nv.STREAM_DEAD_MS = 10000
 check("hands-free ctx is the current conversation's", require("zulip.handsfree").ctx, conv.ctxs[A.key])
 check("current conversation", conv.current.key, A.key)
 check("previous conversation", conv.previous and conv.previous.key, B.key)

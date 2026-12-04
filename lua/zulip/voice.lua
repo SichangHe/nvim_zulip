@@ -1168,6 +1168,7 @@ end
 
 --- A partial that no longer changes for this long counts as the end of an utterance even when no further partial arrives.
 local STALL_MS = 4000
+M.STREAM_DEAD_MS = 10000
 
 --- The hands-free listener on `wstt record`: `on_text(utterance, id, quiet)` gets the words said since the last quiet each
 --- time they change (`quiet` false), then once more when the speech stopped (`quiet` true); a keyword shows up in the first form
@@ -1194,7 +1195,16 @@ function M.listen_stream(on_text, on_done, on_kws)
             on_text(last_utt, last_id, true)
         end
     end
+    -- 🧑 2026-12-04 "voice control is dead, not one partial for 64 s": a stream that gives no output at all (not even its silence statistics) for STREAM_DEAD_MS
+    -- is logged and restarted once.
+    listener.last_output_ms = vim.uv.now()
     local function tick()
+        if not listener.stopped and not listener.restarting and not M.restarted_stream and vim.uv.now() - listener.last_output_ms > M.STREAM_DEAD_MS then
+            log("stream: no output from wstt for %d s while voice control is on; restarting the stream once", (vim.uv.now() - listener.last_output_ms) / 1000)
+            listener.restarting, listener.stopped_by_user = true, true
+            listener.recorder:kill(15)
+            return
+        end
         if stream.is_quiet(tr, vim.uv.now(), STALL_MS) and not listener.stopped then
             ended()
         end
@@ -1232,6 +1242,7 @@ function M.listen_stream(on_text, on_done, on_kws)
             on_kws(word, tr, seconds)
         end or nil,
         on_partial = partial,
+        on_output = function() listener.last_output_ms = vim.uv.now() M.restarted_stream = false end,
         on_exit = function(result)
             listener.stopped = true
             listener.timer:stop()
@@ -1240,6 +1251,10 @@ function M.listen_stream(on_text, on_done, on_kws)
                 log("stream: wstt record failed: %s", vim.trim(result.stderr or ""))
             end
             M.listener = nil
+            if listener.restarting then
+                M.restarted_stream = true
+                return M.listen_stream(on_text, function() end, on_kws)
+            end
             if M.on_listener_stop and not listener.stopped_by_user then
                 M.on_listener_stop()
             end

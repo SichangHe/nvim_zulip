@@ -5,7 +5,7 @@
 --- This module is the code that was running, so it only uses what the running modules have: `package.loaded`, `setup`, `toggle`, `open`.
 local M = {}
 
-local WAIT_LISTENER_MS = 500
+local WAIT_LISTENER_MS = 3000
 
 local function mod(name)
     local m = package.loaded["zulip." .. name]
@@ -81,8 +81,18 @@ local function teardown(snap)
     call("conversation", "shutdown")
     call("update", "stop")
     call("watchdog", "stop")
+    -- 🧑 2026-12-04 "voice control is dead after the live reload": the old `wstt record` still held the microphone when the new one started (the wait was cut to 500 ms,
+    -- and the old process had only been asked to stop), so the new stream heard nothing. Wait until the old process is gone; kill it hard after a second.
+    local v = mod("voice")
+    local pid = v and v.listener and v.listener.recorder and v.listener.recorder.proc and v.listener.recorder.proc.pid
+    local began = vim.uv.now()
+    local killed = false
     vim.wait(WAIT_LISTENER_MS, function()
-        return not (mod("voice") and mod("voice").listener)
+        if pid and not killed and vim.uv.now() - began > 1000 and vim.uv.kill(pid, 0) == 0 then
+            killed = true
+            pcall(vim.uv.kill, pid, 9)
+        end
+        return not (mod("voice") and mod("voice").listener) and not (pid and vim.uv.kill(pid, 0) == 0)
     end, 20)
     local toggle = mod("config") and mod("config").keys.toggle
     if toggle then
