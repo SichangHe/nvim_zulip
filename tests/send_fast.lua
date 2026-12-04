@@ -81,6 +81,27 @@ ck("view unchanged after the compose box closed and the post confirmed", vim.dee
 conv.on_message({ flags = { "read" }, message = { id = 61, type = "stream", stream_id = 1, subject = "t", sender_id = 1, sender_full_name = "me", timestamp = 0, content = "second message" } })
 ck("view unchanged after the server event", vim.deep_equal(view(), want), vim.inspect({ view(), want }))
 ck("one copy of the message, no mark left", select(2, table.concat(vim.api.nvim_buf_get_lines(cbuf, 0, -1, false), "\n"):gsub("second message", "")) == 1)
+-- the sent message's event lands while the fetch after the send is in flight: it still shows once
+served[#served + 1] = { id = 63, sender_id = 1, sender_full_name = "me", timestamp = 0, content = "third message", flags = { "read" } }
+A.newest_id = 63
+local real = api.request
+api.request = function(method, path, params, cb, ...)
+    if method == "GET" and path == "/messages" and type(params.anchor) == "number" then
+        return real(method, path, params, function(err, reply)
+            conv.on_message({ flags = { "read" }, message = { id = 63, type = "stream", stream_id = 1, subject = "t", sender_id = 1, sender_full_name = "me", timestamp = 0, content = "third message" } })
+            cb(err, reply)
+        end, ...)
+    end
+    return real(method, path, params, cb, ...)
+end
+conv.compose(A)
+vim.api.nvim_buf_set_lines(vim.api.nvim_get_current_buf(), 0, -1, false, { "third message" })
+vim.cmd("write")
+vim.wait(500, function() return not table.concat(vim.api.nvim_buf_get_lines(cbuf, 0, -1, false), "\n"):find("sending", 1, true) end, 5)
+vim.wait(200)
+ck("sent message shown once when its event races the fetch", select(2, table.concat(vim.api.nvim_buf_get_lines(cbuf, 0, -1, false), "\n"):gsub("third message", "")) == 1,
+    table.concat(vim.api.nvim_buf_get_lines(cbuf, -12, -1, false), "\n"))
+api.request = real
 -- an event for a message of someone else keeps the cursor too
 vim.api.nvim_win_set_cursor(cwin, { vim.api.nvim_buf_line_count(cbuf), 0 })
 conv.on_message({ flags = {}, message = { id = 62, type = "stream", stream_id = 1, subject = "t", sender_id = 2, sender_full_name = "P", timestamp = 0, content = "late" } })

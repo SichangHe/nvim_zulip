@@ -598,9 +598,16 @@ function M.fetch_newer(conversation)
         if err or not valid(buf) then
             return M.load(conversation)
         end
+        -- 🧑 2026-12-03 "sending now duplicates what I send in display": the event of the sent message can land while this fetch is in flight,
+        -- so a message already shown is never added twice
         local merged = vim.list_slice(M.shown[buf].messages)
+        local have = {}
+        for _, message in ipairs(merged) do have[message.id] = true end
         for _, message in ipairs(reply.messages) do
-            merged[#merged + 1] = message
+            if not have[message.id] then
+                have[message.id] = true
+                merged[#merged + 1] = message
+            end
         end
         apply(conversation, buf, merged, nil, #vim.fn.win_findbuf(buf) == 0)
         if pending[buf] then
