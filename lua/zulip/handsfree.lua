@@ -130,7 +130,15 @@ local function resume_reading(waited)
         return vim.defer_fn(function() resume_reading((waited or 0) + 200) end, 200)
     end
     paused_by_us = false
-    if player.run and player.run.paused then player.toggle_pause() end
+    -- 🧑 2026-12-04 "randomly paused": reading that a command or a switch had held (not paused) and a reply then paused stayed held after the reply was sent; the session
+    -- is over and the core holds nothing, so both the pause and a leftover hold end here.
+    local run = player.run
+    if run and run.paused then player.toggle_pause() end
+    run = player.run
+    if run and run.held then
+        voice.log("voice control: session over, reading still held (state %s): releasing the hold", tostring(run.state))
+        player.continue()
+    end
 end
 
 local function switch_row(row)
@@ -192,8 +200,9 @@ function act.navigate(a)
 end
 --- The core cut the recording at the end word and wants the utterance as a final transcript, to confirm the end.
 function act.flush()
-    local l = voice.listener
-    if l and l.flush then l.flush() end
+    -- 🧑 2026-12-04 "end sound, start sound, end sound, over and over": the stream recorder has no recording to cut; the end word is confirmed by the transcript that holds it
+    -- (a partial or final the stream delivers by itself). Delivering the utterance here made a final without "tomato", which the core took for "not confirmed".
+    voice.log("voice core: flush (the stream delivers the transcript by itself)")
 end
 function act.upload_log() voice.send_log() end
 function act.notify(a)

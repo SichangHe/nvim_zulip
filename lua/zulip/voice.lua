@@ -1184,14 +1184,6 @@ function M.listen_stream(on_text, on_done, on_kws)
         log("stream: utterance %d ended: %q", id, utt)
         on_text(utt, id, true)
     end
-    --- A `Flush` of the core: the utterance as it is now goes out as a final, once. One already delivered (closed) is never delivered again:
-    -- its text still held the start and end words, and delivering it again opened and ended a session in a loop (2026-12-04).
-    local function flush()
-        if tr.utt ~= "" then
-            return ended()
-        end
-        log("stream: flush: nothing undelivered")
-    end
     -- 🧑 2026-12-04 "voice control is dead, not one partial for 64 s": a stream that gives no output at all (not even its silence statistics) for STREAM_DEAD_MS
     -- is logged and restarted once.
     listener.last_output_ms = vim.uv.now()
@@ -1227,7 +1219,6 @@ function M.listen_stream(on_text, on_done, on_kws)
         end
     end
     listener.timer:start(250, 250, vim.schedule_wrap(tick))
-    listener.flush = flush
     listener.partial, listener.tick = partial, tick   -- the tests feed these directly
     M.listener = listener
     listener.recorder = stream.start(config.voice.stream_language or nil, {

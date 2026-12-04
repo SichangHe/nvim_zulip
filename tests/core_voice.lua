@@ -86,6 +86,28 @@ do
     table.remove(sent)   -- this scenario's own send
 end
 
+-- reading held by a command or switch, then a reply sent: the hold ends with the session ("randomly paused", 2026-12-04)
+do
+    local player = require("zulip.player")
+    local real = { run = player.run, toggle = player.toggle_pause, cont = player.continue }
+    local continued = 0
+    player.run = { buf = buf, held = true, paused = false, state = "loading" }
+    player.toggle_pause = function() player.run.paused = not player.run.paused end
+    player.continue = function() continued = continued + 1; player.run.held = false end
+    config.voice.autoplay = true
+    kws(10, "ATTENTION"); settle()
+    check("held reading: the reply pauses it", player.run and player.run.paused, true)
+    partial(1.5, "Check the logs please. Tomato.")
+    partial(1.5, "Check the logs please. Tomato.")
+    settle(600)
+    L.tick(); clock = clock + 6000; L.tick()
+    vim.wait(6500, function() return continued > 0 end, 50)
+    check("held reading: unpaused and released after the send", { player.run.paused, continued > 0 }, { false, true })
+    config.voice.autoplay = false
+    player.run, player.toggle_pause, player.continue = real.run, real.toggle, real.cont
+    table.remove(sent)
+end
+
 -- POTATO during dictation: not a command mode, not in the text
 kws(10, "ATTENTION"); settle()
 partial(1.5, "Fix the build")
