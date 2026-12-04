@@ -380,7 +380,7 @@ function M.send_log()
             call("log", { label = ("nvim_zulip %d/%d"):format(i, #parts), text = text }, function(err)
                 n_sent, failed = n_sent + 1, failed or err
                 if n_sent == #parts then
-                    vim.notify(failed and "zulip voice: log not sent: " .. failed or ("zulip voice: sent log (%d lines, %d parts) to the server"):format(#log_ring, #parts))
+                    vim.notify(failed and "zulip voice: log not sent: " .. failed or ("zulip voice: log sent to %s (voice relay log, %d lines, %d parts)"):format(config.voice.channel, #log_ring, #parts))
                 end
             end)
         end
@@ -1183,6 +1183,17 @@ function M.listen_stream(on_text, on_done, on_kws)
         log("stream: utterance %d ended: %q", id, utt)
         on_text(utt, id, true)
     end
+    --- A `Flush` of the core: deliver the utterance as it is now as a final (the last one again when it was just closed).
+    local last_utt, last_id
+    local function flush()
+        if tr.utt ~= "" then
+            return ended()
+        end
+        if last_utt and last_utt ~= "" then
+            log("stream: flush: the last utterance %d again as final", last_id)
+            on_text(last_utt, last_id, true)
+        end
+    end
     local function tick()
         if stream.is_quiet(tr, vim.uv.now(), STALL_MS) and not listener.stopped then
             ended()
@@ -1200,6 +1211,7 @@ function M.listen_stream(on_text, on_done, on_kws)
         split_done()
         local utt, id, changed = stream.feed(tr, text, vim.uv.now())
         log("stream: partial %q -> utterance %d %q%s", text:sub(-200), id, utt, changed and "" or " (same)")
+        if utt ~= "" then last_utt, last_id = utt, id end
         if changed and utt ~= "" then
             on_text(utt, id, false)
         end
@@ -1209,6 +1221,7 @@ function M.listen_stream(on_text, on_done, on_kws)
         end
     end
     listener.timer:start(250, 250, vim.schedule_wrap(tick))
+    listener.flush = flush
     listener.partial, listener.tick = partial, tick   -- the tests feed these directly
     M.listener = listener
     listener.recorder = stream.start(config.voice.stream_language or nil, {

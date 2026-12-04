@@ -42,6 +42,7 @@ config.voice.autoplay = false
 config.voice.local_stt = { vim.fn.getcwd() .. "/tests/fake/wstt" }
 vim.env.WSTT_FAKE_SCRIPT, vim.env.WSTT_FAKE_ARGS, vim.env.WSTT_FAKE_FINAL = vim.fn.tempname(), vim.fn.tempname(), ""
 vim.fn.writefile({}, vim.env.WSTT_FAKE_SCRIPT)
+hf.strict = true   -- an action the shell does not handle (the core's "flush" was once ignored) fails the test
 check("the core shell is loaded, not the fallback", hf.edit_distance == nil and hf.step ~= nil, true)
 hf.toggle(hf.ctx)
 vim.wait(8000, function() return hf.on and voice.listener ~= nil and voice.listener.partial ~= nil end, 20)
@@ -142,6 +143,7 @@ do
     check("second take: sent", sent, { "Second take, still talking." })
 end
 
+check("no unknown action from the core", hf.unknown, nil)
 if vim.env.DBG then for _, l in ipairs(voice.log_lines()) do print(l) end end
 vim.uv.now = real_now
 hf.toggle(hf.ctx)

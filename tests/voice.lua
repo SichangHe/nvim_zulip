@@ -174,7 +174,7 @@ check("quiet speech is still transcribed", text:find("quick brown fox", 1, true)
 local sent
 vim.notify = function(message) sent = message end
 voice.send_log()
-check("log sent to the server", wait(function() return sent end) and sent:find("sent log", 1, true) ~= nil, true)
+check("log sent to the server", wait(function() return sent end) and sent:find("log sent to", 1, true) ~= nil, true)
 vim.notify = function() end
 
 check("virtual devices skipped, microphone first", voice.candidates({ { index = "0", name = "BlackHole 2ch" }, { index = "1", name = "MacBook Pro Microphone" }, { index = "2", name = "ZoomAudioDevice" }, { index = "3", name = "BlackHole 64ch" }, { index = "4", name = "USB Headset" } }), { "MacBook Pro Microphone", "USB Headset" })
@@ -239,7 +239,7 @@ require("zulip.events").stop("voice")
 local logged
 vim.notify = function(message) logged = message end
 voice.send_log()
-check("log works without the event queue", wait(function() return logged end) and logged:find("sent log", 1, true) ~= nil, true)
+check("log works without the event queue", wait(function() return logged end) and logged:find("log sent to", 1, true) ~= nil, true)
 vim.notify = function() end
 
 -- a long dictation: twelve pieces in order, and <CR> stops, waits for the text and sends once

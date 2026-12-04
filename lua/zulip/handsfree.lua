@@ -95,6 +95,12 @@ local function show(reply, text)
     end
 end
 
+--- The hands-free context of the conversation that is current at this moment: replies and navigation always go there, never to a context remembered from an earlier one.
+-- 🧑 2026-12-04 "Voice reply went to the conversation the human had left": `M.ctx` (set when voice control was switched on) went stale after a switch to a conversation opened for the first time.
+function M.context_now()
+    return require("zulip.conversation").context() or M.ctx
+end
+
 local function open_reply(command)
     if command then   -- command mode: reading pauses, but there is no compose box
         M.reply = { command = true }
@@ -105,7 +111,7 @@ local function open_reply(command)
     for _, w in ipairs(vim.api.nvim_list_wins()) do
         if vim.tbl_contains(vim.tbl_values(require("zulip.conversation").composes), vim.api.nvim_win_get_buf(w)) then had_compose = true end
     end
-    local ctx = M.ctx
+    local ctx = M.context_now()
     local reply = { ctx = ctx, buf = ctx.compose(), base = "", from_win = from_win, had_compose = had_compose }
     if vim.api.nvim_buf_is_valid(reply.buf) then
         reply.base = vim.trim(table.concat(vim.api.nvim_buf_get_lines(reply.buf, 0, -1, false), "\n"))
@@ -178,11 +184,16 @@ function act.switch_next()
     if row then switch_row(row) else voice.earcon("error"); vim.notify("zulip voice: no other conversation") end
 end
 function act.navigate(a)
-    local nav, ctx = a.nav, M.ctx
+    local nav, ctx = a.nav, M.context_now()
     if player.run and player.run.paused then player.toggle_pause() end
     if nav.restart then player.restart_message()
     elseif nav.dir == 0 then player.replay_chunk()
     else for _ = 1, nav.count do ctx.step(nav.whole and "message" or "chunk", nav.dir) end end
+end
+--- The core cut the recording at the end word and wants the utterance as a final transcript, to confirm the end.
+function act.flush()
+    local l = voice.listener
+    if l and l.flush then l.flush() end
 end
 function act.upload_log() voice.send_log() end
 function act.notify(a)
@@ -217,7 +228,12 @@ function M.step(tag, text, a, b, c, d)
         elseif kind == "start_timer" then a_ = { timer = tonumber(f[2]), ms = tonumber(f[3]) }
         elseif kind == "cancel_timer" then a_ = { timer = tonumber(f[2]) }
         end
-        if act[kind] then act[kind](a_) else voice.log("voice core: unknown action %q", kind) end
+        if act[kind] then act[kind](a_)
+        else
+            voice.log("voice core: unknown action %q", kind)
+            M.unknown = (M.unknown or 0) + 1
+            if M.strict or vim.env.ZULIP_STRICT_ACTIONS == "1" then error(("voice core: unknown action %q"):format(kind), 0) end
+        end
     end
     if bit.band(after, STATE.session) == 0 and bit.band(before, STATE.session) ~= 0 and M.reply then
         local reply = M.reply
