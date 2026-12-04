@@ -345,6 +345,18 @@ end
 
 --- Render `messages` (oldest first) as the conversation's buffer, playing and placing views as a load does.
 --- `entering` is the window being switched into; `quiet` renders a buffer nobody is looking at without deciding playback.
+--- Message ids that were deleted (or moved away): a load never brings them back.
+-- 🧑 2026-12-04 "amh's message replacement is broken, I see every version": amh deletes the old message and posts a new one; deletes were never heard.
+M.deleted = {}
+
+local function without_deleted(messages)
+    local out = {}
+    for _, message in ipairs(messages) do
+        if not M.deleted[message.id] then out[#out + 1] = message end
+    end
+    return out
+end
+
 local function apply_untracked(conversation, buf, messages, entering, quiet)
     local was_following = player.is_following(buf)
     local before = M.shown[buf]
@@ -524,12 +536,70 @@ function M.load(conversation)
         if not valid(buf) then
             return
         end
-        apply(conversation, buf, reply.messages, entering)
+        apply(conversation, buf, without_deleted(reply.messages), entering)
         if pending[buf] then
             pending[buf] = nil
             M.load(conversation)
         end
     end)
+end
+
+--- Take the messages `ids` out of every cached conversation and buffer (views are kept by message, as `apply` does), stopping a reading that is on one of them.
+--- Returns the keys of the conversations that held any.
+function M.on_delete(ids)
+    local touched = {}
+    for _, id in ipairs(ids) do M.deleted[id] = true end
+    for key, buf in pairs(M.bufs) do
+        local shown = valid(buf) and M.shown[buf]
+        local conversation = M.convs[key]
+        if shown and conversation then
+            local kept = without_deleted(shown.messages)
+            if #kept ~= #shown.messages then
+                touched[#touched + 1] = key
+                local run = player.run
+                local item = run and run.buf == buf and run.items and run.items[run.i]
+                if item and M.deleted[item.message.id] then
+                    voice.log("conversation: message %s being read was deleted: stopping its speech", tostring(item.message.id))
+                    player.stop()
+                end
+                apply(conversation, buf, kept, nil, #vim.fn.win_findbuf(buf) == 0)
+            end
+        end
+    end
+    return touched
+end
+
+--- An `update_message` event: new content replaces the text in the cache and buffer; a move to another topic or channel is a delete from this conversation.
+--- Returns whether the sidebar needs a full refresh.
+function M.on_update(event)
+    local ids = event.message_ids or (event.message_id and { event.message_id }) or {}
+    if (event.subject and event.orig_subject and event.subject ~= event.orig_subject) or event.new_stream_id then
+        M.on_delete(ids)
+        for _, id in ipairs(ids) do M.deleted[id] = nil end   -- it exists, elsewhere: the next load of that conversation shows it
+        return true
+    end
+    if type(event.content) ~= "string" then
+        return false
+    end
+    for key, buf in pairs(M.bufs) do
+        local shown = valid(buf) and M.shown[buf]
+        local conversation = M.convs[key]
+        if shown and conversation then
+            local changed = false
+            local merged = {}
+            for _, message in ipairs(shown.messages) do
+                if message.id == event.message_id and message.content ~= event.content then
+                    message = vim.tbl_extend("force", message, { content = event.content })
+                    changed = true
+                end
+                merged[#merged + 1] = message
+            end
+            if changed then
+                apply(conversation, buf, merged, nil, #vim.fn.win_findbuf(buf) == 0)
+            end
+        end
+    end
+    return false
 end
 
 --- 🧑 2026-12-02 "a thread marked unread shows its new messages only after ~20 s when opened": a message event carries the whole message,
@@ -548,6 +618,7 @@ function M.on_message(event)
             return true
         end
     end
+    if M.deleted[message.id] then return true end
     local last = shown.messages[#shown.messages]
     if last and last.id > message.id then
         return false

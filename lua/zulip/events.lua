@@ -82,7 +82,7 @@ function M.start(on_change, opts)
                 return feed(2, 0 / 0)
             end
             api.request("POST", "/register", {
-                event_types = opts.event_types or { "message", "update_message_flags" },
+                event_types = opts.event_types or { "message", "update_message_flags", "delete_message", "update_message" },
                 narrow = opts.narrow,
                 fetch_event_types = {},
                 apply_markdown = false,

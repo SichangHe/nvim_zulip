@@ -501,6 +501,13 @@ function M.start_events(restart)
                 if window() and not M.apply_event(event) then
                     need_full = true
                 end
+            elseif event.type == "delete_message" then
+                local ids = event.message_ids or { event.message_id }
+                conv.on_delete(ids)
+                need_full = true   -- the row's newest message and unread count are what the server now says
+                M.last_full = 0   -- soon, not after the debounce
+            elseif event.type == "update_message" then
+                if conv.on_update(event) then need_full = true end
             elseif event.type == "update_message_flags" then
                 if window() and not M.apply_flags(event) then
                     need_full = true
