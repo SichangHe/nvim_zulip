@@ -43,6 +43,7 @@ config.voice.local_stt = { vim.fn.getcwd() .. "/tests/fake/wstt" }
 vim.env.WSTT_FAKE_SCRIPT, vim.env.WSTT_FAKE_ARGS, vim.env.WSTT_FAKE_FINAL = vim.fn.tempname(), vim.fn.tempname(), ""
 vim.fn.writefile({}, vim.env.WSTT_FAKE_SCRIPT)
 hf.strict = true   -- an action the shell does not handle (the core's "flush" was once ignored) fails the test
+voice.STREAM_DEAD_MS = math.huge   -- this test moves the clock by seconds at a time; the dead-stream guard has its own test (reload.lua)
 check("the core shell is loaded, not the fallback", hf.edit_distance == nil and hf.step ~= nil, true)
 hf.toggle(hf.ctx)
 vim.wait(8000, function() return hf.on and voice.listener ~= nil and voice.listener.partial ~= nil end, 20)
