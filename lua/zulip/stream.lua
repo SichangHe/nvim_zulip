@@ -42,8 +42,12 @@ local function tokens(text)
 end
 
 local WINDOW = 80
-local function tail(words)
-    return #words > WINDOW and vim.list_slice(words, #words - WINDOW + 1) or words
+-- 🧑 2026-12-04 "it ate my input and repeated my previous one": the words of the take searched for the end of the last utterance were the last WINDOW too, so an utterance
+-- longer than that pushed the anchor out of the window and the old tail came back as the start of the new reply. The base keeps its last WINDOW words; the take is searched far wider.
+local TAKE_WINDOW = 600
+local function tail(words, n)
+    n = n or WINDOW
+    return #words > n and vim.list_slice(words, #words - n + 1) or words
 end
 
 --- The words of the take `text` that come after those of `base` (the tokens of the take when the last utterance ended),
@@ -51,7 +55,7 @@ end
 --- slightly different words, or one briefly missing while it is transcribed (`Qwen3Session.startPartial` lists only
 --- finished segments), does not count as new speech.
 function M.utterance(base, text)
-    local words, base_tail = tail(tokens(text)), tail(base)
+    local words, base_tail = tail(tokens(text), TAKE_WINDOW), tail(base)
     local n, m = #base_tail, #words
     -- `len[i][j]`: the longest common subsequence of `base_tail[i..]` and `words[j..]`
     local len = {}
