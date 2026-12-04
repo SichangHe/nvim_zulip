@@ -1184,16 +1184,13 @@ function M.listen_stream(on_text, on_done, on_kws)
         log("stream: utterance %d ended: %q", id, utt)
         on_text(utt, id, true)
     end
-    --- A `Flush` of the core: deliver the utterance as it is now as a final (the last one again when it was just closed).
-    local last_utt, last_id
+    --- A `Flush` of the core: the utterance as it is now goes out as a final, once. One already delivered (closed) is never delivered again:
+    -- its text still held the start and end words, and delivering it again opened and ended a session in a loop (2026-12-04).
     local function flush()
         if tr.utt ~= "" then
             return ended()
         end
-        if last_utt and last_utt ~= "" then
-            log("stream: flush: the last utterance %d again as final", last_id)
-            on_text(last_utt, last_id, true)
-        end
+        log("stream: flush: nothing undelivered")
     end
     -- 🧑 2026-12-04 "voice control is dead, not one partial for 64 s": a stream that gives no output at all (not even its silence statistics) for STREAM_DEAD_MS
     -- is logged and restarted once.
@@ -1221,7 +1218,6 @@ function M.listen_stream(on_text, on_done, on_kws)
         split_done()
         local utt, id, changed = stream.feed(tr, text, vim.uv.now())
         log("stream: partial %q -> utterance %d %q%s", text:sub(-200), id, utt, changed and "" or " (same)")
-        if utt ~= "" then last_utt, last_id = utt, id end
         if changed and utt ~= "" then
             on_text(utt, id, false)
         end

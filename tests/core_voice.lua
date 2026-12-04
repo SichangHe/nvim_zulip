@@ -63,6 +63,29 @@ settle(300)
 check("sent once", sent, { "Please check the build." })
 check("session closed after the send", hf.reply, nil)
 
+-- end word -> flush: exactly one end sound, no start sound, no second session (a re-delivered utterance with "attention ... tomato" looped, 2026-12-04)
+do
+    local sounds = {}
+    local real_earcon = voice.earcon
+    voice.earcon = function(kind, then_do) sounds[#sounds + 1] = kind; if then_do then then_do() end end
+    kws(10, "ATTENTION"); settle()
+    local opened = #sounds
+    partial(1.5, "Run the unit tests now. Tomato.")
+    partial(1.5, "Run the unit tests now. Tomato.")
+    settle(600)
+    L.tick(); clock = clock + 6000; L.tick(); settle(600)
+    local after = {}
+    for i = opened + 1, #sounds do after[#after + 1] = sounds[i] end
+    local ends, starts = 0, 0
+    for _, k in ipairs(after) do if k == "done" then ends = ends + 1 end if k == "ready" then starts = starts + 1 end end
+    check("end word: at most one end sound", ends <= 1, true)
+    check("end word: no start sound after it", starts, 0)
+    check("end word: no session left open", hf.reply, nil)
+    vim.wait(3000, function() return not hf.sound_busy() end, 20)
+    voice.earcon = real_earcon
+    table.remove(sent)   -- this scenario's own send
+end
+
 -- POTATO during dictation: not a command mode, not in the text
 kws(10, "ATTENTION"); settle()
 partial(1.5, "Fix the build")
