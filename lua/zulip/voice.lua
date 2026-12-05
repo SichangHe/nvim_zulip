@@ -1194,13 +1194,12 @@ function M.listen_stream(on_text, on_done, on_kws)
     listener.last_output_ms = vim.uv.now()
     local function tick()
         local silent = vim.uv.now() - listener.last_output_ms
-        if not listener.stopped and not listener.restarting and silent > M.STREAM_DEAD_MS and (not M.restarted_stream or not M.quit_tried) then
-            -- a restarted stream that is still deaf: the daemon `wstt quit` stops is restarted too, once
-            local quit = M.restarted_stream
-            log("stream: no output from wstt for %d s while voice control is on; %s", silent / 1000, quit and "running `wstt quit` and restarting the stream" or "restarting the stream once")
+        if not listener.stopped and not listener.restarting and silent > M.STREAM_DEAD_MS then
+            -- 🧑 2026-12-04 "wstt stops working after a while ... I just quit it, and now it works" (three times): restarting only
+            -- `wstt record` looped (the mic opened and closed every 10 s); a deaf stream always restarts the daemon too
+            log("stream: no output from wstt for %d s while voice control is on; running `wstt quit` and restarting the stream", silent / 1000)
             listener.restarting, listener.stopped_by_user = true, true
-            listener.quit = quit
-            M.quit_tried = M.quit_tried or quit
+            listener.quit = true
             listener.recorder:kill(15)
             return
         end
@@ -1240,7 +1239,7 @@ function M.listen_stream(on_text, on_done, on_kws)
         end or nil,
         on_partial = partial,
         on_segment = function(index, text) stream.commit(tr, index, text) end,
-        on_output = function() listener.last_output_ms = vim.uv.now() M.restarted_stream = false M.quit_tried = false end,
+        on_output = function() listener.last_output_ms = vim.uv.now() end,
         on_exit = function(result)
             listener.stopped = true
             listener.timer:stop()
@@ -1250,7 +1249,6 @@ function M.listen_stream(on_text, on_done, on_kws)
             end
             M.listener = nil
             if listener.restarting then
-                M.restarted_stream = true
                 if listener.quit then
                     local cmd = vim.list_extend(vim.deepcopy(config.voice.local_stt), { "quit" })
                     pcall(function() M.spawn(cmd, { text = true }, function(r) log("stream: wstt quit exited %d", r.code) vim.schedule(function() M.listen_stream(on_text, function() end, on_kws) end) end) end)
