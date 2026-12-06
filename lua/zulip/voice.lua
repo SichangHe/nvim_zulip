@@ -1243,7 +1243,12 @@ function M.say(text, then_do)
     end
     local timer = vim.defer_fn(finish, 4000)
     local asked = vim.uv.now()
-    M.tts({ text }, 0, function(err, bundle)
+    local function tts(texts, idx, cb, opts)
+        local hit = M.say_cache[texts[1]]
+        if hit then return cb(nil, hit) end
+        M.tts(texts, idx, cb, opts)
+    end
+    tts({ text }, 0, function(err, bundle)
         if err or not bundle then
             log("say %q failed: %s", text, tostring(err))
             return finish()
@@ -1272,6 +1277,19 @@ function M.say(text, then_do)
             end)
         end)
     end, { front = true })
+end
+
+M.say_cache = {} -- spoken text -> bundle with bytes: prompts made ahead by `warm_say` (the core's `Warm`), played with no rendering wait
+
+--- Makes prompts ahead, one at a time and behind everything asked for (not `front`), so a switch plays them from memory.
+function M.warm_say(texts)
+    for _, text in ipairs(texts) do
+        if not M.say_cache[text] then
+            M.tts({ text }, 0, function(err, bundle)
+                if not err and bundle and bundle.bytes then M.say_cache[text] = bundle end
+            end)
+        end
+    end
 end
 
 --- Start the hands-free listener: `on_text(text)` gets each transcribed piece; `on_done(err)` once it is recording or failed.

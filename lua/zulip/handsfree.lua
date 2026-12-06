@@ -146,6 +146,9 @@ function act.sound(a)
     if text == "" then return done() end
     voice.say(text, done)
 end
+function act.warm(a) -- the core's `Warm`: "Now on X" of the next and previous thread, made ahead
+    voice.warm_say(vim.tbl_map(function(n) return "Now on " .. ((n:match("([^>]*)$") or n):gsub("^%s+", ""):gsub("[_>]", " ")) end, a.names))
+end
 function act.stop_sound() require("zulip.audio").cancel() end
 function act.capture_from(a) voice.log("voice core: command capture from %d ms (the stream keeps everything said after the command word)", a.ms) end
 function act.draft(a) if M.reply then show(M.reply, a.text) end end
@@ -216,6 +219,7 @@ function M.step(tag, text, a, b, c, d)
         if kind == "sound" then a_ = { id = tonumber(f[2]), earcon = f[3] == "earcon" and f[4] or nil, say = f[3] == "say" and prompt(f[4]) or nil, announce = f[3] == "announce" and f[4] or nil, urgent = f[3] == "urgent" and { topic = f[4], speak = f[5] == "1" } or nil }
         elseif kind == "navigate" then a_ = { nav = { dir = tonumber(f[2]), count = tonumber(f[3]), whole = f[4] == "1", unread = f[5] == "1", restart = f[6] == "1", end_ = f[7] == "1" } }
         elseif kind == "notify" then a_ = { prompt = prompt(f[2]) }
+        elseif kind == "warm" then a_ = { names = { unpack(f, 2) } }
         elseif kind == "start_timer" then a_ = { timer = tonumber(f[2]), ms = tonumber(f[3]) }
         elseif kind == "cancel_timer" then a_ = { timer = tonumber(f[2]) }
         end
