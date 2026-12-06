@@ -174,6 +174,7 @@ function act.navigate(a)
     if nav.end_ then ctx.last_message()
     elseif nav.restart then player.restart_message()
     elseif nav.dir == 0 then player.replay_chunk()
+    elseif nav.whole and nav.dir < 0 and ctx.prev_message then for _ = 1, nav.count do ctx.prev_message() end
     else for _ = 1, nav.count do ctx.step(nav.whole and "message" or "chunk", nav.dir) end end
 end
 --- The core cut the recording at the end word and wants the utterance as a final transcript, to confirm the end.
