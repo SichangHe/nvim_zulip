@@ -134,7 +134,7 @@ function act.play()
         if cur and conv.bufs[cur.key] then conv.resume_reading(conv.bufs[cur.key], cur) end
     end
 end
-function act.pause() if player.run and not player.run.paused then player.toggle_pause() end end
+function act.pause() if player.run and not player.paused() then player.toggle_pause() end end
 function act.sound(a)
     local done = function() M.step(TAG.sound_done, "", a.id) end
     if a.earcon then return voice.earcon(EARCON[a.earcon] or "tick", done) end
@@ -172,7 +172,7 @@ function act.switch_next()
 end
 function act.navigate(a)
     local nav, ctx = a.nav, M.context_now()
-    if player.run and player.run.paused then player.toggle_pause() end
+    if player.run and player.paused() then player.toggle_pause() end
     if nav.end_ then ctx.last_message()
     elseif nav.restart then player.restart_message()
     elseif nav.dir == 0 then player.replay_chunk()
@@ -243,26 +243,12 @@ end
 local function watch()
     sync_dictating()
     local run = player.run
-    local playing = run ~= nil and not run.held and not run.paused and (run.state == "playing" or run.state == "loading")
+    local playing = run ~= nil and not player.held() and not player.paused() and (run.state == "playing" or run.state == "loading")
     local content = run ~= nil
     if playing and not was_playing then M.step(TAG.chunk_started) elseif (not playing and was_playing) or (not playing and content ~= had_content) then M.step(TAG.chunk_ended, "", content and 1 or 0) end   -- also when reading appears or goes while nothing plays (held): the core resumes it after a session
     was_playing, had_content = playing, content
-    -- 🧑 2026-12-04 "switching agents makes playback pause": a hold whose reason is gone (the audio actor idle, no dictation) for 2 s is released, and logged with who held it
-    if run and run.held and run.holders then
-        local audio = require("zulip.audio")
-        local stale = (run.holders.actor and audio.current() == nil and not M.sound_busy()) or (run.holders.voice and not voice.session and not M.reply)
-        if stale then
-            run.stale_since = run.stale_since or vim.uv.now()
-            if vim.uv.now() - run.stale_since > 2000 then
-                local who = {}
-                for k in pairs(run.holders) do who[#who + 1] = k end
-                voice.log("player: reading held for 2 s with nothing playing a sound or dictating (holders: %s): releasing", table.concat(who, ","))
-                run.stale_since = nil
-                for _, k in ipairs(who) do player.release(k) end
-            end
-        else
-            run.stale_since = nil
-        end
+    if run and player.held() then   -- 🧑 2026-12-04 "switching agents makes playback pause": the core releases a hold whose reason is gone for 2 s
+        player.watch_holds(require("zulip.audio").current() ~= nil or M.sound_busy(), voice.session ~= nil or M.reply ~= nil)
     end
     local cur = require("zulip.conversation").current
     if cur and cur.key ~= last_key then

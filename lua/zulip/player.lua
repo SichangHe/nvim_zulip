@@ -34,6 +34,26 @@ local function log(...)
     voice.log(...)
 end
 
+--- Who holds the reading, and when it goes on, is the core's (`hold.rs`); this performs what it returns.
+local WHO = { voice = 1, actor = 2 }
+local band, rshift = bit.band, bit.rshift
+
+local function hstep(tag, a, b)
+    local lib = core.lib()
+    M.hh = M.hh or lib.hold_new()
+    return lib.hold_step(M.hh, tag, a or 0, b or 0, core.now())
+end
+
+--- Whether something holds the reading (dictation, a sound or prompt playing).
+function M.held()
+    return M.hh ~= nil and band(core.lib().hold_state(M.hh), 1) == 1
+end
+
+--- Whether the human paused the reading.
+function M.paused()
+    return M.hh ~= nil and band(core.lib().hold_state(M.hh), 2) == 2
+end
+
 local function fail(err)
     log("player: error: %s", err)
     vim.notify("zulip voice: " .. err, vim.log.levels.ERROR)
@@ -364,8 +384,8 @@ local function halt(run)
     end
 end
 
---- Stop reading; the position is remembered for `gp`.
-function M.stop()
+--- Stop reading, keeping the holds (a reading that replaces this one inherits them).
+local function drop_run()
     local run = M.run
     M.run, M.on_idle = nil, nil
     require("zulip.local_tts").supersede()
@@ -379,8 +399,15 @@ function M.stop()
     M.paint()
 end
 
+--- Stop reading; the position is remembered for `gp`.
+function M.stop()
+    drop_run()
+    if M.hh then core.lib().hold_step(M.hh, 7, 0, 0, core.now()) end
+end
+
 local function finish(run)
     M.run = nil
+    if M.hh then core.lib().hold_step(M.hh, 7, 0, 0, core.now()) end
     halt(run)
     close_timer(run, "ticker")
     local on_idle = M.on_idle
@@ -632,7 +659,7 @@ end
 --- Step the core with an event (`tag`, `a`, `b`) and perform what it returns, in its order: silence, ended, started, request.
 function feed(run, tag, a, b)
     local lib = core.lib()
-    local req = lib.play_step(M.h, tag, a or 0, b or 0, run.held and 0 or 1, core.now())
+    local req = lib.play_step(M.h, tag, a or 0, b or 0, M.held() and 0 or 1, core.now())
     local gen, ended, started, before = lib.pl_gen(M.h), lib.pl_ended(), lib.pl_started(), run.state
     run.state = STATES[lib.pl_status(M.h) + 1]
     if lib.pl_pause_audio() == 1 then
@@ -681,17 +708,11 @@ function feed(run, tag, a, b)
     end
 end
 
---- Holds made while no reading exists; the next reading takes them over. While a reading exists its holds are `run.holders`, and a reading that replaces it inherits them.
-M.holders = {}
-
 --- Read `messages` (`{ id, sender_full_name, content }`) of the conversation buffer `buf` with key `key`
 --- from `idx` of the first one, replacing any reading; `mark(id)` is called as each message ends.
 function M.read(buf, key, messages, idx, mark)
     trace.begin("read")
-    local inherited = M.run and M.run.held and M.run.holders or M.holders   -- a hold outlives the reading it was made on
-    inherited = vim.deepcopy(inherited)
-    M.holders = {}
-    M.stop()
+    drop_run()   -- a hold outlives the reading it was made on: the core keeps it for the next one
     local ok, lib = pcall(core.lib)
     if not ok then
         return fail(lib)
@@ -714,6 +735,7 @@ function M.read(buf, key, messages, idx, mark)
     if #run.items > 0 then
         log("player: reading %d message(s) of buffer %d from chunk %d, follow %s", #run.items, buf, run.idx, run.following and "on" or "OFF (voice.follow is " .. tostring(config.voice.follow) .. ")")
         M.run = run
+        local held = band(hstep(6), 8) ~= 0   -- a hold is on: this reading waits for the release instead of talking over the human
         run.ticker = vim.uv.new_timer()
         run.ticker:start(TICK_MS, TICK_MS, vim.schedule_wrap(function()
             if M.run == run then
@@ -742,8 +764,7 @@ function M.read(buf, key, messages, idx, mark)
             log("player: %d more message(s) are prepared one per loop turn", #later)
             vim.schedule(function() prepare_next(1) end)
         end
-        if next(inherited) then   -- a hold is on: this reading waits for the release instead of talking over the human
-            run.holders, run.held = inherited, true
+        if held then
             feed(run, PAUSE, 0)
             halt(run)
         end
@@ -788,49 +809,58 @@ function M.autoplay(buf, key, messages, mark)
     end
 end
 
---- Play on: from the chunk moved to when a move is pending (`run.moved`), else where the core paused.
-local function resume(run)
+local apply
+local function start_debounce(run)
     close_timer(run, "debounce")
-    if run.moved then
-        run.moved = false
-        feed(run, PLAY, flat_of(run, #run.items + 1, 0), flat_of(run, run.i, run.idx))
-    else
-        feed(run, RESUME)
+    run.debounce = vim.uv.new_timer()
+    run.debounce:start(DEBOUNCE_MS, 0, vim.schedule_wrap(function()
+        close_timer(run, "debounce")
+        if M.run == run then apply(run, hstep(4)) end
+    end))
+end
+
+--- Perform the effects `o` of a hold step, in the core's order.
+function apply(run, o)
+    if band(o, 1) ~= 0 then
+        for _, proc in pairs(M.procs) do proc:kill(15) end
     end
+    if run then
+        local pos = band(rshift(o, 1), 3)
+        if pos == 1 then run.resume_ms = run.state == "playing" and run.position_ms or run.resume_ms
+        elseif pos == 2 then run.resume_ms = nil end
+        if band(o, 8) ~= 0 then
+            feed(run, PAUSE, 0)
+            halt(run)
+        end
+        local timer = band(rshift(o, 6), 3)
+        if timer == 2 then close_timer(run, "debounce") elseif timer == 1 then start_debounce(run) end
+        local resume = band(rshift(o, 4), 3)
+        if resume == 2 then
+            feed(run, PLAY, flat_of(run, #run.items + 1, 0), flat_of(run, run.i, run.idx))   -- from the chunk moved to
+        elseif resume == 1 then
+            feed(run, RESUME)
+        end
+    end
+    return o
 end
 
 --- Pause, or resume when paused.
 function M.toggle_pause()
-    local run = M.run
-    if not run then
+    local o = hstep(2)
+    if band(o, 256) ~= 0 then
         return vim.notify("zulip voice: nothing is playing; `gs` reads from the cursor")
     end
-    if run.paused then
-        run.paused, run.following = false, config.voice.follow
-        resume(run)
-    else
-        run.paused = true
-        run.resume_ms = run.state == "playing" and run.position_ms or run.resume_ms
-        feed(run, PAUSE, 0)
-    end
+    local run = M.run
+    if run and band(o, 0x30) ~= 0 then run.following = config.voice.follow end
+    apply(run, o)
 end
 
 --- Restart playing soon at the current position; repeated moves within the delay add up.
 local function restart(run)
-    feed(run, PAUSE, 0) -- a load still pending must not start the old position during the delay
-    halt(run)
-    run.resume_ms, run.moved = nil, true
-    run.paused, run.state = false, "loading"
+    apply(run, hstep(3))
+    run.state = "loading"
     highlight(run, true)
     M.paint()
-    run.debounce = vim.uv.new_timer()
-    run.debounce:start(DEBOUNCE_MS, 0, vim.schedule_wrap(function()
-        run.debounce:close()
-        run.debounce = nil
-        if not run.held and not run.paused then
-            resume(run)
-        end
-    end))
 end
 
 --- Change the playback speed by `delta`, within 0.5 to 3.0, restarting the chunk when playing.
@@ -838,7 +868,7 @@ function M.change_speed(delta)
     config.voice.speed = math.min(3, math.max(0.5, math.floor((config.voice.speed + delta) * 10 + 0.5) / 10))
     require("zulip.state").save()
     local run = M.run
-    if run and not run.paused then
+    if run and not M.paused() then
         restart(run)
     end
     M.paint()
@@ -851,12 +881,11 @@ function M.continue()
     if not run then
         return false
     end
-    if run.paused then
+    if M.paused() then
         M.toggle_pause()
-    elseif run.held or run.state ~= "playing" then
+    elseif M.held() or run.state ~= "playing" then
         require("zulip.voice").log("player: resume: clearing a leftover hold (state %s)", tostring(run.state))
-        run.held, run.holders = false, nil
-        resume(run)
+        apply(run, hstep(5, run.state == "playing" and 1 or 0))
         M.paint()
     end
     return true
@@ -948,38 +977,27 @@ end
 --- Hold playback while dictating or while a sound or prompt plays (`who`: "voice" by default, "actor" for the audio actor).
 --- The reading resumes only when nobody holds it any more.
 function M.hold(who)
-    if not M.run then M.holders[who or "voice"] = true end   -- 2026-12-02 no reading yet: the hold waits for the one a switch, autoplay or gs starts (M.read)
-    for _, proc in pairs(M.procs) do
-        proc:kill(15)
-    end
-    local run = M.run
-    if run then
-        run.holders = run.holders or {}
-        run.holders[who or "voice"] = true
-        run.held = true
-        run.resume_ms = run.state == "playing" and run.position_ms or run.resume_ms
-        feed(run, PAUSE, 0)
-        halt(run)
-    end
+    apply(M.run, hstep(0, WHO[who or "voice"]))
     M.paint()
 end
 
 --- Resume playback held by `who`, unless someone else still holds it.
 function M.release(who)
-    M.holders[who or "voice"] = nil
-    local run = M.run
-    if run then
-        if run.holders then
-            run.holders[who or "voice"] = nil
-        end
-        if not run.holders or next(run.holders) == nil then
-            run.held = false
-            if not run.paused then
-                resume(run)
-            end
-        end
-    end
+    apply(M.run, hstep(1, WHO[who or "voice"]))
     M.paint()
+end
+
+--- What the shell sees of the holders' reasons; the core releases a hold whose reason is gone for 2 s.
+function M.watch_holds(actor_live, voice_live)
+    local o = hstep(8, actor_live and 1 or 0, voice_live and 1 or 0)
+    if o ~= 0 then
+        local stale = band(rshift(o, 9), 3)
+        if stale ~= 0 then
+            voice.log("player: reading held for 2 s with nothing playing a sound or dictating (holders: %s): released", (stale == 3 and "voice,actor") or (stale == 1 and "voice" or "actor"))
+        end
+        apply(M.run, o)
+        M.paint()
+    end
 end
 
 return M

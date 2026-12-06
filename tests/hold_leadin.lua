@@ -27,7 +27,7 @@ end
 player.hold("voice")
 read()
 vim.wait(2500)
-check("a reading started during a hold is held", player.run and player.run.held, true)
+check("a reading started during a hold is held", player.run ~= nil and player.held(), true)
 check("nothing was played during the hold", vim.fn.filereadable(out) == 1 and vim.fn.getfsize(out) > 0, false)
 player.release("voice")
 check("the release starts it", vim.wait(8000, function() return player.run and player.run.state == "playing" end, 20), true)

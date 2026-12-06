@@ -38,7 +38,7 @@ local function snapshot()
     }
     -- carried across: the reading (position is `player.last`; the key says which conversation was being read), an open reply or command mode, a dictation, unsent compose text
     local run, hf, voice = mod("player").run, mod("handsfree"), mod("voice")
-    if run and not run.paused and not run.held then snap.reading = run.key end
+    if run and not require("zulip.player").paused() and not require("zulip.player").held() then snap.reading = run.key end
     local in_command = hf.in_command and hf.in_command()
     if hf.reply and not hf.reply.command then snap.session = "reply" elseif in_command or (hf.reply and hf.reply.command) then snap.session = "command" end
     if voice and voice.session then snap.dictating = conv.current and conv.current.key end

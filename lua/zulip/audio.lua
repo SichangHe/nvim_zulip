@@ -23,8 +23,9 @@ end
 
 local function message_state()
     local run = require("zulip.player").run
-    local playing = run ~= nil and not run.held and not run.paused and (run.state == "playing" or run.state == "loading")
-    return playing and 1 or 0, (run ~= nil and not run.paused) and 1 or 0
+    local player = require("zulip.player")
+    local playing = run ~= nil and not player.held() and not player.paused() and (run.state == "playing" or run.state == "loading")
+    return playing and 1 or 0, (run ~= nil and not player.paused()) and 1 or 0
 end
 
 local function step(l, tag, id, holds)

@@ -52,7 +52,8 @@ for _, state in ipairs({ "loading", "playing" }) do
     player.run = run
     hf.command_until, hf.reply, hf.cmd_held = nil, nil, false
     hf.kws("POTATO", { id = 1 })
-    ck("command word holds playback in state " .. state, run.held, true)
+    ck("command word holds playback in state " .. state, player.held(), true)
+    player.release("voice")
     hf.command_until, hf.cmd_held = nil, false
     player.run = nil
     vim.wait(1600)   -- past the same-keyword window

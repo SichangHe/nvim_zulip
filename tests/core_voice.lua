@@ -91,9 +91,9 @@ do
     local player = require("zulip.player")
     local real = { run = player.run, toggle = player.toggle_pause, cont = player.continue }
     local continued = 0
-    player.run = { buf = buf, held = true, paused = false, state = "loading" }
-    player.toggle_pause = function() player.run.paused = not player.run.paused end
-    player.continue = function() continued = continued + 1; player.run.held = false end
+    player.run = { buf = buf, state = "loading" }
+    player.hold("voice")
+    player.continue = function() continued = continued + 1; player.release("voice") end
     config.voice.autoplay = true
     settle(600)   -- the shell's poll tells the core there is reading content
     kws(10, "ATTENTION"); settle()
@@ -102,7 +102,7 @@ do
     settle(600)
     L.tick(); clock = clock + 6000; L.tick()
     vim.wait(6500, function() return continued > 0 end, 50)
-    check("held reading: unpaused and released after the send", { player.run.paused, continued > 0 }, { false, true })
+    check("held reading: unpaused and released after the send", { player.paused(), continued > 0 }, { false, true })
     config.voice.autoplay = false
     player.run, player.toggle_pause, player.continue = real.run, real.toggle, real.cont
     table.remove(sent)
