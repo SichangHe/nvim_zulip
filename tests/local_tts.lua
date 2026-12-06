@@ -68,6 +68,10 @@ check("play_chunks splits the first chunk of local speech", #pc == 2 and #bo == 
 config.voice.local_tts = {}
 check("play_chunks leaves service chunks alone", #(voice.play_chunks(voice.blocks(long))) == 1)
 config.voice.local_tts = { vim.fn.getcwd() .. "/tests/fake/wtts" }
+local f = vim.fn.tempname()
+vim.fn.writefile({ "abc" }, f, "b")
+check("read_file reads and removes", require("zulip.local_tts").read_file(f) == "abc" and vim.uv.fs_stat(f) == nil)
+check("read_file of a missing file", require("zulip.local_tts").read_file(f) == nil)
 require("zulip.local_tts").stop()
 print(failures == 0 and "local_tts ok" or ("%d failures"):format(failures))
 os.exit(failures == 0 and 0 or 1)

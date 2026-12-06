@@ -134,7 +134,11 @@ local function start()
                         end
                         log("local tts: %s -> %s%s", job and ("job " .. job.n) or "no job waiting", line, job and job.late and " (late, dropped)" or "")
                         if job and (job.late or job.dead) then
-                            spawn({ "rm", "-f", line }, {}, function() end)
+                            if #config.voice.via == 0 then
+                                vim.uv.fs_unlink(line)
+                            else
+                                spawn({ "rm", "-f", line }, {}, function() end)
+                            end
                         elseif job then
                             job.on_path(nil, line)
                         end
@@ -151,6 +155,19 @@ local function start()
         end
     end)
     return e
+end
+
+--- The bytes of the local file `path`, which is then removed; nil when it cannot be read.
+function M.read_file(path)
+    local fd = vim.uv.fs_open(path, "r", 438)
+    if not fd then
+        return nil
+    end
+    local stat = vim.uv.fs_fstat(fd)
+    local bytes = stat and vim.uv.fs_read(fd, stat.size, 0)
+    vim.uv.fs_close(fd)
+    vim.uv.fs_unlink(path)
+    return bytes
 end
 
 --- Render one line of text on the laptop; `on_done(err, wav)`.
@@ -187,19 +204,30 @@ local function render(text, on_done, traced, front)
             if err then
                 return on_done(err)
             end
+            local function got(bytes)
+                if traced then
+                    trace.mark("read", "WAV read", #bytes .. " bytes")
+                end
+                local wav = M.parse_wav(bytes)
+                if not wav then
+                    return on_done("not a WAV file: " .. path)
+                end
+                on_done(nil, wav)
+            end
+            if #config.voice.via == 0 then
+                -- the file is local: read and remove it here, no `cat`/`rm` processes
+                local bytes = M.read_file(path)
+                if not bytes then
+                    return on_done("could not read " .. path)
+                end
+                return got(bytes)
+            end
             spawn({ "cat", path }, { text = false }, function(result)
                 if result.code ~= 0 then
                     return on_done("could not read " .. path)
                 end
                 spawn({ "rm", "-f", path }, {}, function() end)
-                if traced then
-                    trace.mark("read", "WAV read", #result.stdout .. " bytes")
-                end
-                local wav = M.parse_wav(result.stdout)
-                if not wav then
-                    return on_done("not a WAV file: " .. path)
-                end
-                on_done(nil, wav)
+                got(result.stdout)
             end)
         end,
     }
