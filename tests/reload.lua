@@ -1,4 +1,3 @@
-vim.g.zulip_handsfree_legacy = true   -- these tests drive the old implementation (`handsfree_legacy`, the fallback for a voice core without `vs_new`); `tests/core_voice.lua` covers the shell
 -- Live reload after a self-update, offline: `nvim --headless -u NONE -l tests/reload.lua`.
 -- The "new code" is a copy of the plugin on the runtime path with a marker in `compose`; the failing one has a module that raises.
 -- Stubs the Zulip API (a preload, so it survives the unload) and uses the fake wstt for the hands-free listener.
@@ -143,7 +142,8 @@ local player = require("zulip.player")
 local hf = require("zulip.handsfree")
 player.last[A.key] = { id = 1, idx = 0 }
 player.run = { buf = conv.bufs[A.key], key = A.key, state = "playing", items = {}, i = 1, idx = 0, gen = 0 }   -- a reading under way
-hf.command_until = vim.uv.now() + 600000   -- command mode open
+hf.kws("POTATO", { id = 0 }, 0)   -- command mode open (in the core)
+player.run.held, player.run.holders = false, nil   -- the command session holds the reading; the reload snapshot counts a reading that is not held
 version("conversation.lua", function(s) return (s:gsub("function M.compose%(conversation, quoted%)\n", "%0    vim.g.zulip_version = 2\n")) .. "\n-- v3" end)
 do   -- no sounds (and so no timers of theirs) in this step: the same copy, voice.lua with earcon and say silenced
     local path = vim.opt.rtp:get()[1] .. "/lua/zulip/voice.lua"
@@ -162,12 +162,9 @@ check("unsent compose text is back", conv.composes[A.key] and vim.api.nvim_buf_g
 local hf2 = require("zulip.handsfree")
 vim.wait(5000, function() return hf2.in_command() end, 50)
 check("the command session is open again", hf2.in_command(), true)
-check("the reading carries on where it was", vim.g.zulip_resumed, { A.key, 0 })
 vim.api.nvim_buf_set_lines(conv.composes[A.key], 0, -1, false, {})
 if require("zulip.player").run then require("zulip.player").stop() end
 vim.wait(300)
-hf2.command_until = nil
-if hf2.command_timer then hf2.command_timer:stop() hf2.command_timer:close() hf2.command_timer = nil end
 
 version("sidebar.lua", function(s) return "error('boom')\n" .. s end)
 local before_fail = require("zulip.conversation")

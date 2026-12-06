@@ -1,4 +1,3 @@
-vim.g.zulip_handsfree_legacy = true   -- these tests drive the old implementation (`handsfree_legacy`, the fallback for a voice core without `vs_new`); `tests/core_voice.lua` covers the shell
 -- Voice against the live service: `ZULIPRC=<the human's zuliprc> nvim -l tests/voice.lua`.
 -- Posts only relay traffic to `voice-relay`. Needs `ffmpeg`; the speaker and the microphone are replaced by files.
 vim.env.XDG_STATE_HOME = vim.fn.tempname() -- settings saved by the tests stay out of the real state
@@ -21,44 +20,6 @@ local with_footer = "Done the work.\n\npending item created:\n- Fix the thing\n-
 check("pending-item footers are not read", vim.tbl_map(function(b) return b.speech end, voice.blocks(with_footer)), { "Done the work.", "See you." })
 check("footer headings", { voice.is_footer_heading("pending items resolved:"), voice.is_footer_heading("Pending item deleted:"), voice.is_footer_heading("pending thing") }, { true, true, false })
 check("long paragraph splits", #voice.chunks(voice.blocks(("Word word word. "):rep(40))), 3)
-
--- phonetic end word: a custom end word misheard
-local handsfree_p = require("zulip.handsfree")
-config.voice.end_word = "kangaroo"
-check("misheard custom end word stripped", { handsfree_p.strip_end_word("Send this now. Cangaroo. Canguro."), handsfree_p.strip_end_word("Thanks kangaroo"), handsfree_p.strip_end_word("Nothing here"), handsfree_p.strip_end_word("I saw a cat") }, { "Send this now.", "Thanks", nil, nil })
-config.voice.start_word, config.voice.end_word = "attention", "kangaroo"
-check("over no longer ends a reply by default", handsfree_p.strip_end_word("it is over"), nil)
-check("default words work", { handsfree_p.after_start_word("Attention, hello"), handsfree_p.strip_end_word("hello Kangaroo.") }, { "hello", "hello" })
-config.voice.end_word = "over"
-check("short words stay exact", { handsfree_p.sounds_like("ever", "over"), handsfree_p.sounds_like("over", "over") }, { false, true })
--- input mode never switches to command mode; standby does
-do
-    local hf = require("zulip.handsfree")
-    config.voice.start_word, config.voice.end_word, config.voice.command_word = "attention", "tomato", "potato"
-    local buf = vim.api.nvim_create_buf(false, true)
-    hf.on, hf.ctx = true, { compose = function() return buf end, step = function() end }
-    local real_listener = voice.listener
-    hf.heard("Potato.")
-    check("command word alone opens command mode", { hf.reply == nil, hf.command_until ~= nil, hf.label() }, { true, true, "voice control: COMMAND mode" })
-    hf.command_until = nil
-    hf.heard("Poor.")
-    check("a known mishearing of the command word opens command mode", hf.command_until ~= nil, true)
-    hf.command_until = nil
-    hf.heard("Pot.")
-    hf.command_until = nil
-    check("ordinary words do not", { hf.is_command_word("pool"), hf.is_command_word("poor"), hf.is_command_word("poor", true), hf.is_command_word("potato.") }, { false, false, true, true })
-    hf.heard("Attention.")
-    check("start word opens input mode", hf.reply ~= nil, true)
-    hf.heard("Tornado.")
-    check("the cancel word still discards a reply", hf.reply == nil, true)
-    hf.heard("Attention.")
-    hf.heard("Attention hello potato next")
-    check("command word inside a reply is dropped, not a mode switch", { hf.reply ~= nil, hf.reply and hf.reply.text, hf.command_until }, { true, "hello next", nil })
-    check("pace: input long, standby short", { select(2, voice.pace()) >= 4, hf.label() }, { true, "voice control: INPUT mode" })
-    hf.reply = nil
-    check("standby pace", { voice.pace() }, { 450, 4 })
-    hf.on, voice.listener = false, real_listener
-end
 do -- 🧑 "give me some room to think after each question": a paragraph or bullet's last chunk ends with U+2029, the wtts and service pause marker
     local blocks = voice.blocks("Intro line.\n\n- first bullet?\n- " .. ("Word word word. "):rep(40))
     local chunks, block_of = voice.chunks(blocks), {}
@@ -268,11 +229,6 @@ vim.wait(500)
 check("not sent twice", #writes, 1)
 
 -- hands-free voice control
-config.voice.start_word, config.voice.end_word = "pause", "over"
-local handsfree = require("zulip.handsfree")
-check("start word", { handsfree.after_start_word("Pause, hello there"), handsfree.after_start_word("paws"), handsfree.after_start_word("hello pause") }, { "hello there", "", nil })
-check("start word variants", { handsfree.after_start_word("Pulse. Pulse. hello"), handsfree.after_start_word("polls") }, { "hello", "" })
-check("end word", { handsfree.strip_end_word("my reply over"), handsfree.strip_end_word("my reply over and out"), handsfree.strip_end_word("over over"), handsfree.strip_end_word("no end") }, { "my reply", "my reply", "", nil })
 config.voice.play_cmd = { "sh", "-c", "cat > /dev/null" }
 local spoken_reply
 voice.tts({ "Pause. This is my spoken reply. Over." }, 0, function(err, got) spoken_reply = got or err end)
@@ -292,6 +248,8 @@ vim.api.nvim_buf_set_name(reply_buf, "zulip-test-handsfree")
 vim.api.nvim_create_autocmd("BufWriteCmd", { buffer = reply_buf, callback = function()
     sent_replies[#sent_replies + 1] = table.concat(vim.api.nvim_buf_get_lines(reply_buf, 0, -1, false), " ")
 end })
+local handsfree = require("zulip.handsfree")
+config.voice.start_word, config.voice.end_word = "pause", "over"
 handsfree.toggle({ compose = function() return reply_buf end })
 check("voice control on", wait(function() return handsfree.on end), true)
 check("reply sent after the end word and silence", wait(function() return #sent_replies > 0 end), true)

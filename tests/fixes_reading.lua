@@ -1,4 +1,3 @@
-vim.g.zulip_handsfree_legacy = true   -- these tests drive the old implementation (`handsfree_legacy`, the fallback for a voice core without `vs_new`); `tests/core_voice.lua` covers the shell
 -- Offline tests of the 2026-11-29 reading fixes: `nvim --headless -u NONE -l tests/fixes_reading.lua`. Stubs the Zulip API; needs `ffmpeg` for the stand-in `wtts`.
 vim.env.XDG_STATE_HOME = vim.fn.tempname()
 vim.opt.rtp:prepend(vim.fn.getcwd())
@@ -100,10 +99,6 @@ do -- 🧑 2026-12-01 "It got stuck after switching to an urgent thread that red
     player.hold()                                   -- command mode holds the reading
     player.run.held, player.run.holders = false, nil   -- a switch command drops the hold without resuming (release_after_command)
     check("left stuck: not playing, not paused", { player.run.state ~= "playing", player.run.paused or false }, { true, false })
-    hf.on, hf.reply, hf.command_until, hf.choice = true, nil, nil, nil
-    hf.heard("Potato. Resume.")
-    hf.on = false
-    check("'resume' continues the stuck reading", vim.wait(8000, function() return player.run and player.run.state == "playing" end, 20), true)
     -- 🧑 "After switching. If autoplay is on, of course it should automatically play": a switch landing back on the same thread continues by itself
     player.hold()
     player.run.held, player.run.holders = false, nil

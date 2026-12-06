@@ -2,12 +2,7 @@
 --- (`zulip-voice/core/src/voice.rs` in github.com/SichangHe/agent_manager, see its DESIGN.md), the same code the web app runs as WASM.
 --- This file turns what happens (keywords, transcripts, timers, reading progress, thread changes) into core events and carries out the actions that come back:
 --- the compose buffer, the speaker, `player`, `conversation`. It decides nothing about voice control.
---- A voice core without `vs_new` (an older release) makes `require("zulip.handsfree")` return the old implementation, `handsfree_legacy`.
 local core = require("zulip.core")
-local has_core = pcall(function() return core.lib().vs_new end)
-if vim.g.zulip_handsfree_legacy or not has_core then
-    return require("zulip.handsfree_legacy")
-end
 local ffi = require("ffi")
 local config = require("zulip.config")
 local player = require("zulip.player")
@@ -22,7 +17,7 @@ local M = {
 }
 
 local lib, h
-local TAG = { config = 0, topics = 1, voice_on = 2, dictating = 3, keyword = 4, onset = 5, partial = 6, final = 7, failed = 8, chunk_started = 9, chunk_ended = 10, message = 11, thread = 12, tap = 13, timer = 14, sound_done = 15, urgent = 16, segment = 17 }
+local TAG = { config = 0, topics = 1, voice_on = 2, dictating = 3, keyword = 4, onset = 5, partial = 6, final = 7, failed = 8, chunk_started = 9, chunk_ended = 10, message = 11, thread = 12, tap = 13, timer = 14, sound_done = 15, urgent = 16, segment = 17, threads = 18 }
 local KW = { ATTENTION = 0, POTATO = 1, TORNADO = 2, TOMATO = 3 }
 local STATE = { session = 1, command = 2, suspended = 4, choice = 8, held = 16, sound = 32 }
 local EARCON = { ready = "ready", command = "command", done = "done", cancel = "cancel", empty = "empty", tick = "tick", pulse_input = "pulseInput", pulse_command = "pulseCommand" }
@@ -30,7 +25,7 @@ local timers, rows_by_name = {}, {}
 local seen_utt, dictating, last_key, was_playing, had_content = 0, false, nil, false, false
 local poll
 
-local function state() return lib.vs_state(h) end
+local function state() return lib and lib.vs_state(h) or 0 end
 
 --- The wording of a core prompt (the web app's English; spoken or shown).
 local function words(p)
@@ -67,16 +62,20 @@ local function prompt(field)
     return { key = key, args = parts }
 end
 
-local function topic_lines()
+--- Sends the thread list: with a core that has `vs_threads` the core orders it (unread urgent, unread, priority, newest: `rank_threads`); an older core takes it as ordered here (`sidebar.precedes`).
+local function push_threads()
     rows_by_name = {}
     local out = {}
     local rows = require("zulip.sidebar").rows or {}
+    local ranks = pcall(function() return lib.vs_threads end)
+    local prio, closed, urgent = voice.priorities, voice.closed, require("zulip.config").notify.channels
     for i, r in ipairs(rows) do
         local name = (r.name or ""):gsub("^urgent > ", "urgent · ")   -- the core treats urgent-channel threads specially
         rows_by_name[name] = r
-        out[#out + 1] = ("%s\t%d"):format(name, #rows - i)
+        out[#out + 1] = ranks and ("%s\t%d\t%d\t%s\t%d\t%d"):format(name, #rows - i, r.n_unread or 0, r.topic and prio[r.topic] or "", r.topic and closed[r.topic] and 1 or 0, vim.tbl_contains(urgent, r.channel) and 1 or 0)
+            or ("%s\t%d"):format(name, #rows - i)
     end
-    return table.concat(out, "\n")
+    M.step(ranks and TAG.threads or TAG.topics, table.concat(out, "\n"))
 end
 
 local function close_box(reply)
@@ -269,7 +268,7 @@ local function watch()
     end
     local cur = require("zulip.conversation").current
     if cur and cur.key ~= last_key then
-        if last_key then M.step(TAG.topics, topic_lines()); M.step(TAG.thread, cur.name or "", (cur.n_unread or 0) > 0 and 1 or 0) end
+        if last_key then push_threads(); M.step(TAG.thread, cur.name or "", (cur.n_unread or 0) > 0 and 1 or 0) end
         last_key = cur.key
     end
 end
@@ -287,7 +286,7 @@ function M.on_text(text, id, quiet)
     sync_dictating()
     if dictating then return end
     if id > seen_utt then seen_utt = id; M.step(TAG.onset, "", id) end
-    M.step(TAG.topics, topic_lines())
+    push_threads()
     M.step(quiet and TAG.final or TAG.partial, text, id, 1000, 0, 0)
 end
 

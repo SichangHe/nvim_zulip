@@ -1,4 +1,3 @@
-vim.g.zulip_handsfree_legacy = true   -- these tests drive the old implementation (`handsfree_legacy`, the fallback for a voice core without `vs_new`); `tests/core_voice.lua` covers the shell
 --- Run with `ZULIPRC=path nvim -l tests/run.lua` against a live Zulip server.
 --- Sends one direct message from the account to itself. Marks nothing read.
 --- Prints only failures; exits non-zero when any check fails.
@@ -117,43 +116,6 @@ do -- offline outbox, as in the web app: a send with no connection is queued and
     check("found instead of posted again", { conversation.outbox_count(), #vim.tbl_filter(function(c) return c == "lost answer" end, posted) }, { 0, 1 })
     vim.notify, api.request = notify, real
 end
-do -- command mode and cancel word, the web app's grammar
-    local commands, handsfree = require("zulip.commands"), require("zulip.handsfree")
-    local function kinds(text) return vim.tbl_map(function(c) return c.kind == "nav" and ("%s%d%s%s"):format(c.kind, c.nav.dir, c.nav.whole and "m" or "", c.nav.count) or c.kind end, (commands.parse(commands.split(text), "cancel"))) end
-    check("skip backward three", kinds("skip backward three"), { "nav-1" .. "3" })
-    check("skip previous message is one command", kinds("skip previous message"), { "nav-1m1" })
-    check("back back then stop", kinds("back back stop"), { "nav-12", "pause" })
-    check("restart", kinds("from the start"), { "nav-1m1" })
-    check("switch, next agent, switch back, log", { kinds("switch to terminal viz")[1], kinds("next agent")[1], kinds("go back")[1], kinds("send the log")[1] }, { "switch", "next_agent", "switch_back", "send_log" })
-    local v = require("zulip.voice")
-    local steps = {}
-    handsfree.start_pulse()
-    require("zulip.config").voice.say_commands = false
-    handsfree.on, handsfree.ctx = true, { step = function(unit, delta) steps[#steps + 1] = unit .. delta end, compose = function() return vim.api.nvim_create_buf(false, true) end }
-    local notify = vim.notify
-    vim.notify = function() end
-    handsfree.heard("Potato, skip backward three.")
-    check("spoken command word runs the commands", steps, { "chunk-1", "chunk-1", "chunk-1" })
-    steps = {}
-    handsfree.heard("Potato.")
-    handsfree.heard("Previous message.")
-    check("command word alone, then the command", steps, { "message-1" })
-    handsfree.heard("Attention, this reply is wrong. Cancel.")
-    check("start word, reply and cancel word in one breath: nothing kept", handsfree.reply, nil)
-    handsfree.heard("Attention, this reply")
-    handsfree.heard("is also wrong. Tornado.")
-    check("cancel word discards an open reply", handsfree.reply, nil)
-    check("cancel phrases", { handsfree.ends_with_cancel("Some words. Never mind."), handsfree.ends_with_cancel("Cancel the meeting tomorrow."), handsfree.ends_with_cancel("Okay. Tornado") }, { true, false, true })
-    local played, earcon = {}, v.earcon
-    v.earcon = function(kind) played[#played + 1] = kind end
-    handsfree.heard("Attention, a reply")
-    vim.wait(5800, function() return vim.tbl_contains(played, "pulseInput") end, 100)
-    check("mode beat after 5 s of silence in a reply", vim.tbl_contains(played, "pulseInput"), true)
-    handsfree.heard("Tornado.")
-    v.earcon = earcon
-    handsfree.stop_pulse()
-    vim.notify, handsfree.on = notify, false
-end
 do -- 🧑 "The speech drops numbers. E.g. 6.0% gets pronounced as zero percent": same strings as the service's text.mjs, so the pre-rendered audio matches
     local speech = require("zulip.voice")._speech_text
     for _, case in ipairs({
@@ -262,47 +224,10 @@ check("ambiguous prefix lists both", vim.tbl_map(function(r) return r.topic end,
 check("no match", switch.matches("banana", threads), {})
 local saved_rows = sidebar.rows
 sidebar.rows = threads
-local handsfree = require("zulip.handsfree")
 local cfg = require("zulip.config").voice
 check("default words", { cfg.start_word, cfg.end_word }, { "attention", "tomato" })
-cfg.start_word, cfg.end_word = "pause", "over"
-handsfree.on = true
-handsfree.heard("Pause, switch to terminal viz")
-check("voice switch opens the thread", vim.api.nvim_get_current_buf(), conversation.bufs["5/terminal_viz"])
-local notices = {}
-local notify = vim.notify
-vim.notify = function(message) notices[#notices + 1] = message end
-handsfree.heard("pause go to nvim")
-check("ambiguous voice switch waits for a choice", handsfree.choice ~= nil and #handsfree.choice, 2)
-handsfree.heard("second")
-check("ordinal picks the second", vim.api.nvim_get_current_buf(), conversation.bufs["5/nvim_omnigent"])
-vim.notify = notify
-handsfree.on = false
-for _, key in ipairs({ "5/terminal_viz", "5/nvim_omnigent" }) do vim.cmd("bwipeout! " .. conversation.bufs[key]) end
 sidebar.rows = saved_rows
 -- voice navigation and reply guarantees (with the words "pause" and "over")
-check("end word after a question and punctuation", handsfree.strip_end_word("How does that work? Over."), "How does that work?")
-check("navigation commands", { handsfree.navigation("Back."), handsfree.navigation("pause previous message"), handsfree.navigation("Next"), handsfree.navigation("go back to the start") }, { { "chunk", -1 }, { "message", -1 }, { "chunk", 1 }, nil })
-local steps, sends = {}, 0
-local compose_buf = vim.api.nvim_create_buf(false, false)
-vim.bo[compose_buf].buftype = "acwrite"
-vim.api.nvim_buf_set_name(compose_buf, "zulip-test-reply")
-vim.api.nvim_create_autocmd("BufWriteCmd", { buffer = compose_buf, callback = function() sends = sends + 1 end })
-handsfree.on = true
-handsfree.ctx = { compose = function() return compose_buf end, step = function(unit, delta) steps[#steps + 1] = unit .. delta end }
-handsfree.heard("Pause. Back.")
-check("start word plus back navigates", steps, { "chunk-1" })
-handsfree.heard("pause")
-handsfree.heard("I want to listen to earlier messages. How does that work? Over.")
-handsfree.heard("previous message")
-check("navigation inside an open reply acts as a command", steps, { "chunk-1", "message-1" })
-check("the draft is not sent by a command", sends, 0)
-handsfree.heard("pause")
-handsfree.heard("hello there over")
-vim.wait(2500, function() return sends > 0 end)
-handsfree.heard("Over.")
-check("exactly one send per reply", sends, 1)
-handsfree.on = false
 -- settings persist; explicit options win
 local state, vconfig = require("zulip.state"), require("zulip.config").voice
 vconfig.speed, vconfig.autoplay, vconfig.device = 1.7, false, "Test Mic"
