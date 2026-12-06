@@ -37,7 +37,9 @@ local function words(p)
     local k, a = p.key, p.args
     local readable = function(n) return (n:gsub("[_>]", " ")) end
     if k == "no_conn" then return "No connection. I can't hear that command. Say cancel, stop, or switch to."
-    elseif k == "unrecognized" then return "Command not recognized. Say next, back, switch to, or cancel."
+    elseif k == "did_you_mean" then return ("Did you mean %s?"):format(readable(a[1]))
+    elseif k == "try_help" then return "Say help for commands."
+    elseif k == "help" then return a[1]
     elseif k == "not_command" then return "Not a command. Kept in your reply."
     elseif k == "which" then return "Which agent?"
     elseif k == "switch_to" then return ("Switch to %s?"):format(readable(a[1]))
@@ -186,6 +188,7 @@ end
 function act.upload_log() voice.send_log() end
 function act.notify(a)
     if a.prompt.key == "ignored" then return voice.log("voice control: ignored %q (no start word)", a.prompt.args[1]) end
+    if a.prompt.key == "unrecognized" then return vim.notify(("zulip voice: heard %q, not a command. Say help for commands."):format(a.prompt.args[1])) end
     local text = words(a.prompt)
     if text ~= "" then vim.notify("zulip voice: " .. text) end
 end
