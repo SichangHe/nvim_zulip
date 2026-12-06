@@ -171,6 +171,7 @@ function M.lib()
             uint32_t vs_state(uint32_t h);
             uint32_t vs_threads(uint32_t h);
             uint32_t vs_redirect(uint32_t h, const uint8_t *p, uint32_t len);
+            uint32_t vs_owns_sounds(void);
         ]])
     end
     local path = vim.env.ZULIP_VOICE_CORE_LIB or current_path()   -- tests and development: a library built from a checkout

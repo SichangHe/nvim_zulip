@@ -17,10 +17,11 @@ local M = {
 }
 
 local lib, h
-local TAG = { config = 0, topics = 1, voice_on = 2, dictating = 3, keyword = 4, onset = 5, partial = 6, final = 7, failed = 8, chunk_started = 9, chunk_ended = 10, message = 11, thread = 12, log_done = 19, tap = 13, timer = 14, sound_done = 15, urgent = 16, segment = 17, threads = 18 }
+local TAG = { config = 0, topics = 1, voice_on = 2, dictating = 3, keyword = 4, onset = 5, partial = 6, final = 7, failed = 8, chunk_started = 9, chunk_ended = 10, message = 11, thread = 12, log_done = 19, cue = 20, waiting = 21, announce = 22, tap = 13, timer = 14, sound_done = 15, urgent = 16, segment = 17, threads = 18 }
 local KW = { ATTENTION = 0, POTATO = 1, TORNADO = 2, TOMATO = 3 }
 local STATE = { session = 1, command = 2, suspended = 4, choice = 8, held = 16, sound = 32 }
-local EARCON = { ready = "ready", command = "command", done = "done", cancel = "cancel", empty = "empty", tick = "tick", pulse_input = "pulseInput", pulse_command = "pulseCommand" }
+local EARCON = { ready = "ready", command = "command", done = "done", cancel = "cancel", empty = "empty", tick = "tick", pulse_input = "pulseInput", pulse_command = "pulseCommand", error = "error", nothing = "nothing",
+    updated = "updated", interrupted = "interrupted", disconnected = "disconnected", limited = "limited", notice = "notice", reload = "reload" }
 local timers, rows_by_name = {}, {}
 local seen_utt, dictating, last_key, was_playing, had_content = 0, false, nil, false, false
 local poll
@@ -137,10 +138,11 @@ end
 function act.pause() if player.run and not player.paused() then player.toggle_pause() end end
 function act.sound(a)
     local done = function() M.step(TAG.sound_done, "", a.id) end
-    if a.earcon then return voice.earcon(EARCON[a.earcon] or "tick", done) end
+    if a.waiting then return voice.play_loading(done) end   -- ends at the core's `stop_sound`
+    if a.earcon then return voice.play_earcon(EARCON[a.earcon] or "tick", done) end
     if a.urgent then   -- an urgent notice, released by the core only in standby while the human is silent: three high beeps, then the topic when voice control is on
         local topic = (a.urgent.topic:gsub("^urgent [>·] ", ""):gsub("[_>]", " "))
-        return voice.earcon("notice", a.urgent.speak and function() voice.say("Urgent message from " .. topic, done) end or done)
+        return voice.play_earcon("notice", a.urgent.speak and function() voice.say("Urgent message from " .. topic, done) end or done)
     end
     local text = a.announce and ("Now on " .. ((a.announce:match("([^>]*)$") or a.announce):gsub("^%s+", ""):gsub("[_>]", " "))) or words(a.say)
     if text == "" then return done() end
@@ -158,7 +160,7 @@ function act.warm(a) -- the core's `Warm`: "Now on X" of the next and previous t
         if message then voice.warm_chunks(message) end
     end
 end
-function act.stop_sound() require("zulip.audio").cancel() end
+function act.stop_sound() require("zulip.audio").cancel() end   -- the sound playing ends and reports its `SoundDone`; what waited was dropped by the core
 function act.capture_from(a) voice.log("voice core: command capture from %d ms (the stream keeps everything said after the command word)", a.ms) end
 --- The reply of the conversation shown now: when the human or a redirect switched agents mid-reply, the old box gets its own text back and a new reply opens in the shown one.
 --- 🧑 "the agent shown always equals the agent a reply is sent to"
@@ -242,7 +244,7 @@ function M.step(tag, text, a, b, c, d)
         local f = vim.split(rec, "\31", { plain = true })
         local kind = f[1]
         local a_ = { id = tonumber(f[2]), text = f[2], ms = tonumber(f[2]) }
-        if kind == "sound" then a_ = { id = tonumber(f[2]), earcon = f[3] == "earcon" and f[4] or nil, say = f[3] == "say" and prompt(f[4]) or nil, announce = f[3] == "announce" and f[4] or nil, urgent = f[3] == "urgent" and { topic = f[4], speak = f[5] == "1" } or nil }
+        if kind == "sound" then a_ = { id = tonumber(f[2]), earcon = f[3] == "earcon" and f[4] or nil, say = f[3] == "say" and prompt(f[4]) or nil, announce = f[3] == "announce" and f[4] or nil, urgent = f[3] == "urgent" and { topic = f[4], speak = f[5] == "1" } or nil, waiting = f[3] == "waiting" or nil }
         elseif kind == "navigate" then a_ = { nav = { dir = tonumber(f[2]), count = tonumber(f[3]), whole = f[4] == "1", unread = f[5] == "1", restart = f[6] == "1", end_ = f[7] == "1" } }
         elseif kind == "notify" then a_ = { prompt = prompt(f[2]) }
         elseif kind == "warm" then a_ = { names = { unpack(f, 2) } }
@@ -310,6 +312,22 @@ function M.urgent(topic)
     if not poll then poll = vim.uv.new_timer(); poll:start(250, 250, vim.schedule_wrap(watch)) end
     M.step(TAG.urgent, topic)
 end
+
+--- 🧑 2026-12-06 "the core owns every sound ... shells only play what the core tells them": a sound the plugin wants (`cue`: a tone by name, `announce`: "Now on X",
+--- `waiting`: the waiting sound while audio loads) is an event of the core, which queues it behind what plays, pauses the reading around it, drops it while the human is in a session
+--- and cuts it for speech or a control word. They return false when the core library is older than that (`vs_owns_sounds`): the caller then plays at once, as before.
+local function owns_sounds()
+    if not lib then
+        local ok, l = pcall(core.lib)
+        if not ok or not pcall(function() return l.vs_owns_sounds end) or l.vs_owns_sounds() ~= 1 then return false end
+        lib = l; h = lib.vs_new(); push_config()
+    elseif not pcall(function() return lib.vs_owns_sounds end) then return false end
+    if not poll then poll = vim.uv.new_timer(); poll:start(250, 250, vim.schedule_wrap(watch)) end
+    return true
+end
+function M.cue(kind) if not owns_sounds() then return false end M.step(TAG.cue, kind) return true end
+function M.announce(name) if not owns_sounds() then return false end M.step(TAG.announce, name) return true end
+function M.waiting(on) if not owns_sounds() then return false end M.step(TAG.waiting, "", on and 1 or 0) return true end
 
 --- An on-device keyword; `seconds` is the audio clock of the word (`kws: WORD t=SECONDS`).
 function M.kws(word, _, seconds)

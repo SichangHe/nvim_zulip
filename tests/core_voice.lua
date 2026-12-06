@@ -66,8 +66,8 @@ check("session closed after the send", hf.reply, nil)
 -- end word -> flush: exactly one end sound, no start sound, no second session (a re-delivered utterance with "attention ... tomato" looped, 2026-12-04)
 do
     local sounds = {}
-    local real_earcon = voice.earcon
-    voice.earcon = function(kind, then_do) sounds[#sounds + 1] = kind; if then_do then then_do() end end
+    local real_earcon = voice.play_earcon
+    voice.play_earcon = function(kind, then_do) sounds[#sounds + 1] = kind; if then_do then then_do() end end
     kws(10, "ATTENTION"); settle()
     local opened = #sounds
     partial(1.5, "Run the unit tests now. Tomato.")
@@ -82,7 +82,7 @@ do
     check("end word: no start sound after it", starts, 0)
     check("end word: no session left open", hf.reply, nil)
     vim.wait(3000, function() return not hf.sound_busy() end, 20)
-    voice.earcon = real_earcon
+    voice.play_earcon = real_earcon
     table.remove(sent)   -- this scenario's own send
 end
 
@@ -179,8 +179,8 @@ do
     vim.wait(8000, function() return not hf.sound_busy() end, 20)
     check("no sound left over from the scenario before", hf.sound_busy(), false)
     local sounds = {}
-    local real_earcon, real_say = voice.earcon, voice.say
-    voice.earcon = function(kind, then_do) sounds[#sounds + 1] = kind; if then_do then then_do() end end
+    local real_earcon, real_say = voice.play_earcon, voice.say
+    voice.play_earcon = function(kind, then_do) sounds[#sounds + 1] = kind; if then_do then then_do() end end
     voice.say = function(text, then_do) sounds[#sounds + 1] = text; if then_do then then_do() end end
     -- mid-speech in standby: words arrive (no transcript yet), the notice arrives, nothing sounds until the speech is over
     partial(0.5, "hello")
@@ -201,7 +201,7 @@ do
     voice.session = nil
     clock = clock + 2000; settle(1800)
     check("urgent notice after the dictation", sounds, { "notice", "Urgent message from paper writeup" })
-    voice.earcon, voice.say = real_earcon, real_say
+    voice.play_earcon, voice.say = real_earcon, real_say
 end
 -- 🧑 2026-12-03 "the new core cuts me off mid-dictation" (second take): voice control off and on again restarts the stream's utterance ids at 1; the core must not treat them as handled
 do

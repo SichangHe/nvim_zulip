@@ -1176,9 +1176,18 @@ end
 
 --- Play a short tone sequence: `ready`, `done` or `error`; the microphone ignores it meanwhile.
 M.EARCON_NOTES = { ready = { 880, 1320 }, done = { 1320, 880 }, cancel = { 1319, 1047, 784 }, command = { 740, 0, 740 }, tick = { 1568 }, empty = { 1100, 0, 1100 },
-    error = { 1400, 1000, 1400, 1000 }, pulseInput = { 220, 0, 330 }, pulseCommand = { 220, 0, 220 }, nothing = { 587, 440 }, reload = { 784, 1047, 0, 1568 }, notice = { 1047, 1319, 1568 } }   -- nothing: the web app's end-of-queue sound
+    error = { 1400, 1000, 1400, 1000 }, pulseInput = { 220, 0, 330 }, pulseCommand = { 220, 0, 220 }, nothing = { 587, 440 }, reload = { 784, 1047, 0, 1568 }, notice = { 1047, 1319, 1568 },
+    updated = { 988, 740, 988 }, interrupted = { 1000, 850, 720, 620 }, disconnected = { 880, 440, 220 }, limited = { 1568, 0, 1568, 0, 1568 } }   -- nothing: the web app's end-of-queue sound
 
+--- 🧑 2026-12-06 "the core owns every sound": a sound asked for here is an event of the core's one queue, which says when it plays (`handsfree.act.sound` then calls `play_earcon`).
+--- With a core library from before that (no `vs_owns_sounds`) it plays at once, as it used to.
 function M.earcon(kind, then_do)
+    if require("zulip.handsfree").cue(kind) then return end
+    return M.play_earcon(kind, then_do)
+end
+
+--- Plays the tone `kind` now (the core said so), then calls `then_do`.
+function M.play_earcon(kind, then_do)
     -- the web app's sounds (recorder.mjs EARCON_NOTES, 0.14 s per note, 0 = a rest), so both clients sound the same
     local notes = M.EARCON_NOTES[kind] or M.EARCON_NOTES.error
     local pcm, rate, note_s = {}, 16000, 0.14
@@ -1188,12 +1197,8 @@ function M.earcon(kind, then_do)
             pcm[#pcm + 1] = le(math.floor(hz > 0 and 15000 * edge * math.sin(2 * math.pi * hz * i / rate) or 0) % 65536, 2)
         end
     end
-    if kind == "cancel" then
-        require("zulip.audio").cancel()   -- 🧑 a cancel drains the sounds and prompts waiting
-    end
     local ms = #notes * note_s * 1000
-    -- 🧑 2026-12-01 sounds wait their turn in the audio actor (the voice core), pausing the reading, instead of playing over it
-    require("zulip.audio").enqueue({ holds = true, max_ms = ms + 3000, dropped = then_do }, function(done)
+    require("zulip.audio").play({ max_ms = ms + 3000 }, function(done)
         M.mute_until_ms = vim.uv.now() + ms + 350   -- + the player's start-up delay; kept short so a command spoken right after the beep is not zeroed
         local proc = spawn(config.voice.play_cmd, { stdin = wav(table.concat(pcm)), text = false }, function()
             done()
@@ -1207,6 +1212,13 @@ end
 --- so it never overlaps speech and does not pause the reading. Returns `stop()`, which silences it at once (or keeps it from ever starting, if still queued).
 local ringback
 function M.loading_sound()
+    local hf = require("zulip.handsfree")
+    if hf.waiting(true) then return function() hf.waiting(false) end end
+    return M.play_loading()
+end
+
+--- Plays the ringback now, looping until `stop()` (the core said so, or it has no waiting sound). `then_do`: it ended.
+function M.play_loading(then_do)
     if not ringback then
         local pcm = {}
         for i = 0, 6 * 16000 - 1 do
@@ -1217,9 +1229,9 @@ function M.loading_sound()
         ringback = wav(table.concat(pcm))
     end
     local state = { stopped = false }
-    require("zulip.audio").enqueue({ holds = false, max_ms = 40000 }, function(done)
+    require("zulip.audio").play({ max_ms = 600000 }, function(done)
         local function cycle()
-            if state.stopped then return done() end
+            if state.stopped then done(); if then_do then then_do() end return end
             M.mute_until_ms = vim.uv.now() + 2350
             state.proc = spawn(config.voice.play_cmd, { stdin = ringback, text = false }, cycle)
         end
@@ -1261,12 +1273,7 @@ function M.say(text, then_do)
                     fetch_err and ("fetch failed: " .. tostring(fetch_err)) or not bundle.bytes and "no audio bytes" or "its 4 s wait had ended (the command already ran)")
                 return finish()
             end
-            require("zulip.audio").enqueue({ holds = true, max_ms = (bundle.durationMs or 1500) + 3000, dropped = function() log("say %q: dropped by the audio actor before it played", text); finish() end }, function(play_done)
-                if done then
-                    log("say %q: not played, its wait ended while it queued in the audio actor", text)
-                    play_done()
-                    return function() end
-                end
+            require("zulip.audio").play({ max_ms = (bundle.durationMs or 1500) + 3000 }, function(play_done)
                 log("say %q: playing (%d ms after asked)", text, vim.uv.now() - asked)
                 M.mute_until_ms = vim.uv.now() + (bundle.durationMs or 1500) + 350
                 local proc = spawn(config.voice.play_cmd, { stdin = bundle.bytes, text = false }, function()

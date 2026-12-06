@@ -14,6 +14,6 @@ jobs:
       - name: tests
         # run.lua ("conversations", "saved settings load") and stream.lua ("dip handled", "text kept") have known failures, tracked separately
         run: |
-          for t in tests/core_voice.lua tests/warm_order.lua tests/threads_order.lua tests/fixes_reading.lua tests/voice.lua tests/switching.lua tests/events.lua tests/local_tts.lua tests/update.lua tests/reload.lua tests/switch_speed.lua tests/cache_events.lua tests/core_hash.lua tests/send_fast.lua tests/reply_target.lua tests/restart_layout.lua tests/send_once.lua tests/amh_replace.lua tests/sidebar_view.lua tests/notify_lid.lua tests/position_after.lua; do
+          for t in tests/core_voice.lua tests/warm_order.lua tests/threads_order.lua tests/fixes_reading.lua tests/voice.lua tests/switching.lua tests/events.lua tests/local_tts.lua tests/update.lua tests/reload.lua tests/switch_speed.lua tests/cache_events.lua tests/core_hash.lua tests/send_fast.lua tests/reply_target.lua tests/restart_layout.lua tests/send_once.lua tests/amh_replace.lua tests/sidebar_view.lua tests/notify_lid.lua tests/position_after.lua tests/one_sound.lua tests/loading_sound.lua; do
             echo "== $t"; nvim --headless -u NONE -l "$t"
           done

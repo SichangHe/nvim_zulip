@@ -9,7 +9,7 @@ config.voice.autoplay = true
 require("zulip.sidebar").start_events = function() end
 vim.notify = function() end
 api.account = { user_id = 1, site = "https://x.y" }
-voice.earcon = function() end
+voice.earcon, voice.play_earcon = function() end, function() end
 local N = tonumber(vim.env.RENDER_N) or config.n_shown
 local body = {}
 for i = 1, 30 do

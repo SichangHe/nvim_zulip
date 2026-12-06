@@ -7,7 +7,7 @@ local api, conv, voice, player, hf = require("zulip.api"), require("zulip.conver
 config.voice.autoplay = false
 require("zulip.sidebar").start_events = function() end
 vim.notify = function() end
-voice.earcon = function() end
+voice.earcon, voice.play_earcon = function() end, function() end
 player.read = function() end
 api.account = { user_id = 1, site = "https://x.y" }
 api.request = function(method, path, _, cb)

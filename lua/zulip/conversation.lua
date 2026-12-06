@@ -370,7 +370,8 @@ function M.decide_playback(buf, conversation, unread_others)
     if #unread_others == 0 and M.announce[conversation.key] and M.resume_on_load[conversation.key] and require("zulip.handsfree").on and M.current and M.current.key == conversation.key
         and not voice.session and not require("zulip.handsfree").reply then
         announced = true
-        voice.say("Now on " .. (conversation.topic or conversation.name))
+        local name = conversation.topic or conversation.name
+        if not require("zulip.handsfree").announce(name) then voice.say("Now on " .. name) end
     end
     if #unread_others == 0 and M.resume_on_load[conversation.key] and config.voice.autoplay and M.current and M.current.key == conversation.key
         and not voice.session and not require("zulip.handsfree").reply then
