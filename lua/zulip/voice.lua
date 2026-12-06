@@ -1292,6 +1292,25 @@ function M.warm_say(texts)
     end
 end
 
+M.warmed = {} -- message id -> bundle of its first chunks, made ahead by `warm_chunks`
+M.WARM_CHUNKS, M.WARM_KEEP = 2, 6
+
+--- Makes the first chunks of `message` ahead (local speech or the service, behind everything asked for), kept in memory for the player.
+function M.warm_chunks(message)
+    if M.warmed[message.id] ~= nil then return end
+    M.warmed[message.id] = false
+    local chunks, block_of = M.play_chunks(M.blocks(message.content))
+    if #chunks == 0 then return end
+    M.tts(M.with_paragraph_ends(chunks, block_of, 0, M.WARM_CHUNKS), 0, function(err, bundle)
+        if err or not bundle or not bundle.bytes then M.warmed[message.id] = nil; return end
+        M.warmed[message.id] = bundle
+        M.warmed_order = M.warmed_order or {}
+        table.insert(M.warmed_order, message.id)
+        while #M.warmed_order > M.WARM_KEEP do M.warmed[table.remove(M.warmed_order, 1)] = nil end
+        log("warm: first %d chunk(s) of message %s made ahead", #bundle.texts, tostring(message.id))
+    end)
+end
+
 --- Start the hands-free listener: `on_text(text)` gets each transcribed piece; `on_done(err)` once it is recording or failed.
 function M.listen(on_text, on_done, on_kws)
     if M.listener or M.resolving then

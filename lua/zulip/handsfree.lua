@@ -148,6 +148,15 @@ function act.sound(a)
 end
 function act.warm(a) -- the core's `Warm`: "Now on X" of the next and previous thread, made ahead
     voice.warm_say(vim.tbl_map(function(n) return "Now on " .. ((n:match("([^>]*)$") or n):gsub("^%s+", ""):gsub("[_>]", " ")) end, a.names))
+    -- and the first chunks of each one's first unread message (from the conversation's cache: no fetch), through local wtts, one at a time behind everything asked for
+    local conv, api = require("zulip.conversation"), require("zulip.api")
+    for _, name in ipairs(a.names) do
+        local row = rows_by_name[name]
+        local shown = row and conv.bufs[row.key] and conv.shown[conv.bufs[row.key]]
+        local mine = api.account and api.account.user_id
+        local message = shown and vim.iter(shown.messages):find(function(m) return shown.unread[m.id] and m.sender_id ~= mine end)
+        if message then voice.warm_chunks(message) end
+    end
 end
 function act.stop_sound() require("zulip.audio").cancel() end
 function act.capture_from(a) voice.log("voice core: command capture from %d ms (the stream keeps everything said after the command word)", a.ms) end
@@ -167,10 +176,14 @@ function act.switch_back()
     local previous = require("zulip.conversation").previous
     if previous then switch_row(previous) else voice.earcon("error"); vim.notify("zulip voice: no previous conversation") end
 end
-function act.switch_next()
+function act.switch_next(a)
     local current = require("zulip.conversation").current
     -- 🧑 "It should switch to the top of the list ... not the one after the agent on the list ... the next highest priority thing"
-    local row = vim.iter(require("zulip.sidebar").rows):find(function(r) return not (current and r.key == current.key) end)
+    -- The core says where (the top of the list it was given that is not this thread); a core that names none (older) leaves it to the same rule here.
+    -- (before its first thread change the core does not know the current thread: a name that is the current one is no answer)
+    local row = a and a.text and a.text ~= "" and rows_by_name[a.text]
+    if row and current and row.key == current.key then row = nil end
+    row = row or vim.iter(require("zulip.sidebar").rows):find(function(r) return not (current and r.key == current.key) end)
     if row then switch_row(row) else voice.earcon("error"); vim.notify("zulip voice: no other conversation") end
 end
 function act.navigate(a)
@@ -256,7 +269,7 @@ local function watch()
     end
     local cur = require("zulip.conversation").current
     if cur and cur.key ~= last_key then
-        if last_key then M.step(TAG.thread, cur.name or "", (cur.n_unread or 0) > 0 and 1 or 0) end
+        if last_key then M.step(TAG.topics, topic_lines()); M.step(TAG.thread, cur.name or "", (cur.n_unread or 0) > 0 and 1 or 0) end
         last_key = cur.key
     end
 end

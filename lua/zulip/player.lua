@@ -431,6 +431,14 @@ local function get_bundle(item, idx, on_done, now)
     end
     -- with local speech, the service's pre-rendered audio is skipped: downloading it is the latency local speech avoids
     local bundle = (not require("zulip.local_tts").enabled() and voice.bundle_for(item.message.id, idx)) or vim.iter(item.local_bundles):find(has)
+    if not bundle then   -- made ahead by the core's Warm (the texts must still be the chunks)
+        local warmed = voice.warmed[item.message.id]
+        if warmed and idx >= warmed.firstIdx and idx < warmed.firstIdx + #warmed.texts then
+            local same = true
+            for i, text in ipairs(warmed.texts) do same = same and text == voice.with_paragraph_ends(item.chunks, item.block_of, warmed.firstIdx + i - 1, 1)[1] end
+            if same then table.insert(item.local_bundles, warmed); bundle = warmed end
+        end
+    end
     if bundle then
         return voice.fetch(bundle, function(err)
             on_done(err, bundle)
