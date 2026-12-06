@@ -161,6 +161,7 @@ do
     clock = clock + 2000; settle(1500)
     check("urgent notice after the speech: beeps, then the topic", { sounds[#sounds - 1], sounds[#sounds] }, { "notice", "Urgent message from terminal viz" })
     -- mid-dictation: held until the dictation ends
+    clock = clock + 31000   -- the core allows one urgent notice per 30 s
     sounds = {}
     voice.session = {}
     settle(500)
