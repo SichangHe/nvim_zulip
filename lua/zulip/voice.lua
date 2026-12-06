@@ -1294,8 +1294,6 @@ function M.listen(on_text, on_done, on_kws)
     end)
 end
 
---- A partial that no longer changes for this long counts as the end of an utterance even when no further partial arrives.
-local STALL_MS = 4000
 M.STREAM_DEAD_MS = 10000
 
 --- The hands-free listener on `wstt record`: `on_text(utterance, id, quiet)` gets the words said since the last quiet each
@@ -1309,14 +1307,11 @@ function M.listen_stream(on_text, on_done, on_kws)
     _G.__zulip_stream = nil
     if adopted and not (adopted.pid and vim.uv.kill(adopted.pid, 0) == 0) then adopted = nil end
     local tr = adopted and stream.adopt(adopted.tracker, vim.uv.now()) or stream.tracker(vim.uv.now())
+    local function feed(tag, text, a)
+        for _, u in ipairs(stream.step(tr, tag, text, a, vim.uv.now())) do on_text(u.text, u.id, u.quiet) end
+    end
     require("zulip.handsfree").done_id = nil   -- ids start again at 1
     local listener = { tracker = tr, started_ms = vim.uv.now(), timer = vim.uv.new_timer() }
-    local function ended()
-        local now = vim.uv.now()
-        local utt, id = stream.close(tr, now)
-        log("stream: utterance %d ended: %q", id, utt)
-        on_text(utt, id, true)
-    end
     -- 🧑 2026-12-04 "voice control is dead, not one partial for 64 s": a stream that gives no output at all (not even its silence statistics) for STREAM_DEAD_MS
     -- is logged and restarted once.
     listener.last_output_ms = vim.uv.now()
@@ -1331,29 +1326,18 @@ function M.listen_stream(on_text, on_done, on_kws)
             listener.recorder:kill(15)
             return
         end
-        if stream.is_quiet(tr, vim.uv.now(), STALL_MS) and not listener.stopped then
-            ended()
-        end
+        if not listener.stopped then feed("tick", "") end
     end
     -- A reply that ended (sent or discarded) ends the utterance: what the take says next, the rest of the same breath ("tomato,
     -- potato, switch next"), is a new utterance, not part of one `handsfree` has finished with.
     local function split_done()
-        if tr.utt ~= "" and require("zulip.handsfree").done_id == tr.id then
-            local utt, id = stream.close(tr, vim.uv.now())
-            log("stream: utterance %d is done, the next words start utterance %d (it said %q)", id, tr.id, utt)
-        end
+        local id = require("zulip.handsfree").done_id
+        if id then feed("done", "", id) end
     end
     local function partial(text)
         split_done()
-        local utt, id, changed = stream.feed(tr, text, vim.uv.now())
-        log("stream: partial %q -> utterance %d %q%s", text:sub(-200), id, utt, changed and "" or " (same)")
-        if changed and utt ~= "" then
-            on_text(utt, id, false)
-        end
+        feed("partial", text)
         split_done()
-        if stream.is_quiet(tr, vim.uv.now(), STALL_MS) then
-            ended()
-        end
     end
     listener.timer:start(250, 250, vim.schedule_wrap(tick))
     listener.partial, listener.tick = partial, tick   -- the tests feed these directly
@@ -1367,7 +1351,7 @@ function M.listen_stream(on_text, on_done, on_kws)
         end or nil,
         on_partial = partial,
         on_segment = function(index, text, seconds)
-            stream.commit(tr, index, text)
+            feed("commit", text, index)
             if config.voice.kws ~= false then require("zulip.handsfree").segment(text, seconds) end   -- the core cuts the reply at the end word by these times
         end,
         on_output = function() listener.last_output_ms = vim.uv.now() end,
@@ -1410,7 +1394,7 @@ function M.quiet_ms()
         return math.huge
     end
     if l.tracker then
-        return require("zulip.stream").quiet_ms(l.tracker, vim.uv.now(), STALL_MS)
+        return require("zulip.stream").quiet_ms(l.tracker, vim.uv.now())
     end
     if #l.piece > 0 and l.silent_ms < 300 then
         return 0
@@ -1422,7 +1406,7 @@ end
 function M.busy()
     local l = M.listener
     if l and l.tracker then
-        return l.tracker.utt ~= "" and not require("zulip.stream").is_quiet(l.tracker, vim.uv.now(), STALL_MS)
+        return require("zulip.stream").busy(l.tracker, vim.uv.now())
     end
     return l ~= nil and (#l.piece > 0 or l.n_sent > l.n_done)
 end

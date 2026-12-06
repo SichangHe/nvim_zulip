@@ -58,7 +58,7 @@ local function fresh(base)
     hf.ctx = { compose = function() return buf end, step = function(kind, dir) steps[#steps + 1] = { kind, dir } end }
     return buf
 end
-local tr = { id = 1 }
+local tr = require("zulip.stream").tracker(0)   -- a handle of the core's tracker; the first utterance is 1
 -- the same keyword is not heard twice within 1.5 s: tests that repeat one wait it out
 local function later() vim.wait(1600) end
 

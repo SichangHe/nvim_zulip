@@ -29,22 +29,19 @@ do
     check("parser: errors", parse("\naudio overrun: inference could not keep up; stopping\n")[1].kind, "error")
 end
 
--- what is new in the take
-do
-    local base = stream.tracker().base
-    check("first words", stream.utterance(base, "Attention. Hello"), "Attention. Hello")
-    local tr = stream.tracker(0)
-    stream.feed(tr, "Potato.", 0)
-    stream.feed(tr, "Potato.", 100)
-    check("quiet after a repeat", stream.is_quiet(tr, 100, 4000), true)
-    check("the utterance", { stream.close(tr, 100) }, { "Potato.", 1 })
-    check("new speech after the base", stream.utterance(tr.base, "Potato. Attention hello"), "Attention hello")
-    check("a finished segment worded slightly differently is not new", stream.utterance(tr.base, "Potato! Attention hello"), "Attention hello")
-    local b = { { raw = "A", norm = "a" }, { raw = "tomato", norm = "tomato" } }
-    check("a revised last word is not new", stream.utterance(b, "A tomatoes"), "")
-    check("a segment briefly missing from the partial, then back", { stream.utterance(b, "A"), stream.utterance(b, "A tomato see you") }, { "", "see you" })
-    check("nothing before the base counts", stream.utterance(b, "something else entirely"), "something else entirely")
-    check("quiet_ms while talking", stream.quiet_ms({ utt = "x", same = 0, changed_ms = 0 }, 1000, 4000), 0)
+do -- the parser reads `seg:` lines, and still reads partials and keywords around them
+    local parse = stream.parser()
+    local items = parse("recording; press Control-C to finish\n\r\27[2Khello wor\nseg: 3 12.500 hello world\n\r\27[2Kmore\nkws: TOMATO t=1.000\n")
+    local kinds = {}
+    for _, it in ipairs(items) do kinds[#kinds + 1] = it.kind end
+    check("parser: seg line", kinds, { "ready", "partial", "seg", "partial", "kws" })
+    check("parser: seg fields", items[3], { kind = "seg", index = 3, seconds = 12.5, text = "hello world" })
+end
+
+do -- a tracker table of the code before the core had one is adopted: its take counts as consumed, ids go on
+    local tr = stream.adopt({ text = "Please do this. Tornado. Tomato.", id = 206 }, 0)
+    check("takeover: the old take is not delivered again", stream.step(tr, "partial", "Please do this. Tornado. Tomato.", 0, 1000), {})
+    check("takeover: only the new words", stream.step(tr, "partial", "Please do this. Tornado. Tomato. Attention. New words.", 0, 2500), { { id = 206, quiet = false, text = "Attention. New words." } })
 end
 
 -- a compose buffer that records what is sent

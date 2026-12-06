@@ -919,7 +919,7 @@ end
 
 --- What `wstt record` heard on the microphone, before its transcript: `word` is `ATTENTION` (start), `POTATO` (command), `TOMATO`
 --- (end) or `TORNADO` (cancel), each acting only when it is the configured word. The partials keep running and confirm or correct:
---- see `M.stream`. `tr` is the listener's tracker.
+--- see `M.stream`. `tr` is the listener's tracker (a handle of the core).
 local kws_at = {}
 function M.kws(word, tr)
     local now = vim.uv.now()
@@ -943,7 +943,7 @@ function M.kws(word, tr)
             reply.done, reply.live = "", ""
         end
     elseif word == "TORNADO" and is("cancel") then
-        M.done_id = tr.id
+        M.done_id = require("zulip.stream").id(tr)
         if reply then
             cancel_reply(reply)
         elseif choosing then

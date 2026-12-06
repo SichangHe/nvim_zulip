@@ -77,15 +77,6 @@ do -- command mode stays open while the command is being spoken and transcribed
     hf.command_until = nil
 end
 
-do -- a command word said again is new speech although the take has an older one
-    local tr = stream.tracker(0)
-    stream.feed(tr, "hold the paper. Potato. Previous message. Back message. Paper needs you.", 0)
-    stream.close(tr, 0)
-    check("repeat of an old word is new", stream.utterance(tr.base, "hold the paper. Potato. Potato."), "Potato.")
-    check("the old word alone is not new", stream.utterance(tr.base, "hold the paper. Potato."), "")
-    check("a lone old word far from the end is not an anchor", stream.utterance(tr.base, "Potato."), "Potato.")
-end
-
 if not require("zulip.audio").available() then
     print("SKIP audio actor: the voice core library loaded has no au_* functions (release voice-core-abi1 predates them)")
 else -- 🧑 2026-12-01 sounds play one at a time (audio actor in the voice core): a second waits for the first, and pauses the reading meanwhile

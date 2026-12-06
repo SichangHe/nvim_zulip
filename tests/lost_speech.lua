@@ -85,12 +85,6 @@ local later = ". We have any bugs, we fix it for the old branch, but also port i
 partial(0, later)
 local expect = "Just do them all. We don't need them deployed. Right now, so. We have any bugs, we fix it for the old branch, but also port it to the new core if it still applies. Since this is somewhat a rewrite, try to do it clean. Tomato. Switch next. Switch next."
 check("a minute of new speech in one partial is not dropped (the reply keeps both stretches)", hf.reply and hf.reply.text, expect)
--- the same without a reply: the utterance is all of the new speech (log 21:21:38: it was mapped to "")
-local stream = require("zulip.stream")
-local base = stream.tracker().base
-for w in (WIN .. "tomato, potato. Switch next."):gmatch("%S+") do base[#base + 1] = { raw = w, norm = w:lower():gsub("[^%w]+", "") } end
-check("stream.utterance: a repeated command phrase at the end of the base is not an anchor", stream.utterance(base, later), (vim.trim(later):gsub("^%. ", "")))
-check("stream.utterance: a real continuation still anchors", stream.utterance(base, WIN .. "tomato, potato. Switch next. and more words"), "and more words")
 -- a start word said in command mode followed by no command is a reply
 hf.reply, hf.command_until = nil, nil
 hf.heard("Potato.")
