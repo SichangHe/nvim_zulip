@@ -200,14 +200,25 @@ end
 
 function M._blocks(content)
     local blocks, from, last, in_code, parts = {}, nil, 0, false, {}
+    local quoted = false -- the current line is inside a block quote; its `>` markers are stripped before parsing
     local function flush()
         if from and table.concat(parts, " "):match("%w") then
-            blocks[#blocks + 1] = { speech = speech_text(table.concat(parts, " ")), first = from, last = last }
+            local speech = speech_text(table.concat(parts, " "))
+            blocks[#blocks + 1] = { speech = quoted and ("quote: " .. speech .. " unquote") or speech, first = from, last = last }
         end
         from, parts = nil, {}
     end
     local footer = false
     for n, line in ipairs(vim.split(content, "\n")) do
+        local rest, is_quoted = line:match("^%s*>(.*)$"), false
+        while rest do
+            line, is_quoted = rest:gsub("^ ", ""), true
+            rest = line:match("^%s*>(.*)$")
+        end
+        if is_quoted ~= quoted and not in_code then
+            flush()
+        end
+        quoted = is_quoted
         if footer and vim.trim(line) ~= "" and not line:match("^%s*[-*]%s+") and not M.is_footer_heading(line) then
             footer = false
         end
