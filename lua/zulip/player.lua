@@ -61,6 +61,14 @@ end
 
 --- Silence played before each start of speech, so the audio device's start-up never clips or fades in the first word.
 M.LEAD_IN_MS = 150
+--- 🧑 2026-12-06 "playback start fades in, so the first word is inaudible": an output device that was idle (a speaker or headset that slept) takes longer than `LEAD_IN_MS` to wake and ramps up
+--- after it. When no audio of ours played in the last `WARM_MS`, the silence is `WAKE_LEAD_IN_MS` long (the human heard no gap before the first word on a device that was awake).
+M.WAKE_LEAD_IN_MS, M.WARM_MS = 600, 5000
+M.audio_end_ms = nil
+--- The silence to play before this start of speech.
+function M.lead_in_ms()
+    return M.audio_end_ms and vim.uv.now() - M.audio_end_ms < M.WARM_MS and M.LEAD_IN_MS or M.WAKE_LEAD_IN_MS
+end
 
 --- Loading audio for longer than this plays the loading sound at once; a quicker load stays silent.
 M.LOADING_SOUND_AFTER_MS = 150
@@ -567,12 +575,13 @@ local function start_process(run, gen)
     -- a WAV read from a pipe with `-ss` stops early (ffmpeg plays ~0.4-0.9 s of it, then exits 0: the wtts "plays nothing" bug, 2026-11-28),
     -- so a WAV bundle (local speech) is cut here instead and played without `-ss`
     local wav = bytes:sub(1, 4) == "RIFF" and require("zulip.local_tts").parse_wav(bytes)
+    local lead_ms = M.lead_in_ms()
     local cmd = { config.voice.play_cmd[1] }
     if wav then
         local align = #wav.fmt >= 14 and (wav.fmt:byte(13) + 256 * wav.fmt:byte(14)) or 2
         local skip = math.floor(offset_ms / 1000 * wav.bytes_per_s / align) * align
         -- the lead-in absorbs the output device's start-up (it can swallow or ramp up the first ~100 ms): silence plays first, the first word starts at full level
-        local lead = wav.fmt:byte(15) == 16 and math.floor(M.LEAD_IN_MS * speed / 1000 * wav.bytes_per_s / align) * align or 0
+        local lead = wav.fmt:byte(15) == 16 and math.floor(lead_ms * speed / 1000 * wav.bytes_per_s / align) * align or 0
         bytes = require("zulip.local_tts").join_wavs({ { fmt = wav.fmt, data = ("\0"):rep(lead) .. wav.data:sub(skip + 1), bytes_per_s = wav.bytes_per_s } })
     else
         vim.list_extend(cmd, { "-ss", ("%.3f"):format(offset_ms / 1000) })
@@ -580,9 +589,9 @@ local function start_process(run, gen)
     if speed ~= 1 then
         -- `atempo` takes 0.5 to 2.0, so faster speeds chain two.
         local filter = speed > 2 and ("atempo=2.0,atempo=%.3f"):format(speed / 2) or ("atempo=%.3f"):format(speed)
-        vim.list_extend(cmd, { "-af", filter .. (wav and "" or (",adelay=%d:all=1"):format(M.LEAD_IN_MS)) })
+        vim.list_extend(cmd, { "-af", filter .. (wav and "" or (",adelay=%d:all=1"):format(lead_ms)) })
     elseif not wav then
-        vim.list_extend(cmd, { "-af", ("adelay=%d:all=1"):format(M.LEAD_IN_MS) })
+        vim.list_extend(cmd, { "-af", ("adelay=%d:all=1"):format(lead_ms) })
     end
     vim.list_extend(cmd, vim.list_slice(config.voice.play_cmd, 2))
     log("player: start %s at chunk %d (+%d ms), %d bytes, %d chunk(s)", cmd[1], run.idx, offset_ms, #bytes, #bundle.texts)
@@ -608,6 +617,7 @@ local function start_process(run, gen)
     run.proc = voice.spawn(cmd, spawn_opts, function(result)
         result.stderr = result.stderr or errs
         M.procs[proc_key] = nil
+        M.audio_end_ms = vim.uv.now()
         log("player: exit code %d after %d ms%s", result.code, vim.uv.now() - started_ms, (M.run ~= run or run.gen ~= epoch) and " (superseded)" or "")
         if M.run ~= run or run.gen ~= epoch then
             return
@@ -633,7 +643,7 @@ local function start_process(run, gen)
     end)
     trace.mark("spawned", "player spawned", cmd[1])
     M.procs[proc_key] = run.proc
-    run.play = { item = item, bundle = bundle, offset_ms = offset_ms, started_ms = started_ms + M.LEAD_IN_MS, speed = speed }
+    run.play = { item = item, bundle = bundle, offset_ms = offset_ms, started_ms = started_ms + lead_ms, speed = speed }
     local next_idx = bundle.firstIdx + #bundle.texts
     if next_idx < item.n then
         get_bundle(item, next_idx, function() end)

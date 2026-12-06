@@ -36,8 +36,9 @@ check("the release starts it", vim.wait(8000, function() return player.run and p
 check("playing", vim.wait(5000, function() return vim.fn.getfsize(out) > 44 end, 20), true)
 local f = io.open(out, "rb"); local bytes = f:read("*a"); f:close()
 local wav = require("zulip.local_tts").parse_wav(bytes)
-local lead_bytes = math.floor(player.LEAD_IN_MS / 1000 * wav.bytes_per_s)
+local lead_bytes = math.floor(player.WAKE_LEAD_IN_MS / 1000 * wav.bytes_per_s)   -- nothing played before: the device may have slept
 check("starts with at least the lead-in of silence", wav.data:sub(1, lead_bytes - 4) == ("\0"):rep(lead_bytes - 4), true)
 check("lead-in is at least 100 ms", player.LEAD_IN_MS >= 100, true)
+check("a start after a long silence has the longer lead-in, one right after audio the short one", { player.lead_in_ms() >= player.WAKE_LEAD_IN_MS, (function() player.audio_end_ms = vim.uv.now(); return player.lead_in_ms() end)() }, { true, player.LEAD_IN_MS })
 player.stop()
 os.exit(failures == 0 and 0 or 1)
