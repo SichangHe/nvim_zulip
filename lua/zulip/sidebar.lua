@@ -34,7 +34,7 @@ local function refresh_muted(on_change)
             M.muted = fresh
             on_change()
         end
-    end)
+    end, nil, "background")
 end
 local retry_timer
 local subs_cache, subs_at = nil, 0
@@ -51,7 +51,7 @@ local function with_subscriptions(on_done)
             subs_cache, subs_at = subs, vim.uv.now()
         end
         on_done(subs)
-    end)
+    end, nil, "background")
 end
 
 local function stop()
@@ -225,7 +225,7 @@ end
 local function refresh_priorities()
     require("zulip.voice").refresh_priorities(function()
         if #M.rows > 0 then
-            M.refresh() -- refetches, so closed topics leave the list (and come back if reopened)
+            M.schedule_refresh() -- refetches (debounced like any other), so closed topics leave the list (and come back if reopened)
         end
     end)
 end
@@ -300,7 +300,7 @@ function M.refresh()
                 M.pending = false
                 M.refresh()
             end
-        end)
+        end, nil, "background")
         end)
     end)
 end

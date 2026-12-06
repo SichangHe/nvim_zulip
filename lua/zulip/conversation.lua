@@ -172,6 +172,47 @@ local function restore_left(buf, key, win)
     end)
 end
 
+--- Mark-read is batched: ids wait `READ_BATCH_MS` after the last one, then go in one background call per thread
+--- (it used to be one call per cursor move or per message read aloud: a scroll through a thread spent the cap).
+M.READ_BATCH_MS = 1500
+local read_queue = {}   -- buf -> { ids = {}, timer }
+local function flush_read(buf)
+    local q = read_queue[buf]
+    read_queue[buf] = nil
+    if not q or #q.ids == 0 then
+        return
+    end
+    if q.timer then q.timer:stop(); q.timer:close() end
+    local ids, began = q.ids, vim.uv.now()
+    api.request("POST", "/messages/flags", { messages = ids, op = "add", flag = "read" }, function(err)
+        voice.log("conversation: marked %d read in %d ms%s", #ids, vim.uv.now() - began, err and (" (failed: " .. err .. ")") or "")
+        if err then
+            local shown = M.shown[buf]
+            for _, id in ipairs(ids) do   -- not marked: the next move over them asks again
+                if shown then shown.unread[id] = true end
+            end
+            fail(err)
+        end
+    end, nil, "background")
+end
+function M.flush_read(buf)
+    if buf then return flush_read(buf) end
+    for b in pairs(vim.deepcopy(read_queue)) do flush_read(b) end
+end
+local function queue_read(buf, ids)
+    if #ids == 0 then
+        return
+    end
+    local q = read_queue[buf]
+    if not q then
+        q = { ids = {}, timer = vim.uv.new_timer() }
+        read_queue[buf] = q
+    end
+    vim.list_extend(q.ids, ids)
+    q.timer:stop()
+    q.timer:start(M.READ_BATCH_MS, 0, vim.schedule_wrap(function() flush_read(buf) end))
+end
+
 -- 🧑 "mark messages as read after cursor go pass it"
 --- Mark read, when `config.mark_read`, each unread message of `buf` whose last row the cursor in `win` has moved below.
 function M.mark_seen(buf, win)
@@ -186,15 +227,7 @@ function M.mark_seen(buf, win)
             seen[#seen + 1] = span.id
         end
     end
-    if #seen > 0 then
-        local began = vim.uv.now()
-        api.request("POST", "/messages/flags", { messages = seen, op = "add", flag = "read" }, function(err)
-            voice.log("conversation: marked %d read in %d ms%s", #seen, vim.uv.now() - began, err and (" (failed: " .. err .. ")") or "")
-            if err then
-                fail(err)
-            end
-        end)
-    end
+    queue_read(buf, seen)
 end
 
 --- Mark read each unread message of `buf` up to `id`, as reading reaches it (forward only).
@@ -210,15 +243,7 @@ local function mark_upto(buf, id)
             seen[#seen + 1] = message.id
         end
     end
-    if #seen > 0 then
-        local began = vim.uv.now()
-        api.request("POST", "/messages/flags", { messages = seen, op = "add", flag = "read" }, function(err)
-            voice.log("conversation: marked %d read in %d ms%s", #seen, vim.uv.now() - began, err and (" (failed: " .. err .. ")") or "")
-            if err then
-                fail(err)
-            end
-        end)
-    end
+    queue_read(buf, seen)
 end
 
 --- Read aloud from chunk `idx` (0-based) of message `id` in `buf` (`conversation`), through the later messages of others.
@@ -510,6 +535,49 @@ local function apply(conversation, buf, messages, entering, quiet)
     return require("zulip.watchdog").track("render " .. conversation.key, apply_untracked, conversation, buf, messages, entering, quiet)
 end
 
+--- What the human waits for shows at once: "loading…" at the end of the buffer (the buffer's own text when it is empty), and the loading sound
+--- when the wait passes `WAIT_SOUND_MS`. `M.stop_waiting(buf)` removes both when the fetch answers.
+M.WAIT_SOUND_MS = 150
+local ns_wait = vim.api.nvim_create_namespace("zulip_loading")
+local waits = {}
+function M.stop_waiting(buf)
+    local w = waits[buf]
+    waits[buf] = nil
+    if not w then return end
+    if w.timer then w.timer:stop(); w.timer:close() end
+    if w.sound then pcall(w.sound) end
+    if valid(buf) then
+        vim.api.nvim_buf_clear_namespace(buf, ns_wait, 0, -1)
+        if w.placeholder and vim.api.nvim_buf_line_count(buf) == 1 and vim.api.nvim_buf_get_lines(buf, 0, -1, false)[1] == "loading…" then
+            vim.bo[buf].modifiable = true
+            vim.api.nvim_buf_set_lines(buf, 0, -1, false, {})
+            vim.bo[buf].modifiable = false
+        end
+    end
+end
+function M.start_waiting(buf)
+    if waits[buf] or not valid(buf) then return end
+    local w = {}
+    waits[buf] = w
+    local n = vim.api.nvim_buf_line_count(buf)
+    if n == 1 and vim.api.nvim_buf_get_lines(buf, 0, -1, false)[1] == "" then
+        w.placeholder = true
+        vim.bo[buf].modifiable = true
+        vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "loading…" })
+        vim.bo[buf].modifiable = false
+    else
+        vim.api.nvim_buf_set_extmark(buf, ns_wait, n - 1, 0, { virt_lines = { { { "loading… (newest messages)", "Comment" } } } })
+    end
+    w.timer = vim.uv.new_timer()
+    w.timer:start(M.WAIT_SOUND_MS, 0, vim.schedule_wrap(function()
+        if waits[buf] == w and not w.sound then
+            local ok, stop = pcall(voice.loading_sound)
+            if ok then w.sound = stop end
+            voice.log("conversation: waiting for the server on %s, loading sound started", buf)
+        end
+    end))
+end
+
 --- Fetch the conversation's newest messages into its buffer and mark where the new messages start.
 --- On the first load each cursor goes to that mark, or to the end when nothing is new;
 --- on a reload each window keeps its view on the same messages.
@@ -533,8 +601,10 @@ function M.load(conversation)
             and { { operator = "channel", operand = conversation.stream_id }, { operator = "topic", operand = conversation.topic } }
         or { { operator = "dm", operand = conversation.user_ids } }
     local params = { narrow = narrow, anchor = "newest", num_before = config.n_shown, num_after = 0, apply_markdown = false }
+    local shown_now = #vim.fn.win_findbuf(buf) > 0   -- what the human looks at is urgent; a hidden buffer's reload is background
     api.request("GET", "/messages", params, function(err, reply)
         loading[buf] = nil
+        M.stop_waiting(buf)
         do
             local took, arrived = vim.uv.now() - began, require("zulip.events").arrived_at
             voice.log("conversation: rendered %s in %d ms%s%s", conversation.key, took,
@@ -562,7 +632,7 @@ function M.load(conversation)
             pending[buf] = nil
             M.load(conversation)
         end
-    end)
+    end, nil, shown_now and true or "background")
 end
 
 --- Take the messages `ids` out of every cached conversation and buffer (views are kept by message, as `apply` does), stopping a reading that is on one of them.
@@ -688,8 +758,9 @@ function M.fetch_newer(conversation)
         loading[buf] = nil
         voice.log("conversation: newer messages of %s in %d ms (%d)", conversation.key, vim.uv.now() - began, err and 0 or #reply.messages)
         if err or not valid(buf) then
-            return M.load(conversation)
+            return M.load(conversation)   -- keeps the indicator until its answer
         end
+        M.stop_waiting(buf)
         -- 🧑 2026-12-03 "sending now duplicates what I send in display": the event of the sent message can land while this fetch is in flight,
         -- so a message already shown is never added twice
         local merged = vim.list_slice(M.shown[buf].messages)
@@ -1340,6 +1411,7 @@ function M.open(conversation)
     if cached and api.account and not M.cache_behind(conversation, cached) then
         return -- events keep the cache current (`on_message`): nothing to fetch
     end
+    M.start_waiting(buf)   -- until the fetch answers (also on failure: the callbacks clear it)
     if cached and api.account then
         return M.fetch_newer(conversation)
     end

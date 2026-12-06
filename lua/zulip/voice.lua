@@ -409,7 +409,7 @@ local function with_relay(on_done, then_do)
                         for _, message in ipairs(back and back.messages or {}) do
                             handle(message)
                         end
-                    end)
+                    end, nil, "background")
                     if waiting[1] then
                         live()
                     end

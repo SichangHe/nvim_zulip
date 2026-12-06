@@ -88,7 +88,38 @@ local rate
 -- 🧑 2026-12-02 "an unread thread shows its new messages only after 20 s": calls waited their turn behind the sidebar's refreshes.
 -- `urgent` (what the human is waiting to see) takes the next slot ahead of every waiting normal call.
 local urgent_waiting = 0
-function M.request(method, path, params, on_done, timeout_seconds, urgent)
+local waiting_n = 0
+local function log(...)
+    local args = { n = select("#", ...), ... }
+    pcall(function() require("zulip.voice").log(unpack(args, 1, args.n)) end)
+end
+
+--- Calls started in the current minute by path (ids folded to `:id`), logged once a minute; `M.counts` is the live tally.
+-- 2026-12-05 two logs showed sends queued 43 s, polls 59 s, all returning together with no 429: the calls waited on this cap, unlogged.
+M.counts = { by_path = {}, total = 0, waited = 0 }
+local count_timer
+local function count(method, path, priority)
+    local c = M.counts
+    local key = method .. " " .. path:gsub("%d+", ":id") .. (priority == "background" and " (bg)" or "")
+    c.by_path[key] = (c.by_path[key] or 0) + 1
+    c.total = c.total + 1
+    if not count_timer and not M.no_count_log then
+        count_timer = vim.uv.new_timer()
+        count_timer:start(60000, 60000, vim.schedule_wrap(function()
+            local parts = {}
+            for k, n in pairs(M.counts.by_path) do parts[#parts + 1] = ("%s=%d"):format(k, n) end
+            table.sort(parts)
+            log("api: %d calls in the last minute (cap %d), %d waited: %s", M.counts.total, CALLS_PER_MIN, M.counts.waited, table.concat(parts, " "))
+            M.counts = { by_path = {}, total = 0, waited = 0 }
+        end))
+    end
+end
+
+--- `priority`: `true` (urgent: what the human is waiting to see; takes the next slot ahead of every waiting call), `"background"`
+--- (prefetch, sidebar refresh, mark-read: may use only the lower half of the cap, so half of it is always free for the rest), or nil (normal).
+function M.request(method, path, params, on_done, timeout_seconds, priority)
+    local urgent = priority == true
+    local low = priority == "background" and 1 or 0
     local core = require("zulip.core")
     local loaded, lib = pcall(core.lib)
     if not loaded then -- errors are returned, never thrown
@@ -96,25 +127,48 @@ function M.request(method, path, params, on_done, timeout_seconds, urgent)
         return { kill = function() end }
     end
     rate = rate or lib.rate_new(CALLS_PER_MIN, CALLS_PER_MIN / 2, 60000)
-    local job = {}
+    local job = { queued_at = vim.uv.now() }
+    local function leave_queue()
+        if job.queued then
+            job.queued = nil
+            waiting_n = waiting_n - 1
+        end
+        if job.counted then
+            job.counted = nil
+            urgent_waiting = urgent_waiting - 1
+        end
+    end
     local function go()
         if job.killed then
             return on_done("cancelled")
         end
+        local retry_at
         if not urgent and urgent_waiting > 0 then
-            return vim.defer_fn(go, 20)
+            retry_at = core.now() + 20
+        else
+            retry_at = lib.rate_take(rate, core.now(), low)
+            if retry_at ~= retry_at then retry_at = nil end -- NaN: granted
         end
-        local retry_at = lib.rate_take(rate, core.now(), 0)
-        if retry_at == retry_at then -- not NaN: refused until then
+        if retry_at then
+            if not job.queued then
+                job.queued = true
+                waiting_n = waiting_n + 1
+            end
             if urgent and not job.counted then
                 job.counted = true
                 urgent_waiting = urgent_waiting + 1
             end
             return vim.defer_fn(go, math.max(10, retry_at - core.now()))
         end
-        if job.counted then
-            job.counted = nil
-            urgent_waiting = urgent_waiting - 1
+        local waited = vim.uv.now() - job.queued_at
+        local depth = waiting_n - (job.queued and 1 or 0)
+        leave_queue()
+        count(method, path, priority)
+        job.waited_ms = waited
+        if waited > 50 then
+            M.counts.waited = M.counts.waited + 1
+            log("api: %s %s waited %d ms for the call cap (%s, %d others waiting)", method, path, waited,
+                urgent and "urgent" or low == 1 and "background" or "normal", depth)
         end
         job.started_at = vim.uv.now()
         job.proc = request(M.account, method, path, params, function(err, reply, offline, code)
@@ -126,10 +180,7 @@ function M.request(method, path, params, on_done, timeout_seconds, urgent)
     end
     function job.kill(_, signal)
         job.killed = true
-        if job.counted then
-            job.counted = nil
-            urgent_waiting = urgent_waiting - 1
-        end
+        leave_queue()
         if job.proc then
             job.proc:kill(signal)
         end
