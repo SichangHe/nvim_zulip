@@ -18,6 +18,26 @@ end
 --- The desktop notification and the message now; the notice's sound (beeps and the spoken topic) is the voice core's: it releases it only in standby while the
 --- human is neither speaking nor dictating, between the reading's chunks (🧑 2026-12-02 "the urgent notice plays over my own speech").
 function M.show(title, body, topic)
+    -- 🧑 2026-12-06 "it's beeping a lot even when the lid is closed ... only display notifications when the lid is open": a closed lid means nobody is at the laptop
+    M.lid_closed(function(closed)
+        if closed then
+            return require("zulip.voice").log("urgent notice skipped: the lid is closed (%s)", topic or title)
+        end
+        M.show_now(title, body, topic)
+    end)
+end
+
+--- `on_done(closed)`: whether the laptop's lid is closed (macOS `AppleClamshellState`); false elsewhere or when it cannot be told.
+function M.lid_closed(on_done)
+    if vim.fn.has("mac") == 0 then
+        return on_done(false)
+    end
+    vim.system({ "ioreg", "-r", "-k", "AppleClamshellState", "-d", "1" }, { text = true }, vim.schedule_wrap(function(r)
+        on_done(r.code == 0 and (r.stdout or ""):match('"AppleClamshellState" = Yes') ~= nil)
+    end))
+end
+
+function M.show_now(title, body, topic)
     M.alert(title, body)
     local hf = require("zulip.handsfree")
     if hf.urgent then
