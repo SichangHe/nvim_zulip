@@ -138,8 +138,10 @@ function M.lib()
             uint32_t rate_new(uint32_t cap, uint32_t low_cap, double window_ms);
             double rate_take(uint32_t h, double now, uint32_t low);
             void rate_pause(uint32_t h, double until);
-            uint32_t outbox_step(uint32_t tag, double attempt, double not_before, double x, uint32_t ev, double a, double now);
-            double ob_out(uint32_t i);
+            uint32_t snd_new(void);
+            const uint8_t *snd_out(void);
+            uint32_t snd_waiting(uint32_t h);
+            uint32_t snd_step(uint32_t h, uint32_t tag, const uint8_t *p, uint32_t len, double a, double b, double now);
             uint32_t play_new(void);
             uint32_t play_step(uint32_t h, uint32_t tag, double a, double b, uint32_t may_play, double now);
             uint32_t pl_pause_audio(void);
@@ -189,7 +191,7 @@ function M.lib()
     M.loaded_path = path
     -- a library of the same ABI from before the audio actor (`au_new`) or voice control (`vs_new`) lacks it: fetch the current release in the background,
     -- kept as a new file, loaded by the next update check or start
-    if not pcall(function() return loaded.au_new and loaded.vs_new and loaded.hold_new and loaded.st_new end) and not M.refreshing then
+    if not pcall(function() return loaded.au_new and loaded.vs_new and loaded.hold_new and loaded.st_new and loaded.snd_new end) and not M.refreshing then
         M.refreshing = true
         vim.schedule(function() M.download(function() end, true) end)
     end

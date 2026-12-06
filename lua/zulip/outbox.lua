@@ -1,0 +1,130 @@
+--- The nvim shell of the voice core's outgoing queue (`core/src/send.rs`): it POSTs, fetches the newest messages of a thread when the core asks to check,
+--- and reports what happened. Whether to post, check, wait or give up, the order, the dedupe and the retry timing are the core's.
+--- The core's persisted records are kept in `stdpath("state")/zulip_outbox2.txt` and handed back at the next start.
+local api = require("zulip.api")
+local core = require("zulip.core")
+local ffi = require("ffi")
+local M = {}
+
+local RS, US, GS = "\30", "\31", "\29"
+local path = vim.fs.joinpath(vim.fn.stdpath("state"), "zulip_outbox2.txt")
+local items, handle, timer = {}, nil, nil
+
+local function wall()
+    local s, us = vim.uv.gettimeofday()
+    return s * 1000 + math.floor(us / 1000)
+end
+
+--- The thread a message goes to, as the core's key: `s:STREAM_ID:TOPIC` or `d:USER_IDS`.
+function M.key_of(params)
+    return params.type == "stream" and ("s:%s:%s"):format(params.to, params.topic) or ("d:" .. table.concat(params.to, ","))
+end
+local function params_of(key, content)
+    local stream, topic = key:match("^s:(%d+):(.*)$")
+    if stream then
+        return { type = "stream", to = tonumber(stream), topic = topic, content = content, read_by_sender = true }
+    end
+    local ids = {}
+    for id in key:gmatch("%d+") do ids[#ids + 1] = tonumber(id) end
+    return { type = "direct", to = ids, content = content, read_by_sender = true }
+end
+
+local step
+
+local act = {}
+function act.post(id)
+    local it = items[id]
+    if not it then return end
+    api.request("POST", "/messages", it.params, function(err, reply, offline, code)
+        it.err = err
+        it.fatal = err ~= nil and code ~= nil and not offline and code ~= "RATE_LIMIT_HIT"
+        -- 🧑 2026-12-04 "old messages are re-posted again and again": only an answer from Zulip itself is a refusal; no answer means the post may have arrived
+        step(2, id, err and (it.fatal and 2 or (code == "RATE_LIMIT_HIT" and 1 or 3)) or 0, reply and reply.id or 0)
+    end, nil, true)
+end
+function act.check(id)
+    local it = items[id]
+    if not it then return end
+    local p = it.params
+    local narrow = p.type == "stream" and { { operator = "channel", operand = p.to }, { operator = "topic", operand = p.topic } } or { { operator = "dm", operand = p.to } }
+    api.request("GET", "/messages", { narrow = narrow, anchor = "newest", num_before = 50, num_after = 0, apply_markdown = false }, function(err, reply)
+        local list = {}
+        for _, m in ipairs(not err and reply.messages or {}) do
+            list[#list + 1] = table.concat({ m.id, m.sender_id == (api.account or {}).user_id and 1 or 0, m.timestamp, m.content }, US)
+        end
+        step(3, id .. (#list > 0 and RS or "") .. table.concat(list, RS), err and 1 or 0)
+    end, nil, true)
+end
+function act.state(id, name)
+    local it = items[id]
+    if it and it.on_state then it.on_state(it, name) end
+    if name == "sent" or name == "cancelled" or name == "refused-duplicate" then items[id] = nil end
+end
+function act.timer(ms)
+    if timer then timer:stop() else timer = vim.uv.new_timer() end
+    timer:start(ms, 0, vim.schedule_wrap(function() step(1, "", 1) end))
+end
+function act.persist(blob)
+    if blob == "" then return os.remove(path) end
+    vim.fn.mkdir(vim.fs.dirname(path), "p")
+    local f = io.open(path, "w")
+    if f then f:write(blob) f:close() end
+end
+function act.restored(id, key, _, text)
+    items[id] = { id = id, params = params_of(key, text), name = key, on_state = M.on_restored }
+end
+
+--- One event for the core; carries out the actions it gives.
+function step(tag, text, a, b)
+    local lib = core.lib()
+    handle = handle or lib.snd_new()
+    local n = lib.snd_step(handle, tag, text, #text, a or 0, b or 0, wall())
+    for rec in vim.gsplit(n > 0 and ffi.string(lib.snd_out(), n) or "", RS, { plain = true }) do
+        local f = vim.split(rec, US, { plain = true })
+        if act[f[1]] then act[f[1]](unpack(f, 2)) end
+    end
+end
+
+--- A message restored from an earlier run.
+function M.on_restored(it, name)
+    if name == "sent" then
+        vim.notify("zulip: queued message sent to " .. it.name)
+    elseif name == "failed" and it.fatal then
+        vim.notify("zulip: queued message to " .. it.name .. " not sent: " .. (it.err or "failed"), vim.log.levels.ERROR)
+        step(6, it.id)
+    end
+end
+
+local restored_once = false
+local function ensure()
+    if restored_once then return end
+    restored_once = true
+    local f = io.open(path, "r")
+    local blob = f and f:read("*a") or ""
+    if f then f:close() end
+    for rec in vim.gsplit(blob, GS, { plain = true }) do
+        if rec ~= "" then step(8, rec) end
+    end
+end
+
+--- Queues `it` (`{ id, params, name, on_state(it, name) }`); `guard`: refuse the same text to the same thread within 120 s.
+--- States: sending, queued, sent, failed (`it.fatal`: the server refused it for good; `M.cancel` forgets it), cancelled, duplicate, refused-duplicate.
+function M.submit(it, guard)
+    ensure()
+    items[it.id] = it
+    step(0, table.concat({ it.id, M.key_of(it.params), it.params.content }, US), guard and 2 or 0, 1)
+end
+function M.cancel(id) step(6, id) end
+function M.retry(id) step(5, id) end
+--- The server answered: what waited for the connection goes out.
+function M.online() ensure() step(7, "") end
+function M.count()
+    ensure()
+    return handle and core.lib().snd_waiting(handle) or 0
+end
+--- Stop the timer (a reload); the next start takes the records from the file again.
+function M.shutdown()
+    if timer then timer:stop() timer:close() timer = nil end
+end
+
+return M

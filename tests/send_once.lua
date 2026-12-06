@@ -44,7 +44,7 @@ ck("posted once", posts == 1, posts)
 ck("outbox empty after a success", conv.outbox_count() == 0, conv.outbox_count())
 -- timeout: the post arrived but the answer did not
 mode = "timeout"
-send("second message") vim.wait(300, function() return conv.outbox_count() > 0 end, 5)
+send("second message") vim.wait(300, function() return posts >= 2 end, 5) vim.wait(100)
 ck("unknown outcome goes to the outbox", conv.outbox_count() == 1, conv.outbox_count())
 local back = conv.composes[A.key]
 ck("the text is not put back into a compose box", not (back and vim.api.nvim_buf_is_valid(back) and table.concat(vim.api.nvim_buf_get_lines(back, 0, -1, false), "") ~= ""))
@@ -54,8 +54,10 @@ ck("the retry checked the server and posted nothing", posts == before, posts - b
 ck("the outbox is emptied once the message is found", conv.outbox_count() == 0, conv.outbox_count())
 -- a stale entry (an earlier run) for a message the server has: nothing posted
 server[#server + 1] = { id = 500, sender_id = 1, content = "stale one", timestamp = os.time(), flags = { "read" } }
-conv.outbox_add({ params = { type = "stream", to = 1, topic = "t", content = "stale one" }, name = "c > 1", sent_at = os.time() - 30, ob = { 0, 1, 0, 0 } })
-conv.outbox_add({ params = { type = "stream", to = 1, topic = "t", content = "stale one" }, name = "c > 1", sent_at = os.time() - 30, ob = { 0, 1, 0, 0 } })
+-- an entry saved by an earlier run (the core's record: id, key, voice, sent_ms, attempt, text), twice with the same id: restored once
+local rec = table.concat({ "old-1", "s:1:t", "0", tostring((os.time() - 30) * 1000), "1", "stale one" }, "\31")
+local f = io.open(vim.fs.joinpath(vim.fn.stdpath("state"), "zulip_outbox2.txt"), "w") f:write(rec .. "\29" .. rec) f:close()
+package.loaded["zulip.outbox"] = nil
 ck("a duplicate entry is not added", conv.outbox_count() == 1, conv.outbox_count())
 before = posts
 conv.outbox_flush() vim.wait(500, function() return conv.outbox_count() == 0 end, 5)
