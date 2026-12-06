@@ -418,6 +418,9 @@ function M.tts(texts, first_idx, on_done, opts)
     if local_tts.enabled() then
         log("tts: %d chunk(s) from local speech (%s)", #texts, table.concat(config.voice.local_tts, " "))
         return local_tts.tts(texts, first_idx, function(err, bundle)
+            if err == local_tts.SUPERSEDED then
+                return on_done(err)
+            end
             if err then
                 -- local speech must never leave play silent: the service renders this clip instead
                 log("tts: local speech failed (%s), falling back to the voice service", tostring(err))

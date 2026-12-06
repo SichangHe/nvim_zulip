@@ -5,7 +5,12 @@
 local config = require("zulip.config")
 local M = {}
 
-local engine = nil -- {proc, queue = {{text, on_path}}, buf, ready}
+--- The engine answers one line at a time and cannot cancel, so jobs wait here and only one is on the engine (`inflight`):
+--- a job not yet sent can be dropped (`supersede`) or put ahead (`front`).
+local engine = nil -- {proc, pending = {job...}, inflight = job|nil, buf, ready}
+
+--- The error of a job dropped because a new play, switch or stop made it stale.
+M.SUPERSEDED = "superseded"
 
 local function u32(s, i)
     local a, b, c, d = s:byte(i, i + 3)
@@ -73,7 +78,8 @@ local function fail_all(why)
     engine = nil
     log("local tts: %s", why)
     if e then
-        for _, job in ipairs(e.queue) do
+        local all = vim.list_extend(e.inflight and { e.inflight } or {}, e.pending)
+        for _, job in ipairs(all) do
             job.on_path(why)
         end
     end
@@ -85,11 +91,25 @@ end
 
 local trace = require("zulip.trace")
 
+--- Send the next waiting job to the engine when it is idle.
+local function pump(e)
+    if e.inflight or not e.pending[1] or engine ~= e then
+        return
+    end
+    local job = table.remove(e.pending, 1)
+    e.inflight = job
+    job.sent_ms = vim.uv.now()
+    if job.traced then
+        trace.mark("started", "tts started", "job " .. job.n)
+    end
+    e.proc:write(job.text:gsub("[\r\n]+", " ") .. "\n")
+end
+
 local function start()
     if engine then
         return engine
     end
-    local e = { queue = {}, buf = "", ready = false, started = vim.uv.now() }
+    local e = { pending = {}, buf = "", ready = false, started = vim.uv.now() }
     engine = e
     local cmd = vim.list_extend(vim.deepcopy(config.voice.local_tts), { "--lines", dir() })
     log("local tts: starting engine: %s", table.concat(cmd, " "))
@@ -107,19 +127,18 @@ local function start()
                         log("local tts: engine ready after %d ms", vim.uv.now() - e.started)
                     elseif vim.startswith(line, dir() .. "/") then
                         -- Only output paths answer jobs; the engine's libraries also print (e.g. "Using cached model at: ...").
-                        local job = table.remove(e.queue, 1)
+                        local job = e.inflight
+                        e.inflight = nil
                         if job and job.traced then
-                            trace.mark("finished", "tts finished", "job " .. job.n)
-                        end
-                        if e.queue[1] and e.queue[1].traced then
-                            trace.mark("started", "tts started", "job " .. e.queue[1].n)
+                            trace.mark("finished", "tts finished", ("job %d, %d ms"):format(job.n, vim.uv.now() - (job.sent_ms or 0)))
                         end
                         log("local tts: %s -> %s%s", job and ("job " .. job.n) or "no job waiting", line, job and job.late and " (late, dropped)" or "")
-                        if job and job.late then
+                        if job and (job.late or job.dead) then
                             spawn({ "rm", "-f", line }, {}, function() end)
                         elseif job then
                             job.on_path(nil, line)
                         end
+                        pump(e)
                     else
                         log("local tts: engine says %q", line)
                     end
@@ -141,7 +160,7 @@ local function render(text, on_done, traced)
     jobs = jobs + 1
     local job
     local timer = vim.uv.new_timer()
-    timer:start(M.TIMEOUT_MS * (#e.queue + 1), 0, vim.schedule_wrap(function()
+    timer:start(M.TIMEOUT_MS * (#e.pending + (e.inflight and 1 or 0) + 1), 0, vim.schedule_wrap(function()
         timer:close()
         job.late = true
         local why = e.ready and "the engine did not answer" or "the engine is still loading"
@@ -153,7 +172,9 @@ local function render(text, on_done, traced)
     end))
     job = {
         n = jobs,
+        text = text,
         traced = traced,
+        front = traced,
         on_path = function(err, path)
             if not timer:is_closing() then
                 timer:stop()
@@ -181,15 +202,46 @@ local function render(text, on_done, traced)
             end)
         end,
     }
-    table.insert(e.queue, job)
-    log("local tts: job %d (%d chars, engine %s, queue depth %d)", job.n, #text, e.ready and "ready" or "loading", #e.queue - 1)
-    if traced then
-        trace.mark("queued", "tts queued", ("queue depth %d ahead, engine %s"):format(#e.queue - 1, e.ready and "ready" or "loading"))
-        if #e.queue == 1 then
-            trace.mark("started", "tts started", "job " .. job.n)
+    -- a job that is waited for goes ahead of look-ahead jobs (but behind earlier waited-for ones)
+    local at = #e.pending + 1
+    if job.front then
+        at = 1
+        while e.pending[at] and e.pending[at].front do
+            at = at + 1
         end
     end
-    e.proc:write(text:gsub("[\r\n]+", " ") .. "\n")
+    table.insert(e.pending, at, job)
+    local depth = #e.pending - 1 + (e.inflight and 1 or 0)
+    log("local tts: job %d (%d chars, engine %s, %d ahead%s)", job.n, #text, e.ready and "ready" or "loading", at - 1 + (e.inflight and 1 or 0), job.front and ", front" or "")
+    if traced then
+        trace.mark("queued", "tts queued", ("%d job(s) ahead, %d queued, engine %s"):format(at - 1 + (e.inflight and 1 or 0), depth, e.ready and "ready" or "loading"))
+    end
+    pump(e)
+end
+
+--- A new play, switch or stop: the look-ahead jobs (not waited for) are stale. Those not yet sent are dropped; the one on the
+--- engine cannot be cancelled (`wtts --lines` answers in order and has no cancel), but nobody waits for it any more.
+--- Their callers get `M.SUPERSEDED`.
+function M.supersede()
+    local e = engine
+    if not e then
+        return
+    end
+    local stale, keep = {}, {}
+    for _, job in ipairs(e.pending) do
+        table.insert(job.front and keep or stale, job)
+    end
+    e.pending = keep
+    if e.inflight and not e.inflight.front then
+        e.inflight.dead = true
+        table.insert(stale, e.inflight)
+    end
+    if #stale > 0 then
+        log("local tts: superseded %d look-ahead job(s)", #stale)
+    end
+    for _, job in ipairs(stale) do
+        job.on_path(M.SUPERSEDED)
+    end
 end
 
 --- Speech for `texts` as one bundle starting at chunk `first_idx`, like `voice.tts` but made locally; `on_done(err, bundle)`.

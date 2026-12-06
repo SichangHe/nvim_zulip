@@ -372,6 +372,7 @@ end
 function M.stop()
     local run = M.run
     M.run, M.on_idle = nil, nil
+    require("zulip.local_tts").supersede()
     if run then
         halt(run)
         close_timer(run, "ticker")
@@ -503,6 +504,8 @@ local function load(run, gen)
     timeout:start(M.LOAD_TIMEOUT_MS, 0, vim.schedule_wrap(function()
         report("no speech after " .. M.LOAD_TIMEOUT_MS / 1000 .. " s")
     end))
+    -- the first chunk of this play goes first: look-ahead of an earlier reading is stale
+    require("zulip.local_tts").supersede()
     get_bundle(item, run.idx, function(err, bundle)
         report(err and "could not get speech for the message: " .. tostring(err), bundle)
     end, true)
