@@ -57,31 +57,57 @@ local UNITS = { "hour", "hr", "h", "day", "week", "month", "mo", "year", "yr", "
 --- Spoken form of numbers next to symbols; the same rules, in the same order, as `speakNumbers` in the service's `text.mjs`
 --- (the speech engine drops or garbles "~2%/hour", "≈6.0%", "6.0–8.0%", "3%→8%"; the strings must match the pre-rendered audio's).
 local function speak_numbers(t)
+    -- Each rule runs only when its trigger text is present: the gsubs below are slow on long messages that have none (100 messages took ~0.7 s).
+    local function has(plain)
+        return t:find(plain, 1, true) ~= nil
+    end
     local SIGN = "[%+%-]?"
     for _, mark in ipairs({ "~", "≈", "∼" }) do   -- a Lua class `[≈∼]` would match single bytes of multibyte characters, so one pattern per mark
-        t = t:gsub(mark .. "%s?(" .. SIGN .. "%$?%d)", "about %1"):gsub(mark .. "%s?(−%$?%d)", "about %1")
-    end
-    t = t:gsub("%s?→%s?", " to "):gsub("%s?⇒%s?", " to "):gsub("%s?%->%s?", " to ")
-    t = t:gsub("^<%s?(%$?%d)", "less than %1"):gsub("([%s(])<%s?(%$?%d)", "%1less than %2")
-    t = t:gsub("^>%s?(%$?%d)", "more than %1"):gsub("([%s(])>%s?(%$?%d)", "%1more than %2")
-    for _, dash in ipairs({ "–", "—" }) do
-        for _ = 1, 2 do   -- a match ends on the digit the next one starts with: chains ("1–2–3") need a second pass
-            t = t:gsub("(%d)%s?" .. dash .. "%s?(" .. SIGN .. "%$?%d)", "%1 to %2")
+        if has(mark) then
+            t = t:gsub(mark .. "%s?(" .. SIGN .. "%$?%d)", "about %1"):gsub(mark .. "%s?(−%$?%d)", "about %1")
         end
     end
-    t = t:gsub("(%d+%.?%d*)%s?%-%s?(%d+%.?%d*%s?%%)", "%1 to %2")
-    for _ = 1, 2 do
-        t = t:gsub("(%d)%.0+(%s?%%)", "%1%2"):gsub("(%d)%.0+(%s+to%s+" .. SIGN .. "%d)", "%1%2")
+    if has("→") then t = t:gsub("%s?→%s?", " to ") end
+    if has("⇒") then t = t:gsub("%s?⇒%s?", " to ") end
+    if has("->") then t = t:gsub("%s?%->%s?", " to ") end
+    if has("<") then
+        t = t:gsub("^<%s?(%$?%d)", "less than %1"):gsub("([%s(])<%s?(%$?%d)", "%1less than %2")
     end
-    t = t:gsub("(%d%.?%d*)%s?[kK]([^%w%-])", "%1 thousand%2"):gsub("(%d%.?%d*)%s?[kK]$", "%1 thousand")
-    t = t:gsub("(%d%.?%d*)M([^%w%-])", "%1 million%2"):gsub("(%d%.?%d*)M$", "%1 million")
-    t = t:gsub("(%f[%d]%d%d?%d?):(%d)(%f[^%d:])", "%1 to %2%3"):gsub("(%f[%d]%d%d?%d?):(%d)$", "%1 to %2")
-    for _, unit in ipairs(UNITS) do
-        t = t:gsub("%%%s?/%s?(" .. unit .. ")(%f[^%w])", function(u, rest)
-            return " percent per " .. (UNIT_WORDS[u:lower()] or u:lower()) .. rest
-        end):gsub("%%%s?/%s?(" .. unit .. ")$", function(u)
-            return " percent per " .. (UNIT_WORDS[u:lower()] or u:lower())
-        end)
+    if has(">") then
+        t = t:gsub("^>%s?(%$?%d)", "more than %1"):gsub("([%s(])>%s?(%$?%d)", "%1more than %2")
+    end
+    for _, dash in ipairs({ "–", "—" }) do
+        if has(dash) then
+            for _ = 1, 2 do   -- a match ends on the digit the next one starts with: chains ("1–2–3") need a second pass
+                t = t:gsub("(%d)%s?" .. dash .. "%s?(" .. SIGN .. "%$?%d)", "%1 to %2")
+            end
+        end
+    end
+    if has("-") and has("%") then
+        t = t:gsub("(%d+%.?%d*)%s?%-%s?(%d+%.?%d*%s?%%)", "%1 to %2")
+    end
+    if has("%") then
+        for _ = 1, 2 do
+            t = t:gsub("(%d)%.0+(%s?%%)", "%1%2"):gsub("(%d)%.0+(%s+to%s+" .. SIGN .. "%d)", "%1%2")
+        end
+    end
+    if t:find("[kK]") then
+        t = t:gsub("(%d%.?%d*)%s?[kK]([^%w%-])", "%1 thousand%2"):gsub("(%d%.?%d*)%s?[kK]$", "%1 thousand")
+    end
+    if has("M") then
+        t = t:gsub("(%d%.?%d*)M([^%w%-])", "%1 million%2"):gsub("(%d%.?%d*)M$", "%1 million")
+    end
+    if has(":") then
+        t = t:gsub("(%f[%d]%d%d?%d?):(%d)(%f[^%d:])", "%1 to %2%3"):gsub("(%f[%d]%d%d?%d?):(%d)$", "%1 to %2")
+    end
+    if has("%") then
+        for _, unit in ipairs(UNITS) do
+            t = t:gsub("%%%s?/%s?(" .. unit .. ")(%f[^%w])", function(u, rest)
+                return " percent per " .. (UNIT_WORDS[u:lower()] or u:lower()) .. rest
+            end):gsub("%%%s?/%s?(" .. unit .. ")$", function(u)
+                return " percent per " .. (UNIT_WORDS[u:lower()] or u:lower())
+            end)
+        end
     end
     return t
 end
@@ -119,7 +145,22 @@ local function sentences(text)
 end
 
 --- Sentence groups of at most `MAX_CHUNK_CHARS` characters (one speech chunk each) in `text`.
+local groups_cache, groups_count = {}, 0
+local groups_of
 local function groups(text)
+    local cached = groups_cache[text]
+    if cached then
+        return cached
+    end
+    if groups_count >= 2000 then
+        groups_cache, groups_count = {}, 0
+    end
+    local out = groups_of(text)
+    groups_cache[text], groups_count = out, groups_count + 1
+    return out
+end
+
+function groups_of(text)
     local out, group = {}, ""
     for _, sentence in ipairs(sentences(text .. " ")) do
         if group ~= "" and #group + #sentence > MAX_CHUNK_CHARS then
@@ -141,7 +182,23 @@ end
 
 --- The speakable blocks of a message's Markdown `content`, each `{ speech, first, last }` with
 --- its 1-based line range in `content`. The `[task]` title line, `[switch: ...]` lines and code are skipped.
+local blocks_cache, blocks_count = {}, 0
 function M.blocks(content)
+    -- Cached by content: a render reads every shown message (100 long ones took ~0.9 s cold), and a reload sees the same texts again.
+    -- The cached tables are read-only for callers.
+    local cached = blocks_cache[content]
+    if cached then
+        return cached
+    end
+    if blocks_count >= 1000 then
+        blocks_cache, blocks_count = {}, 0
+    end
+    local blocks = M._blocks(content)
+    blocks_cache[content], blocks_count = blocks, blocks_count + 1
+    return blocks
+end
+
+function M._blocks(content)
     local blocks, from, last, in_code, parts = {}, nil, 0, false, {}
     local function flush()
         if from and table.concat(parts, " "):match("%w") then
@@ -183,6 +240,45 @@ end
 
 --- U+2029, put at the end of a chunk that ends a paragraph or bullet: wtts and the voice service add a pause there.
 M.PARAGRAPH_END = "\226\128\169"
+
+--- With local speech, the first chunk of a message is kept short so a play starts after one short render: `chunk` split into
+--- its first sentence(s) (as many as fit in `FIRST_CHUNK_CHARS`, at least one) and the rest; nil when it is short already
+--- or has no sentence boundary inside it.
+M.FIRST_CHUNK_CHARS = 80
+function M.split_first(chunk)
+    local list = sentences(chunk .. " ")
+    local head, n = "", 0
+    for _, sentence in ipairs(list) do
+        if n > 0 and #vim.trim(head .. sentence) > M.FIRST_CHUNK_CHARS then
+            break
+        end
+        head, n = head .. sentence, n + 1
+    end
+    if n == 0 or n >= #list then
+        return nil
+    end
+    return vim.trim(head), vim.trim(table.concat(list, "", n + 1))
+end
+
+--- The chunks of `blocks` as played: `M.chunks`, with the first split short when speech is local.
+--- Returns the chunks and the index of the block each belongs to.
+function M.play_chunks(blocks)
+    local chunks, block_of = M.chunks(blocks), {}
+    for b, block in ipairs(blocks) do
+        for _ = 1, #groups(block.speech) do
+            block_of[#block_of + 1] = b
+        end
+    end
+    if chunks[1] and require("zulip.local_tts").enabled() then
+        local head, rest = M.split_first(chunks[1])
+        if head then
+            chunks[1] = head
+            table.insert(chunks, 2, rest)
+            table.insert(block_of, 1, block_of[1])
+        end
+    end
+    return chunks, block_of
+end
 
 --- The strings to say for `blocks`, in order.
 function M.chunks(blocks)
@@ -1123,6 +1219,7 @@ function M.say(text, then_do)
         end
     end
     local timer = vim.defer_fn(finish, 4000)
+    local asked = vim.uv.now()
     M.tts({ text }, 0, function(err, bundle)
         if err or not bundle then
             log("say %q failed: %s", text, tostring(err))
@@ -1130,13 +1227,18 @@ function M.say(text, then_do)
         end
         M.fetch(bundle, function(fetch_err)
             if fetch_err or not bundle.bytes or done then
+                -- the clip exists but is not played: say why
+                log("say %q: speech made after %d ms but not played: %s", text, vim.uv.now() - asked,
+                    fetch_err and ("fetch failed: " .. tostring(fetch_err)) or not bundle.bytes and "no audio bytes" or "its 4 s wait had ended (the command already ran)")
                 return finish()
             end
-            require("zulip.audio").enqueue({ holds = true, max_ms = (bundle.durationMs or 1500) + 3000, dropped = finish }, function(play_done)
+            require("zulip.audio").enqueue({ holds = true, max_ms = (bundle.durationMs or 1500) + 3000, dropped = function() log("say %q: dropped by the audio actor before it played", text); finish() end }, function(play_done)
                 if done then
+                    log("say %q: not played, its wait ended while it queued in the audio actor", text)
                     play_done()
                     return function() end
                 end
+                log("say %q: playing (%d ms after asked)", text, vim.uv.now() - asked)
                 M.mute_until_ms = vim.uv.now() + (bundle.durationMs or 1500) + 350
                 local proc = spawn(config.voice.play_cmd, { stdin = bundle.bytes, text = false }, function()
                     pcall(function() timer:stop() end)
@@ -1146,7 +1248,7 @@ function M.say(text, then_do)
                 return function() pcall(function() proc:kill(15) end) end
             end)
         end)
-    end)
+    end, { front = true })
 end
 
 --- Start the hands-free listener: `on_text(text)` gets each transcribed piece; `on_done(err)` once it is recording or failed.

@@ -134,12 +134,8 @@ local RELOAD_MOVE_MS = 200
 
 local function item_of(message)
     local blocks = voice.blocks(message.content)
-    local item = { message = message, blocks = blocks, chunks = voice.chunks(blocks), local_bundles = {}, waiting = {}, block_of = {} }
-    for b, block in ipairs(blocks) do
-        for _ = 1, #voice.chunks({ block }) do
-            item.block_of[#item.block_of + 1] = b
-        end
-    end
+    local chunks, block_of = voice.play_chunks(blocks)
+    local item = { message = message, blocks = blocks, chunks = chunks, local_bundles = {}, waiting = {}, block_of = block_of }
     item.n = #item.chunks
     return item
 end
@@ -488,6 +484,7 @@ local function load(run, gen)
     end))
     local function report(err, bundle)
         if done then
+            log("player: speech for chunk %d arrived after the load ended, dropped (%s)", run.idx, err and tostring(err) or "clip was made")
             return
         end
         done = true
@@ -499,6 +496,8 @@ local function load(run, gen)
         if M.run == run and core.lib().pl_gen(M.h) == gen then
             run.bundle, run.error = bundle, err
             feed(run, LOADED, gen, err and 0 or 1)
+        else
+            log("player: speech for chunk %d made but not played: %s", run.idx, M.run ~= run and "the reading was replaced or stopped" or "a newer request (generation) replaced this load")
         end
     end
     timeout:start(M.LOAD_TIMEOUT_MS, 0, vim.schedule_wrap(function()

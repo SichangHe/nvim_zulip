@@ -279,7 +279,7 @@ local function step(buf, conversation, unit, delta)
     local id, idx = last and last.id or at.id, last and last.idx or 0
     local function n_chunks(message_id)
         local message = vim.iter(shown.messages):find(function(m) return m.id == message_id end)
-        return message and #voice.chunks(voice.blocks(message.content)) or 0
+        return message and #(voice.play_chunks(voice.blocks(message.content))) or 0
     end
     if not last and unit == "chunk" and delta < 0 then
         idx = math.max(n_chunks(id) - 1, 0)

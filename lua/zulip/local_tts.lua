@@ -155,7 +155,7 @@ end
 
 --- Render one line of text on the laptop; `on_done(err, wav)`.
 local jobs = 0
-local function render(text, on_done, traced)
+local function render(text, on_done, traced, front)
     local e = start()
     jobs = jobs + 1
     local job
@@ -174,12 +174,13 @@ local function render(text, on_done, traced)
         n = jobs,
         text = text,
         traced = traced,
-        front = traced,
+        front = front,
         on_path = function(err, path)
             if not timer:is_closing() then
                 timer:stop()
                 timer:close()
             elseif not job.late then
+                log("local tts: job %d answered again after it was settled, ignored", job.n)
                 return
             end
             job.on_path = function() end
@@ -247,6 +248,7 @@ end
 --- Speech for `texts` as one bundle starting at chunk `first_idx`, like `voice.tts` but made locally; `on_done(err, bundle)`.
 function M.tts(texts, first_idx, on_done, opts)
     local traced = opts and opts.trace
+    local front = opts and (opts.front or opts.trace)
     local wavs, left, failed = {}, #texts, nil
     for i, text in ipairs(texts) do
         render(text, function(err, wav)
@@ -261,7 +263,7 @@ function M.tts(texts, first_idx, on_done, opts)
             end
             local bytes, offsets, duration = M.join_wavs(wavs)
             on_done(nil, { texts = texts, offsetsMs = offsets, durationMs = duration, bytes = bytes, firstIdx = first_idx, arrived_ms = os.time() * 1000, id = "local" })
-        end, traced)
+        end, traced, front)
     end
 end
 

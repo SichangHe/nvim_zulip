@@ -52,6 +52,22 @@ check("decimals and versions stay in the chunk", vim.deep_equal(voice.chunks(voi
 local line = "It ran 63.7 vs. 68.4 FPS here. "
 check("long text splits at sentence ends only", vim.deep_equal(voice.chunks(voice.blocks(line:rep(10))), { line:rep(7):sub(1, -2), line:rep(3):sub(1, -2) }), vim.inspect(voice.chunks(voice.blocks(line:rep(10)))))
 check("block quote is read quote ... unquote", voice.blocks("> Be careful here.")[1].speech == "quote: Be careful here. unquote", vim.inspect(voice.blocks("> Be careful here.")))
+-- the first chunk of a play is short with local speech: its first sentence(s) up to ~80 characters
+local long = "First one is short. Second one is a bit longer than the first. Third sentence goes past eighty characters for sure. Fourth."
+local head, rest = voice.split_first(long)
+check("first chunk: sentences up to 80 chars", head == "First one is short. Second one is a bit longer than the first." and rest:sub(1, 5) == "Third", vim.inspect({ head, rest }))
+local only = "A single sentence that is quite long but has no boundary inside it at all, so it stays whole as one"
+check("no boundary, no split", voice.split_first(only) == nil)
+check("short chunk is not split", voice.split_first("Short one. Two.") == nil)
+local one_long = "This first sentence is much longer than eighty characters, so it is the only thing said first, alone. Then more."
+local h2 = voice.split_first(one_long)
+check("a long first sentence is alone", h2 == "This first sentence is much longer than eighty characters, so it is the only thing said first, alone.", tostring(h2))
+config.voice.local_tts = { vim.fn.getcwd() .. "/tests/fake/wtts" }
+local pc, bo = voice.play_chunks(voice.blocks(long))
+check("play_chunks splits the first chunk of local speech", #pc == 2 and #bo == 2 and bo[1] == bo[2], vim.inspect({ pc, bo }))
+config.voice.local_tts = {}
+check("play_chunks leaves service chunks alone", #(voice.play_chunks(voice.blocks(long))) == 1)
+config.voice.local_tts = { vim.fn.getcwd() .. "/tests/fake/wtts" }
 require("zulip.local_tts").stop()
 print(failures == 0 and "local_tts ok" or ("%d failures"):format(failures))
 os.exit(failures == 0 and 0 or 1)

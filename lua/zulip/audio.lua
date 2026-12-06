@@ -49,11 +49,15 @@ local function step(l, tag, id, holds)
             job.timer = vim.uv.new_timer()
             job.timer:start(job.max_ms, 0, vim.schedule_wrap(job.finish))
             local ok, stop = pcall(job.start, job.finish)
-            if ok then job.stop = stop else job.finish() end
+            if ok then job.stop = stop else
+                require("zulip.voice").log("audio: a sound failed to start (%s)", tostring(stop))
+                job.finish()
+            end
             player.paint()
         elseif kind == STOP and job and job.stop then
             pcall(job.stop)
         elseif kind == DROP and job then
+            require("zulip.voice").log("audio: sound %d dropped before it played", job.id)
             jobs[job.id] = nil
             if job.dropped then job.dropped() end
         elseif kind == PAUSE_MSG then
