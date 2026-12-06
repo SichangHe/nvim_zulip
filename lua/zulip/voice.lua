@@ -499,6 +499,7 @@ function M.send_log()
             call("log", { label = ("nvim_zulip %d/%d"):format(i, #parts), text = text }, function(err)
                 n_sent, failed = n_sent + 1, failed or err
                 if n_sent == #parts then
+                    require("zulip.handsfree").step(19, "", failed and 0 or 1)   -- the core says a failure through its one sound queue
                     vim.notify(failed and "zulip voice: log not sent: " .. failed or ("zulip voice: log sent to %s (voice relay log, %d lines, %d parts)"):format(config.voice.channel, #log_ring, #parts))
                 end
             end)

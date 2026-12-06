@@ -17,7 +17,7 @@ local M = {
 }
 
 local lib, h
-local TAG = { config = 0, topics = 1, voice_on = 2, dictating = 3, keyword = 4, onset = 5, partial = 6, final = 7, failed = 8, chunk_started = 9, chunk_ended = 10, message = 11, thread = 12, tap = 13, timer = 14, sound_done = 15, urgent = 16, segment = 17, threads = 18 }
+local TAG = { config = 0, topics = 1, voice_on = 2, dictating = 3, keyword = 4, onset = 5, partial = 6, final = 7, failed = 8, chunk_started = 9, chunk_ended = 10, message = 11, thread = 12, log_done = 19, tap = 13, timer = 14, sound_done = 15, urgent = 16, segment = 17, threads = 18 }
 local KW = { ATTENTION = 0, POTATO = 1, TORNADO = 2, TOMATO = 3 }
 local STATE = { session = 1, command = 2, suspended = 4, choice = 8, held = 16, sound = 32 }
 local EARCON = { ready = "ready", command = "command", done = "done", cancel = "cancel", empty = "empty", tick = "tick", pulse_input = "pulseInput", pulse_command = "pulseCommand" }
@@ -44,6 +44,7 @@ local function words(p)
     elseif k == "paused" then return "paused"
     elseif k == "playing" then return "playing"
     elseif k == "sending_log" then return "sending the log"
+    elseif k == "log_failed" then return "the log was not sent"
     elseif k == "nav" then
         local dir, count, whole, unread, restart, end_ = tonumber(a[1]), tonumber(a[2]), a[3] == "1", a[4] == "1", a[5] == "1", a[6] == "1"
         local w = unread and "first unread" or end_ and "latest message" or restart and "from the start" or dir == 0 and "again" or (dir > 0 and "next" or "back") .. (whole and " message" or "")
@@ -159,9 +160,22 @@ function act.warm(a) -- the core's `Warm`: "Now on X" of the next and previous t
 end
 function act.stop_sound() require("zulip.audio").cancel() end
 function act.capture_from(a) voice.log("voice core: command capture from %d ms (the stream keeps everything said after the command word)", a.ms) end
-function act.draft(a) if M.reply then show(M.reply, a.text) end end
-function act.send(a)
+--- The reply of the conversation shown now: when the human or a redirect switched agents mid-reply, the old box gets its own text back and a new reply opens in the shown one.
+--- 🧑 "the agent shown always equals the agent a reply is sent to"
+local function follow_shown()
     local reply = M.reply
+    if not reply or not reply.ctx then return reply end
+    local now = M.context_now()
+    if now and now ~= reply.ctx then
+        show(reply, "")
+        open_reply(false)
+        M.reply.from_win, M.reply.had_compose = reply.from_win, reply.had_compose
+    end
+    return M.reply
+end
+function act.draft(a) local reply = follow_shown(); if reply then show(reply, a.text) end end
+function act.send(a)
+    local reply = follow_shown()
     if not reply or not reply.buf then return end
     show(reply, a.text)
     if reply.buf and vim.api.nvim_buf_is_valid(reply.buf) then

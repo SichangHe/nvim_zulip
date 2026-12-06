@@ -86,6 +86,36 @@ do
     table.remove(sent)   -- this scenario's own send
 end
 
+-- 🧑 "the agent shown always equals the agent a reply is sent to": the human switches agents in the middle of a reply; the draft and the send go to the agent shown now
+do
+    local conv = require("zulip.conversation")
+    local bufB = vim.api.nvim_create_buf(false, false)
+    vim.bo[bufB].buftype = "acwrite"
+    vim.api.nvim_buf_set_name(bufB, "test-compose-b-" .. bufB)
+    local sentB = {}
+    vim.api.nvim_create_autocmd("BufWriteCmd", { buffer = bufB, callback = function()
+        sentB[#sentB + 1] = vim.trim(table.concat(vim.api.nvim_buf_get_lines(bufB, 0, -1, false), "\n")); vim.api.nvim_buf_set_lines(bufB, 0, -1, false, {}); vim.bo[bufB].modified = false end })
+    local ctxA = { compose = function() return buf end, step = function() end }
+    local ctxB = { compose = function() return bufB end, step = function() end }
+    local real_ctxs, real_current = conv.ctxs, conv.current
+    conv.ctxs = { a = ctxA, b = ctxB }
+    conv.current = { key = "a", name = "a", n_unread = 0 }
+    settle(300)   -- the watcher learns thread a
+    local before = #sent
+    after_end()
+    kws(10, "ATTENTION"); settle()
+    partial(1.5, "Attention. Tell me the status")
+    conv.current = { key = "b", name = "b", n_unread = 0 }   -- the switch, mid-reply
+    settle(400)
+    partial(1.5, "Attention. Tell me the status. Tomato.")
+    partial(1.5, "Attention. Tell me the status. Tomato.")
+    settle(600)
+    L.tick(); clock = clock + 6000; L.tick(); settle(600)
+    check("a reply after a switch is sent to the agent shown", { #sent - before, sentB }, { 0, { "Tell me the status." } })
+    check("the old agent's box got its own text back", vim.api.nvim_buf_get_lines(buf, 0, -1, false), { "" })
+    conv.ctxs, conv.current = real_ctxs, real_current
+end
+
 -- reading held by a command or switch, then a reply sent: the hold ends with the session ("randomly paused", 2026-12-04)
 do
     local player = require("zulip.player")

@@ -178,9 +178,11 @@ check("nothing read before the cursor reaches a message's end", flagged, {})
 local spans = conversation.shown[obuf].spans
 vim.api.nvim_win_set_cursor(owin, { spans[21].last, 0 })
 vim.api.nvim_exec_autocmds("CursorMoved", { buffer = obuf })
+conversation.flush_read(obuf)
 check("not read while on its last line", flagged, {})
 vim.api.nvim_win_set_cursor(owin, { spans[22].last + 1, 0 })
 vim.api.nvim_exec_autocmds("CursorMoved", { buffer = obuf })
+conversation.flush_read(obuf)   -- 🧑 "mark messages as read after cursor go pass it": marks are batched (`READ_BATCH_MS`), so the test sends the batch itself
 check("read up to the message the cursor went past", flagged, { 21, 22 })
 local before_line = vim.api.nvim_get_current_line()
 local before_row = vim.api.nvim_win_get_cursor(owin)[1]

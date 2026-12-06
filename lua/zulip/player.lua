@@ -495,6 +495,14 @@ end
 
 local feed
 
+--- Where the reading of `run` goes on once chunk `ended` (a core index) has been heard: `{ id, idx }` of the chunk after it, or `{ done = true }` after the last.
+--- 🧑 "no message plays twice": a resume starts at what was not yet heard, never at the chunk that just ended.
+function M.position_after(run, ended)
+    local i, idx = pos_of(run, ended + 1)
+    local item = run.items[i]
+    return item and { id = item.message.id, idx = idx } or { done = true }
+end
+
 --- Get the audio of the core's current item and report it loaded under the core's generation `gen`.
 local function load(run, gen)
     run.i, run.idx = pos_of(run, core.lib().pl_index(M.h))
@@ -688,6 +696,7 @@ function feed(run, tag, a, b)
         else
             log("player: chunk %d of message %s ended; the cursor stays: follow is off", idx, tostring(run.items[i] and run.items[i].message.id))
         end
+        M.last[run.key] = M.position_after(run, ended)
         for j = i, pos_of(run, ended + 1) - 1 do
             if run.mark then
                 run.mark(run.items[j].message.id)
