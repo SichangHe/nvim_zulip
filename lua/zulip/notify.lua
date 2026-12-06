@@ -76,8 +76,8 @@ function M.start()
     require("zulip.events").start(function(events)
         for _, event in ipairs(events or {}) do
             local message = event.message
-            if event.type == "message" and message and M.wanted(message, api.account and api.account.user_id) and not seen[message.id] then
-                seen[message.id] = true
+            if event.type == "message" and message and M.wanted(message, api.account and api.account.user_id) and not (message.id and seen[message.id]) then
+                if message.id then seen[message.id] = true end
                 M.show(("Zulip %s > %s"):format(message.display_recipient, message.subject), message.sender_full_name .. ": " .. message.content, message.subject)
             end
         end
