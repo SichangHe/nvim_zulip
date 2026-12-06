@@ -84,7 +84,7 @@ local function speak_numbers(t)
         end
     end
     if has("-") and has("%") then
-        t = t:gsub("(%d+%.?%d*)%s?%-%s?(%d+%.?%d*%s?%%)", "%1 to %2")
+        t = t:gsub("%f[%d](%d+%.?%d*)%s?%-%s?(%d+%.?%d*%s?%%)", "%1 to %2")
     end
     if has("%") then
         for _ = 1, 2 do
@@ -92,10 +92,10 @@ local function speak_numbers(t)
         end
     end
     if t:find("[kK]") then
-        t = t:gsub("(%d%.?%d*)%s?[kK]([^%w%-])", "%1 thousand%2"):gsub("(%d%.?%d*)%s?[kK]$", "%1 thousand")
+        t = t:gsub("%f[%d](%d%.?%d*)%s?[kK]([^%w%-])", "%1 thousand%2"):gsub("%f[%d](%d%.?%d*)%s?[kK]$", "%1 thousand")
     end
     if has("M") then
-        t = t:gsub("(%d%.?%d*)M([^%w%-])", "%1 million%2"):gsub("(%d%.?%d*)M$", "%1 million")
+        t = t:gsub("%f[%d](%d%.?%d*)M([^%w%-])", "%1 million%2"):gsub("%f[%d](%d%.?%d*)M$", "%1 million")
     end
     if has(":") then
         t = t:gsub("(%f[%d]%d%d?%d?):(%d)(%f[^%d:])", "%1 to %2%3"):gsub("(%f[%d]%d%d?%d?):(%d)$", "%1 to %2")

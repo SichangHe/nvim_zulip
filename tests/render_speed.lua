@@ -10,7 +10,6 @@ require("zulip.sidebar").start_events = function() end
 vim.notify = function() end
 api.account = { user_id = 1, site = "https://x.y" }
 voice.earcon = function() end
-if vim.env.REAL_PLAYER then else player.read = function() end end
 local N = tonumber(vim.env.RENDER_N) or config.n_shown
 local body = {}
 for i = 1, 30 do
@@ -22,6 +21,8 @@ end
 local text = table.concat(body, "\n\n")
 local msgs = {}
 for i = 1, N do msgs[i] = { id = i, sender_id = 2, sender_full_name = "P", timestamp = 0, content = text .. i, flags = {} } end
+-- The production stall: a long digit run made the speech cleaning quadratic (~11 s per 30 KB message).
+msgs[N].content = ("1234567890"):rep(3000) .. " k 5-6 and 7M " .. ("0123456789 "):rep(500)
 local reply = msgs
 api.request = function(method, path, params, cb)
     if path == "/messages" and method == "GET" then
