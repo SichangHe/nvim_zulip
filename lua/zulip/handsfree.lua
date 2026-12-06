@@ -48,8 +48,8 @@ local function words(p)
     elseif k == "playing" then return "playing"
     elseif k == "sending_log" then return "sending the log"
     elseif k == "nav" then
-        local dir, count, whole, unread, restart = tonumber(a[1]), tonumber(a[2]), a[3] == "1", a[4] == "1", a[5] == "1"
-        local w = unread and "first unread" or restart and "from the start" or dir == 0 and "again" or (dir > 0 and "next" or "back") .. (whole and " message" or "")
+        local dir, count, whole, unread, restart, end_ = tonumber(a[1]), tonumber(a[2]), a[3] == "1", a[4] == "1", a[5] == "1", a[6] == "1"
+        local w = unread and "first unread" or end_ and "latest message" or restart and "from the start" or dir == 0 and "again" or (dir > 0 and "next" or "back") .. (whole and " message" or "")
         return w .. (count > 1 and (" " .. count) or "")
     elseif k == "many" then return table.concat(vim.tbl_map(words, a), ", ")
     end
@@ -171,7 +171,8 @@ end
 function act.navigate(a)
     local nav, ctx = a.nav, M.context_now()
     if player.run and player.run.paused then player.toggle_pause() end
-    if nav.restart then player.restart_message()
+    if nav.end_ then ctx.last_message()
+    elseif nav.restart then player.restart_message()
     elseif nav.dir == 0 then player.replay_chunk()
     else for _ = 1, nav.count do ctx.step(nav.whole and "message" or "chunk", nav.dir) end end
 end
@@ -209,7 +210,7 @@ function M.step(tag, text, a, b, c, d)
         local kind = f[1]
         local a_ = { id = tonumber(f[2]), text = f[2], ms = tonumber(f[2]) }
         if kind == "sound" then a_ = { id = tonumber(f[2]), earcon = f[3] == "earcon" and f[4] or nil, say = f[3] == "say" and prompt(f[4]) or nil, announce = f[3] == "announce" and f[4] or nil, urgent = f[3] == "urgent" and { topic = f[4], speak = f[5] == "1" } or nil }
-        elseif kind == "navigate" then a_ = { nav = { dir = tonumber(f[2]), count = tonumber(f[3]), whole = f[4] == "1", unread = f[5] == "1", restart = f[6] == "1" } }
+        elseif kind == "navigate" then a_ = { nav = { dir = tonumber(f[2]), count = tonumber(f[3]), whole = f[4] == "1", unread = f[5] == "1", restart = f[6] == "1", end_ = f[7] == "1" } }
         elseif kind == "notify" then a_ = { prompt = prompt(f[2]) }
         elseif kind == "start_timer" then a_ = { timer = tonumber(f[2]), ms = tonumber(f[3]) }
         elseif kind == "cancel_timer" then a_ = { timer = tonumber(f[2]) }

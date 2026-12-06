@@ -268,6 +268,16 @@ end
 --- with nothing heard it starts from the cursor message (its last chunk for previous chunk).
 local function step(buf, conversation, unit, delta)
     if player.run then
+        -- a reading starts at its first message, so "previous message" at that message (just started, e.g. after "latest message") reads from the one before it
+        local run = player.run
+        if unit == "message" and delta < 0 and run.i == 1 and run.idx == 0 and M.shown[buf] and run.buf == buf then
+            local id = run.items[1].message.id
+            local prev
+            for _, m in ipairs(M.shown[buf].messages) do
+                if m.id < id and m.sender_id ~= api.account.user_id then prev = m end
+            end
+            if prev then return read_from(buf, conversation, prev.id, 0) end
+        end
         return unit == "chunk" and player.step_chunk(delta) or player.step_message(delta)
     end
     local shown = M.shown[buf]
@@ -1169,6 +1179,14 @@ function M.open(conversation)
         handsfree_ctx = {
             step = function(unit, delta)
                 step(buf, conversation, unit, delta)
+            end,
+            last_message = function()
+                local newest
+                for _, m in ipairs(M.shown[buf] and M.shown[buf].messages or {}) do
+                    if m.sender_id ~= api.account.user_id then newest = m end
+                end
+                if not newest then return fail("no message from others here") end
+                read_from(buf, conversation, newest.id, 0)
             end,
             compose = function()
                 M.compose(conversation)
