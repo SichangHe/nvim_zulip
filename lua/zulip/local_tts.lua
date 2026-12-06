@@ -83,6 +83,8 @@ local function dir()
     return "/tmp/nvim_zulip_tts_" .. vim.fn.getpid()
 end
 
+local trace = require("zulip.trace")
+
 local function start()
     if engine then
         return engine
@@ -106,6 +108,12 @@ local function start()
                     elseif vim.startswith(line, dir() .. "/") then
                         -- Only output paths answer jobs; the engine's libraries also print (e.g. "Using cached model at: ...").
                         local job = table.remove(e.queue, 1)
+                        if job and job.traced then
+                            trace.mark("finished", "tts finished", "job " .. job.n)
+                        end
+                        if e.queue[1] and e.queue[1].traced then
+                            trace.mark("started", "tts started", "job " .. e.queue[1].n)
+                        end
                         log("local tts: %s -> %s%s", job and ("job " .. job.n) or "no job waiting", line, job and job.late and " (late, dropped)" or "")
                         if job and job.late then
                             spawn({ "rm", "-f", line }, {}, function() end)
@@ -128,7 +136,7 @@ end
 
 --- Render one line of text on the laptop; `on_done(err, wav)`.
 local jobs = 0
-local function render(text, on_done)
+local function render(text, on_done, traced)
     local e = start()
     jobs = jobs + 1
     local job
@@ -145,6 +153,7 @@ local function render(text, on_done)
     end))
     job = {
         n = jobs,
+        traced = traced,
         on_path = function(err, path)
             if not timer:is_closing() then
                 timer:stop()
@@ -161,6 +170,9 @@ local function render(text, on_done)
                     return on_done("could not read " .. path)
                 end
                 spawn({ "rm", "-f", path }, {}, function() end)
+                if traced then
+                    trace.mark("read", "WAV read", #result.stdout .. " bytes")
+                end
                 local wav = M.parse_wav(result.stdout)
                 if not wav then
                     return on_done("not a WAV file: " .. path)
@@ -170,12 +182,19 @@ local function render(text, on_done)
         end,
     }
     table.insert(e.queue, job)
-    log("local tts: job %d (%d chars, engine %s)", job.n, #text, e.ready and "ready" or "loading")
+    log("local tts: job %d (%d chars, engine %s, queue depth %d)", job.n, #text, e.ready and "ready" or "loading", #e.queue - 1)
+    if traced then
+        trace.mark("queued", "tts queued", ("queue depth %d ahead, engine %s"):format(#e.queue - 1, e.ready and "ready" or "loading"))
+        if #e.queue == 1 then
+            trace.mark("started", "tts started", "job " .. job.n)
+        end
+    end
     e.proc:write(text:gsub("[\r\n]+", " ") .. "\n")
 end
 
 --- Speech for `texts` as one bundle starting at chunk `first_idx`, like `voice.tts` but made locally; `on_done(err, bundle)`.
-function M.tts(texts, first_idx, on_done)
+function M.tts(texts, first_idx, on_done, opts)
+    local traced = opts and opts.trace
     local wavs, left, failed = {}, #texts, nil
     for i, text in ipairs(texts) do
         render(text, function(err, wav)
@@ -190,7 +209,7 @@ function M.tts(texts, first_idx, on_done)
             end
             local bytes, offsets, duration = M.join_wavs(wavs)
             on_done(nil, { texts = texts, offsetsMs = offsets, durationMs = duration, bytes = bytes, firstIdx = first_idx, arrived_ms = os.time() * 1000, id = "local" })
-        end)
+        end, traced)
     end
 end
 

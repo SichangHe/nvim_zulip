@@ -398,7 +398,7 @@ end
 local spawn = M.spawn
 
 --- Speech for `texts` (a few chunks) in one request, as a bundle starting at chunk `first_idx`; `on_done(err, bundle)`.
-function M.tts(texts, first_idx, on_done)
+function M.tts(texts, first_idx, on_done, opts)
     local local_tts = require("zulip.local_tts")
     local function from_server()
         log("tts: %d chunk(s) from the voice service", #texts)
@@ -429,7 +429,7 @@ function M.tts(texts, first_idx, on_done)
                 return from_server()
             end
             on_done(nil, bundle)
-        end)
+        end, opts)
     end
     from_server()
 end

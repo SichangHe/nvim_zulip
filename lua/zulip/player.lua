@@ -28,6 +28,8 @@ local DEBOUNCE_MS = 250
 local TICK_MS = 100
 vim.api.nvim_set_hl(0, "ZulipReading", { default = true, link = "Visual" })
 
+local trace = require("zulip.trace")
+
 local function log(...)
     voice.log(...)
 end
@@ -432,7 +434,7 @@ local function get_bundle(item, idx, on_done, now)
             return done()
         end
         voice.fetch(rendered, done)
-    end)
+    end, { trace = now })
 end
 
 --- Event tags of the core's `play_step` (`src/ffi.rs`); the core's items are the chunks of all messages of the run in a row.
@@ -467,6 +469,9 @@ local function load(run, gen)
     local item = run.items[run.i]
     if not item then
         return feed(run, LOADED, gen, 0)
+    end
+    if not trace.active() then
+        trace.begin("load")
     end
     M.last[run.key] = { id = item.message.id, idx = run.idx }
     highlight(run, true)
@@ -536,7 +541,27 @@ local function start_process(run, gen)
     end
     vim.list_extend(cmd, vim.list_slice(config.voice.play_cmd, 2))
     log("player: start %s at chunk %d (+%d ms), %d bytes, %d chunk(s)", cmd[1], run.idx, offset_ms, #bytes, #bundle.texts)
-    run.proc = voice.spawn(cmd, { stdin = bytes, text = false }, function(result)
+    -- ffplay prints its status line (to stderr) once audio runs, but not at -loglevel quiet: the first such output is the "first audio" mark
+    local spawn_opts = { stdin = bytes, text = false }
+    local errs = ""
+    if trace.active() and cmd[1]:match("ffplay$") then
+        for i, a in ipairs(cmd) do
+            if a == "-loglevel" and cmd[i + 1] == "quiet" then
+                cmd[i + 1] = "info"
+                spawn_opts.stderr = function(_, chunk)
+                    if chunk then
+                        if #errs < 2000 then errs = errs .. chunk end
+                        vim.schedule(function()
+                            trace.mark("first_audio", "first audio (approximate: first ffplay stderr output)")
+                            trace.finish()
+                        end)
+                    end
+                end
+            end
+        end
+    end
+    run.proc = voice.spawn(cmd, spawn_opts, function(result)
+        result.stderr = result.stderr or errs
         M.procs[proc_key] = nil
         log("player: exit code %d after %d ms%s", result.code, vim.uv.now() - started_ms, (M.run ~= run or run.gen ~= epoch) and " (superseded)" or "")
         if M.run ~= run or run.gen ~= epoch then
@@ -561,6 +586,7 @@ local function start_process(run, gen)
         end
         feed(run, ENDED)
     end)
+    trace.mark("spawned", "player spawned", cmd[1])
     M.procs[proc_key] = run.proc
     run.play = { item = item, bundle = bundle, offset_ms = offset_ms, started_ms = started_ms + M.LEAD_IN_MS, speed = speed }
     local next_idx = bundle.firstIdx + #bundle.texts
@@ -659,6 +685,7 @@ M.holders = {}
 --- Read `messages` (`{ id, sender_full_name, content }`) of the conversation buffer `buf` with key `key`
 --- from `idx` of the first one, replacing any reading; `mark(id)` is called as each message ends.
 function M.read(buf, key, messages, idx, mark)
+    trace.begin("read")
     local inherited = M.run and M.run.held and M.run.holders or M.holders   -- a hold outlives the reading it was made on
     inherited = vim.deepcopy(inherited)
     M.holders = {}
