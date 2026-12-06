@@ -67,6 +67,7 @@ function M.wanted(message, my_id)
 end
 
 --- Listen for urgent messages on their own event queue, independent of the sidebar.
+local seen = {}
 function M.start()
     if not config.notify.enabled or vim.fn.filereadable(vim.fn.expand(config.zuliprc)) == 0 then
         return
@@ -75,7 +76,8 @@ function M.start()
     require("zulip.events").start(function(events)
         for _, event in ipairs(events or {}) do
             local message = event.message
-            if event.type == "message" and message and M.wanted(message, api.account and api.account.user_id) then
+            if event.type == "message" and message and M.wanted(message, api.account and api.account.user_id) and not seen[message.id] then
+                seen[message.id] = true
                 M.show(("Zulip %s > %s"):format(message.display_recipient, message.subject), message.sender_full_name .. ": " .. message.content, message.subject)
             end
         end
