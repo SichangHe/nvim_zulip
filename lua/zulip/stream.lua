@@ -276,7 +276,7 @@ function M.start(language, handlers)
                     if item.kind == "partial" then
                         handlers.on_partial(item.text)
                     elseif item.kind == "seg" then
-                        if handlers.on_segment then handlers.on_segment(item.index, item.text) end
+                        if handlers.on_segment then handlers.on_segment(item.index, item.text, item.seconds) end
                     elseif item.kind == "kws" then
                         log("stream: keyword %s at %.2f s of the take", item.word, item.seconds)
                         if handlers.on_kws then

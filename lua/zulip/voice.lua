@@ -1366,7 +1366,10 @@ function M.listen_stream(on_text, on_done, on_kws)
             on_kws(word, tr, seconds)
         end or nil,
         on_partial = partial,
-        on_segment = function(index, text) stream.commit(tr, index, text) end,
+        on_segment = function(index, text, seconds)
+            stream.commit(tr, index, text)
+            if config.voice.kws ~= false then require("zulip.handsfree").segment(text, seconds) end   -- the core cuts the reply at the end word by these times
+        end,
         on_output = function() listener.last_output_ms = vim.uv.now() end,
         on_exit = function(result)
             listener.stopped = true

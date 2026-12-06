@@ -22,7 +22,7 @@ local M = {
 }
 
 local lib, h
-local TAG = { config = 0, topics = 1, voice_on = 2, dictating = 3, keyword = 4, onset = 5, partial = 6, final = 7, failed = 8, chunk_started = 9, chunk_ended = 10, message = 11, thread = 12, tap = 13, timer = 14, sound_done = 15, urgent = 16 }
+local TAG = { config = 0, topics = 1, voice_on = 2, dictating = 3, keyword = 4, onset = 5, partial = 6, final = 7, failed = 8, chunk_started = 9, chunk_ended = 10, message = 11, thread = 12, tap = 13, timer = 14, sound_done = 15, urgent = 16, segment = 17 }
 local KW = { ATTENTION = 0, POTATO = 1, TORNADO = 2, TOMATO = 3 }
 local STATE = { session = 1, command = 2, suspended = 4, choice = 8, held = 16, sound = 32 }
 local EARCON = { ready = "ready", command = "command", done = "done", cancel = "cancel", empty = "empty", tick = "tick", pulse_input = "pulseInput", pulse_command = "pulseCommand" }
@@ -286,6 +286,12 @@ function M.kws(word, _, seconds)
     if not M.on or voice.session then return end
     voice.log("voice control: on-device keyword %s", word)
     M.step(TAG.keyword, "", KW[word] or 3, (seconds or 0) * 1000)
+end
+
+--- A committed segment of the take began at `seconds` of the audio clock (`seg: INDEX START TEXT`): the core cuts the reply at the spotter's end word by time.
+function M.segment(text, seconds)
+    if not M.on then return end
+    M.step(TAG.segment, text, (seconds or 0) * 1000)
 end
 
 --- Whether command mode is open now (`player` holds reading that starts meanwhile).
