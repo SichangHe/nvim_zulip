@@ -200,11 +200,10 @@ end
 
 function M._blocks(content)
     local blocks, from, last, in_code, parts = {}, nil, 0, false, {}
-    local quoted = false -- the current line is inside a block quote; its `>` markers are stripped before parsing
+    local quoted, quote_id = false, 0 -- the current line is inside a block quote (numbered `quote_id`); its `>` markers are stripped before parsing
     local function flush()
         if from and table.concat(parts, " "):match("%w") then
-            local speech = speech_text(table.concat(parts, " "))
-            blocks[#blocks + 1] = { speech = quoted and ("quote: " .. speech .. " unquote") or speech, first = from, last = last }
+            blocks[#blocks + 1] = { speech = speech_text(table.concat(parts, " ")), first = from, last = last, quote = quoted and quote_id or nil }
         end
         from, parts = nil, {}
     end
@@ -217,6 +216,9 @@ function M._blocks(content)
         end
         if is_quoted ~= quoted and not in_code then
             flush()
+        end
+        if is_quoted and not quoted then
+            quote_id = quote_id + 1
         end
         quoted = is_quoted
         if footer and vim.trim(line) ~= "" and not line:match("^%s*[-*]%s+") and not M.is_footer_heading(line) then
@@ -246,6 +248,16 @@ function M._blocks(content)
         end
     end
     flush()
+    -- a whole block quote is spoken "quote: " once at its start and " unquote" once at its end
+    for i, block in ipairs(blocks) do
+        local q = block.quote
+        if q and (not blocks[i - 1] or blocks[i - 1].quote ~= q) then
+            block.speech = "quote: " .. block.speech
+        end
+        if q and (not blocks[i + 1] or blocks[i + 1].quote ~= q) then
+            block.speech = block.speech .. " unquote"
+        end
+    end
     return blocks
 end
 

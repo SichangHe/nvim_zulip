@@ -14,7 +14,9 @@ end
 check("quoted code skipped, normal text after", said("> ```\n> const x = 1;\n> y > 2\n> ```\nAfter it."), { "After it." })
 check("quoted paragraph", said("> First line\n> second line."), { "quote: First line second line. unquote" })
 check("nested quotes", said("> a\n> > b\n> >c\n>>d"), { "quote: a b c d unquote" })
-check("list and heading in a quote", said("> - item one\n> # Head"), { "quote: item one unquote", "quote: Head unquote" })
+check("list and heading in a quote", said("> - item one\n> # Head"), { "quote: item one", "Head unquote" })
+check("multi-paragraph quote with blank quoted lines is one quote", said("> Para one.\n> More.\n>\n> Para two.\n> \n> - bullet\nAfter."), { "quote: Para one. More.", "Para two.", "bullet unquote", "After." })
+check("separate quotes", said("> One.\n\nMid.\n\n> Two."), { "quote: One. unquote", "Mid.", "quote: Two. unquote" })
 check("plain text around a quote", said("Before.\n> Quoted.\nAfter."), { "Before.", "quote: Quoted. unquote", "After." })
 for _, b in ipairs(voice._blocks("> a\n>> b\n> > ```\n> > x\n> > ```")) do
     check("no > in speech", b.speech:find(">", 1, true), nil)
