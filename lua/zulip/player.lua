@@ -697,7 +697,17 @@ function M.read(buf, key, messages, idx, mark)
         return fail(lib)
     end
     M.h = M.h or lib.play_new()
-    local run = { buf = buf, key = key, following = config.voice.follow, i = 1, idx = idx or 0, gen = 0, state = "loading", items = vim.tbl_map(item_of, messages), mark = mark }
+    local run = { buf = buf, key = key, following = config.voice.follow, i = 1, idx = idx or 0, gen = 0, state = "loading", items = {}, mark = mark }
+    -- Speech preparation (blocks, chunking) is the slow part of opening a thread with many unread messages: only the messages up to the
+    -- first one with something to say are prepared before Play; the rest are appended to the core one per loop turn.
+    local later = {}
+    for _, message in ipairs(messages) do
+        if #later == 0 and (#run.items == 0 or run.items[#run.items].n == 0) then
+            run.items[#run.items + 1] = item_of(message)
+        else
+            later[#later + 1] = message
+        end
+    end
     for _, message in ipairs(messages) do
         queued[message.id] = true
     end
@@ -718,6 +728,20 @@ function M.read(buf, key, messages, idx, mark)
             end
         end
         feed(run, PLAY, flat_of(run, #run.items + 1, 0), start)
+        local function prepare_next(k)
+            local message = later[k]
+            if not message or M.run ~= run then
+                return
+            end
+            local item = item_of(message)
+            run.items[#run.items + 1] = item
+            feed(run, APPEND, item.n)
+            vim.schedule(function() prepare_next(k + 1) end)
+        end
+        if #later > 0 then
+            log("player: %d more message(s) are prepared one per loop turn", #later)
+            vim.schedule(function() prepare_next(1) end)
+        end
         if next(inherited) then   -- a hold is on: this reading waits for the release instead of talking over the human
             run.holders, run.held = inherited, true
             feed(run, PAUSE, 0)
