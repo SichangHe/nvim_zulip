@@ -336,6 +336,12 @@ function M.kws(word, _, seconds)
     M.step(TAG.keyword, "", KW[word] or 3, (seconds or 0) * 1000)
 end
 
+--- wstt ended a clip (a committed segment): the speech of utterance `id` is over, its transcript is still to come, and it must not hold reading meanwhile (core `ClipEnd`, tag 23).
+function M.clip_end(id)
+    if not M.on or not id or id > seen_utt or id <= 0 then return end
+    M.step(23, "", id)
+end
+
 --- A committed segment of the take began at `seconds` of the audio clock (`seg: INDEX START TEXT`): the core cuts the reply at the spotter's end word by time.
 function M.segment(text, seconds)
     if not M.on then return end

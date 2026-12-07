@@ -114,6 +114,8 @@ function M.start(language, handlers)
                         handlers.on_partial(item.text)
                     elseif item.kind == "seg" then
                         if handlers.on_segment then handlers.on_segment(item.index, item.text, item.seconds) end
+                        -- wstt committed a segment: its speech is over (the transcript of the take keeps coming); the core's `ClipEnd` (tag 23) stops it holding reading
+                        if handlers.on_clip_end then handlers.on_clip_end(item.index) end
                     elseif item.kind == "kws" then
                         log("stream: keyword %s at %.2f s of the take", item.word, item.seconds)
                         if handlers.on_kws then
