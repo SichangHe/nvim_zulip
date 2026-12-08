@@ -132,7 +132,9 @@ function act.play()
     else   -- nothing loaded (e.g. after a switch): continue this conversation's reading where it stopped
         local conv = require("zulip.conversation")
         local cur = conv.current
-        if cur and conv.bufs[cur.key] then conv.resume_reading(conv.bufs[cur.key], cur) end
+        local buf = cur and conv.bufs[cur.key]
+        -- 🧑 "it doesn't play even after I said resume. I see there are something to play": else the unread messages of this thread
+        if buf and not conv.resume_reading(buf, cur) and not conv.read_unread(buf, cur) then voice.log("voice core: Play, but nothing to read in %s", cur.key) end
     end
 end
 function act.pause() if player.run and not player.paused() then player.toggle_pause() end end

@@ -287,6 +287,17 @@ function M.resume_reading(buf, conversation)
     return true
 end
 
+--- Start reading the first unread message of others in `buf` (`conversation`), through the later ones. Returns whether there was one.
+--- The core's `Play` when nothing is loaded and no reading of this thread was cut off (a switch made in command mode starts none).
+function M.read_unread(buf, conversation)
+    local shown = M.shown[buf]
+    local first = shown and vim.iter(shown.messages):find(function(m) return shown.unread[m.id] and m.sender_id ~= api.account.user_id end)
+    if not first or player.run or voice.session then return false end
+    voice.log("player: reading the unread of %s from message %d", conversation.key, first.id)
+    read_from(buf, conversation, first.id, 0)
+    return true
+end
+
 --- Move `delta` (+1 or -1) by `unit` (`chunk` or `message`). While reading that moves the reading;
 --- otherwise it starts reading: previous replays the last chunk or message heard, next starts after it;
 --- with nothing heard it starts from the cursor message (its last chunk for previous chunk).

@@ -180,6 +180,15 @@ do -- 🧑 URGENT "I presume I'm sending messages to the wrong agents": after sw
     local buf = hf.ctx.compose()
     check("its compose buffer is that conversation's", vim.b[buf].zulip_conversation and vim.b[buf].zulip_conversation.key, A.key)
     hf.on = false
+    -- 🧑 2026-12-07 "it doesn't play even after I said resume. I see there are something to play": the core's `Play` with nothing loaded and no reading cut off reads the unread messages of the thread shown
+    local abuf = conv.bufs[A.key]
+    player.last, config.voice.autoplay = {}, false
+    config.voice.play_cmd = { "sleep", "30" }
+    check("nothing unread: nothing starts", conv.read_unread(abuf, A), false)
+    conv.shown[abuf].unread[1] = true
+    check("unread messages start", conv.read_unread(abuf, A), true)
+    check("the reading runs", player.run ~= nil, true)
+    player.stop()
 end
 
 do -- 🧑 "make the urgent channels just redirect the human to the real channels"
