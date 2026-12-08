@@ -661,14 +661,52 @@ function M.on_delete(ids)
                 local run = player.run
                 local item = run and run.buf == buf and run.items and run.items[run.i]
                 if item and M.deleted[item.message.id] then
-                    voice.log("conversation: message %s being read was deleted: stopping its speech", tostring(item.message.id))
-                    player.stop()
+                    voice.log("conversation: message %s being read was deleted: stopping its speech, waiting %d ms for its replacement", tostring(item.message.id), M.REPLACE_WAIT_MS)
+                    M.await_replacement(buf, conversation, item.message, run.idx)
                 end
                 apply(conversation, buf, kept, nil, #vim.fn.win_findbuf(buf) == 0)
             end
         end
     end
     return touched
+end
+
+M.REPLACE_WAIT_MS = 4000
+
+--- 🧑 "Playback cuts off mid-message while reading an agent's reply.": an agent replaces its message by deleting it and posting the new text.
+--- Reading never ends in silence: the speech stops at once (the text is gone), and a message of the same sender in the same conversation within
+--- `REPLACE_WAIT_MS` is read in its place, from the chunk the old one had reached (as far as both texts agree); without one the reading goes on with
+--- what came after the deleted message.
+function M.await_replacement(buf, conversation, message, idx)
+    player.stop()
+    local wait = { buf = buf, key = conversation.key, sender_id = message.sender_id, id = message.id, content = message.content or "", idx = idx or 0 }
+    M.replacing = wait
+    vim.defer_fn(function()
+        if M.replacing ~= wait then return end
+        M.replacing = nil
+        local shown = M.shown[buf]
+        if not (valid(buf) and shown and not player.run and M.current and M.current.key == wait.key) then return end
+        local after = vim.tbl_filter(function(m) return m.id > wait.id and m.sender_id ~= api.account.user_id end, shown.messages)
+        if #after == 0 then return end
+        voice.log("conversation: no replacement of message %d: reading on with message %d", wait.id, after[1].id)
+        player.read(buf, wait.key, after, 0, function(id) mark_upto(buf, id) end)
+    end, M.REPLACE_WAIT_MS)
+end
+
+--- `message` just arrived: it is the replacement a reading waits for when it has the same sender and conversation. Returns whether it started.
+local function read_replacement(buf, key, message)
+    local wait = M.replacing
+    if not (wait and wait.key == key and wait.sender_id == message.sender_id and message.id > wait.id and not player.run) then return false end
+    M.replacing = nil
+    local old, new = wait.content, message.content or ""
+    local same = 0
+    while same < #old and same < #new and old:byte(same + 1) == new:byte(same + 1) do same = same + 1 end
+    local n_chunks = #select(1, voice.play_chunks(voice.blocks(new)))
+    local idx = math.max(0, math.min(n_chunks - 1, math.floor(wait.idx * same / math.max(#old, 1))))
+    voice.log("conversation: message %d replaces the one being read (%d): reading it from chunk %d of %d", message.id, wait.id, idx, n_chunks)
+    local shown = M.shown[buf]
+    player.read(buf, key, vim.tbl_filter(function(m) return m.id == message.id end, shown.messages), idx, function(id) mark_upto(buf, id) end)
+    return true
 end
 
 --- An `update_message` event: new content replaces the text in the cache and buffer; a move to another topic or channel is a delete from this conversation.
@@ -736,6 +774,7 @@ function M.on_message(event)
         end
     end
     apply(conversation, buf, merged, nil, true)
+    read_replacement(buf, key, message)
     return true
 end
 

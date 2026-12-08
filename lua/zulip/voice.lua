@@ -1340,6 +1340,7 @@ function M.listen(on_text, on_done, on_kws)
 end
 
 M.STREAM_DEAD_MS = 10000
+M.MIC_RETRY_MS, M.MIC_RETRY_MAX_MS = 2000, 30000
 
 --- The hands-free listener on `wstt record`: `on_text(utterance, id, quiet)` gets the words said since the last quiet each
 --- time they change (`quiet` false), then once more when the speech stopped (`quiet` true); a keyword shows up in the first form
@@ -1390,6 +1391,7 @@ function M.listen_stream(on_text, on_done, on_kws)
     local handlers = {
         on_ready = function(ms)
             log("stream: recording after %d ms", ms)
+            -- recording is not hearing: the loss ends with the first output after the start
         end,
         on_kws = config.voice.kws ~= false and on_kws and function(word, seconds)
             on_kws(word, tr, seconds)
@@ -1400,7 +1402,10 @@ function M.listen_stream(on_text, on_done, on_kws)
             if config.voice.kws ~= false then require("zulip.handsfree").segment(text, seconds) end   -- the core cuts the reply at the end word by these times
         end,
         on_clip_end = function() if config.voice.kws ~= false then require("zulip.handsfree").clip_end(require("zulip.stream").id(tr)) end end,
-        on_output = function() listener.last_output_ms = vim.uv.now() end,
+        on_output = function()
+            listener.last_output_ms = vim.uv.now()
+            if M.mic_lost and M.on_mic_back then M.mic_lost = nil; M.on_mic_back() end
+        end,
         on_exit = function(result)
             listener.stopped = true
             listener.timer:stop()
@@ -1412,13 +1417,22 @@ function M.listen_stream(on_text, on_done, on_kws)
             if listener.restarting then
                 if listener.quit then
                     local cmd = vim.list_extend(vim.deepcopy(config.voice.local_stt), { "quit" })
-                    pcall(function() M.spawn(cmd, { text = true }, function(r) log("stream: wstt quit exited %d", r.code) vim.schedule(function() M.listen_stream(on_text, function() end, on_kws) end) end) end)
+                    pcall(function() M.spawn(cmd, { text = true }, function(r) log("stream: wstt quit exited %d", r.code) vim.defer_fn(function() M.listen_stream(on_text, function() end, on_kws) end, M.MIC_RETRY_MS) end) end)
                     return
                 end
                 return M.listen_stream(on_text, function() end, on_kws)
             end
-            if M.on_listener_stop and not listener.stopped_by_user then
-                M.on_listener_stop()
+            -- 🧑 2026-12-08 "Voice control randomly turns off, and the app says the microphone is off. The human did nothing to cause it.": a recorder that
+            -- dies on its own is a lost microphone, not an off switch: say why once and start it again, 2 s, 4 s, ... 30 s apart, until it records or the human turns voice control off
+            if not listener.stopped_by_user and M.on_listener_stop then
+                local lost = M.mic_lost or { tries = 0 }
+                lost.tries, M.mic_lost = lost.tries + 1, lost
+                M.on_listener_stop(lost.tries == 1 and ("the recorder ended: " .. vim.trim(result.stderr or "")) or nil)
+                local delay_ms = math.min(M.MIC_RETRY_MAX_MS, M.MIC_RETRY_MS * 2 ^ (lost.tries - 1))
+                log("stream: recorder lost (try %d); starting it again in %d s", lost.tries, delay_ms / 1000)
+                vim.defer_fn(function()
+                    if M.mic_lost == lost and not M.listener and require("zulip.handsfree").on then M.listen_stream(on_text, function() end, on_kws) end
+                end, delay_ms)
             end
         end,
     }
@@ -1489,6 +1503,7 @@ end
 
 --- Stop the hands-free listener.
 function M.unlisten()
+    M.mic_lost = nil
     if M.listener and not M.listener.stopped then
         M.listener.stopped_by_user = true
         M.listener.recorder:write("q")

@@ -46,6 +46,7 @@ local function words(p)
     elseif k == "playing" then return "playing"
     elseif k == "sending_log" then return "sending the log"
     elseif k == "log_failed" then return "the log was not sent"
+    elseif k == "mic_lost" then return "microphone lost, trying again"
     elseif k == "nav" then
         local dir, count, whole, unread, restart, end_ = tonumber(a[1]), tonumber(a[2]), a[3] == "1", a[4] == "1", a[5] == "1", a[6] == "1"
         local w = unread and "first unread" or end_ and "latest message" or restart and "from the start" or dir == 0 and "again" or (dir > 0 and "next" or "back") .. (whole and " message" or "")
@@ -382,17 +383,21 @@ local function stop_timers()
     if poll then poll:stop(); poll:close(); poll = nil end
 end
 
-voice.on_listener_stop = function()
-    if M.on then
-        voice.log("voice control stopped: the recorder ended")
-        M.on = false
-        stop_timers()
-        M.step(TAG.voice_on, "", 0)
-        M.reply = nil
-        vim.notify("zulip voice: voice control stopped, the microphone recorder ended (see :ZulipVoiceLog)", vim.log.levels.WARN)
-        voice.earcon("error")
-        player.paint()
-    end
+--- A recorder that ended by itself: voice control stays on (only the human's command or `M.shutdown` turns it off); the core says why once (`MicLost`, tag 24; an older core: the notification and the error earcon), `voice.listen_stream` starts it again.
+voice.on_listener_stop = function(reason)
+    if not (M.on and reason) then return end
+    voice.log("voice control: microphone lost, voice control stays on: %s", reason)
+    vim.notify("zulip voice: microphone lost (" .. reason .. "); trying again (see :ZulipVoiceLog)", vim.log.levels.WARN)
+    if pcall(function() return lib.vs_mic_events end) then M.step(24, reason:sub(1, 120)) else voice.earcon("error") end
+    player.paint()
+end
+
+--- The recorder hears again.
+voice.on_mic_back = function()
+    if not M.on then return end
+    voice.log("voice control: microphone back")
+    if pcall(function() return lib.vs_mic_events end) then M.step(25, "") else voice.earcon("ready") end
+    player.paint()
 end
 
 --- Stop the timers and mark voice control off without saving (a reload; `voice.shutdown` stops the listener); `M.toggle` starts it again.
