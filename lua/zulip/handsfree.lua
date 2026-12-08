@@ -291,10 +291,10 @@ local function watch()
     end
 end
 
-local function push_config()
+function M.push_config()
     local v = config.voice
     local lines = { "start=" .. (v.start_word or "attention"):lower(), "command=" .. (v.command_word or "potato"):lower(), "end=" .. (v.end_word or "tomato"):lower(),
-        "cancel=" .. (v.cancel_word or "tornado"):lower(), "autoplay=0", "long_silence_ms=" .. math.floor((v.long_silence_s or 20) * 1000) }   -- reading after a switch is `conversation`'s; after a reply, `resume_reading`
+        "cancel=" .. (v.cancel_word or "tornado"):lower(), "autoplay=" .. (v.autoplay and 1 or 0), "long_silence_ms=" .. math.floor((v.long_silence_s or 20) * 1000) }   -- 🧑 "after a switch, if autoplay is on ... the core sends Play": the core decides, not the shell (whose autoplay was skipped while the command session's reply was still open)
     M.step(TAG.config, table.concat(lines, "\n"))
 end
 
@@ -310,7 +310,7 @@ end
 
 --- An urgent message arrived in `topic`: the core releases its sound only in standby while the human is neither speaking nor dictating (it runs, quietly, even with voice control off).
 function M.urgent(topic)
-    if not lib then lib = core.lib(); h = lib.vs_new(); push_config() end
+    if not lib then lib = core.lib(); h = lib.vs_new(); M.push_config() end
     if not poll then poll = vim.uv.new_timer(); poll:start(250, 250, vim.schedule_wrap(watch)) end
     M.step(TAG.urgent, topic)
 end
@@ -322,7 +322,7 @@ local function owns_sounds()
     if not lib then
         local ok, l = pcall(core.lib)
         if not ok or not pcall(function() return l.vs_owns_sounds end) or l.vs_owns_sounds() ~= 1 then return false end
-        lib = l; h = lib.vs_new(); push_config()
+        lib = l; h = lib.vs_new(); M.push_config()
     elseif not pcall(function() return lib.vs_owns_sounds end) then return false end
     if not poll then poll = vim.uv.new_timer(); poll:start(250, 250, vim.schedule_wrap(watch)) end
     return true
@@ -420,7 +420,7 @@ function M.toggle(ctx)
         end
         M.on = true
         seen_utt, dictating = 0, false
-        push_config()
+        M.push_config()
         M.step(TAG.voice_on, "", 1)
         poll = vim.uv.new_timer()
         poll:start(250, 250, vim.schedule_wrap(watch))

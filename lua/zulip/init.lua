@@ -60,6 +60,7 @@ function M.setup(opts)
     end, { nargs = "?" })
     vim.api.nvim_create_user_command("ZulipAutoplay", function()
         config.voice.autoplay = not config.voice.autoplay
+        require("zulip.handsfree").push_config()
         require("zulip.local_tts").warm()
         require("zulip.state").save()
         player.paint()
