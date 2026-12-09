@@ -1340,6 +1340,7 @@ function M.listen(on_text, on_done, on_kws)
 end
 
 M.STREAM_DEAD_MS = 10000
+M.KWS_DEAF_MS = 8000
 M.MIC_RETRY_MS, M.MIC_RETRY_MAX_MS = 2000, 30000
 
 --- The hands-free listener on `wstt record`: `on_text(utterance, id, quiet)` gets the words said since the last quiet each
@@ -1363,10 +1364,12 @@ function M.listen_stream(on_text, on_done, on_kws)
     listener.last_output_ms = vim.uv.now()
     local function tick()
         local silent = vim.uv.now() - listener.last_output_ms
-        if not listener.stopped and not listener.restarting and silent > M.STREAM_DEAD_MS then
+        -- a keyword heard and no partial after it within KWS_DEAF_MS: the stream hears but delivers no transcript (a takeover that lost it), so it counts as dead too
+        local deaf = listener.kws_ms and vim.uv.now() - listener.kws_ms > M.KWS_DEAF_MS
+        if not listener.stopped and not listener.restarting and (silent > M.STREAM_DEAD_MS or deaf) then
             -- 🧑 2026-12-04 "wstt stops working after a while ... I just quit it, and now it works" (three times): restarting only
             -- `wstt record` looped (the mic opened and closed every 10 s); a deaf stream always restarts the daemon too
-            log("stream: no output from wstt for %d s while voice control is on; running `wstt quit` and restarting the stream", silent / 1000)
+            log("stream: %s; running `wstt quit` and restarting the stream", deaf and ("a keyword and no transcript for %d s"):format((vim.uv.now() - listener.kws_ms) / 1000) or ("no output from wstt for %d s while voice control is on"):format(silent / 1000))
             listener.restarting, listener.stopped_by_user = true, true
             listener.quit = true
             listener.recorder:kill(15)
@@ -1381,6 +1384,7 @@ function M.listen_stream(on_text, on_done, on_kws)
         if id then feed("done", "", id) end
     end
     local function partial(text)
+        listener.kws_ms = nil
         split_done()
         feed("partial", text)
         split_done()
@@ -1394,6 +1398,7 @@ function M.listen_stream(on_text, on_done, on_kws)
             -- recording is not hearing: the loss ends with the first output after the start
         end,
         on_kws = config.voice.kws ~= false and on_kws and function(word, seconds)
+            listener.kws_ms = listener.kws_ms or vim.uv.now()
             on_kws(word, tr, seconds)
         end or nil,
         on_partial = partial,

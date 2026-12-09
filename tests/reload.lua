@@ -121,6 +121,13 @@ local quit_logged = false
 for _, l in ipairs(nv.log_lines()) do if l:find("wstt quit exited", 1, true) then quit_logged = true end end
 check("a still-silent stream runs wstt quit and restarts", quit_logged and nv.listener ~= nil and nv.listener ~= deaf, true)
 nv.STREAM_DEAD_MS = 10000
+-- a keyword and no transcript after it (the stream hears but delivers nothing) is a dead stream too
+local kws_deaf = nv.listener
+kws_deaf.recorder.handlers.on_kws("POTATO", 1)
+nv.KWS_DEAF_MS = 200
+vim.wait(5000, function() return nv.listener and nv.listener ~= kws_deaf end, 50)
+check("a keyword with no partial restarts the stream", nv.listener ~= nil and nv.listener ~= kws_deaf, true)
+nv.KWS_DEAF_MS = 8000
 check("hands-free ctx is the current conversation's", require("zulip.handsfree").ctx, conv.ctxs[A.key])
 check("current conversation", conv.current.key, A.key)
 check("previous conversation", conv.previous and conv.previous.key, B.key)
