@@ -364,6 +364,52 @@ function S.end_word_final_only(e2e) end_word_once(e2e, "stt", false) end
 function S.end_word_final_twice(e2e) end_word_once(e2e, "both", true) end
 function S.end_word_final_only_twice(e2e) end_word_once(e2e, "stt", true) end
 
+--- The voice relay and service are down (`mode` `refuse`: connections dropped; `hang`: never answered) and speech is local (wtts, wstt): message reading, tones and spoken prompts
+--- (command confirmations, the thread announcement) all play from the local engine within 2 s of being asked, a dictated reply is still sent, and nothing waits on the relay.
+-- 🧑 nvim report: "speech hangs with the voice services down; local TTS not used".
+local function relay_down(e2e, mode)
+    local w = e2e.start({ ms_per_char = 20, seed = function(w)
+        w.post("alpha", report("alpha", 3))
+        w.post("beta", report("beta", 2))
+        w.relay(mode)
+    end })
+    e2e.open("alpha")
+    local t_on = e2e.now()
+    e2e.voice_on()
+    e2e.wait("reading starts", function() return #speech_starts(e2e) > 0 end, 2000)
+    local first = speech_starts(e2e)[1]
+    e2e.ck("the first message is read within 2 s of voice control on", first and first.at - t_on <= 2000, first and (first.at - t_on) or "never")
+    e2e.ck("the reading was made by local wtts", #e2e.events("wtts", "spoken") > 0 and e2e.log_has("from local speech"), e2e.spoken())
+    vim.wait(800)
+    local conv = require("zulip.conversation")
+    local n, t_cmd = #e2e.events("wtts", "spoken"), e2e.now()
+    w.command("switch next")
+    e2e.wait("switched to beta", function() return conv.current.topic == "beta" end, 2000)
+    e2e.wait("the new thread is announced by local wtts", function() return table.concat(e2e.spoken(n), " "):find("Now on beta", 1, true) ~= nil end, 2000)
+    local told = e2e.events("play", "play_start", function(e) return e.rate == 24000 and e.at > t_cmd end)[1]
+    e2e.ck("the prompt plays within 2 s of the command", told and told.at - t_cmd <= 2000, told and (told.at - t_cmd) or "never")
+    e2e.ck("tones played", #e2e.events("plugin", "earcon") > 0, "no tone")
+    local t_pause = e2e.now()
+    n = #e2e.events("wtts", "spoken")
+    w.command("pause")
+    e2e.wait("pause is spoken", function() return table.concat(e2e.spoken(n), " "):find("paused", 1, true) ~= nil end, 2000)
+    local p = e2e.events("wtts", "spoken", function(e) return e.text == "paused" end)[1]
+    e2e.ck("the pause prompt is made within 2 s", p and p.at - t_pause <= 2000, p and (p.at - t_pause) or "never")
+    w.command("resume")
+    e2e.wait("reading resumes", function() return first_after(speech_starts(e2e), t_pause + 1000) ~= nil end, 4000)
+    vim.wait(1000)
+    w.reply("fix the build")
+    e2e.wait("the reply is posted", function() return #posts(e2e) > 0 end, 4000)
+    e2e.ck("the reply is posted once", #posts(e2e) == 1, posts(e2e))
+    local unanswered = vim.uv.now()
+    vim.wait(100)
+    e2e.ck("the editor is not blocked (a wait returns on time)", vim.uv.now() - unanswered < 1000)
+    e2e.ck("no speech failed over to the voice service", not e2e.log_has("falling back to the voice service") and not e2e.log_has("from the voice service"), vim.iter(require("zulip.voice").log_lines()):filter(function(l) return l:find("voice service") end):totable())
+    e2e.ck("the relay was asked at most for the log, never for speech or transcription", #e2e.events("zulip", "relay_post") == 0, e2e.events("zulip", "relay_post"))
+end
+function S.relay_refused_local_voice(e2e) relay_down(e2e, "refuse") end
+function S.relay_hung_local_voice(e2e) relay_down(e2e, "hang") end
+
 --- Scenarios that fail on the current code, with what is wrong: `all.sh` runs them and reports them without failing, and fails when one starts to pass (remove it here then).
 S.known_failing = {
 }

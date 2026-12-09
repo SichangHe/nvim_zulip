@@ -17,6 +17,7 @@ LONGPOLL_S = float(os.environ.get("E2E_LONGPOLL_S", "25"))
 lock = threading.Condition()
 messages, events, next_id, next_event = [], [], [100], [0]
 queues = {"q1": 0}
+relay_mode = ["up"]   # `/_ctl/relay`: `refuse` drops the connection of every call that concerns the voice relay, `hang` never answers it (the voice service or the machine behind it is down)
 
 
 def log(**fields):
@@ -98,7 +99,20 @@ def handle(method, path, q, body):
         return {"result": "success"}
 
 
+def concerns_relay(method, path, q):
+    """Whether the call is addressed to the voice relay channel (looking it up, requesting, reading it, or an event queue narrowed to it)."""
+    probe = " ".join(v for vals in q.values() for v in vals)
+    if path == "/get_stream_id":
+        return q.get("stream", [""])[0] == STREAMS[RELAY]
+    if path == "/messages" and method == "POST":
+        return q.get("to", [""])[0] == str(RELAY)
+    return path in ("/messages", "/register") and (STREAMS[RELAY] in probe or f'"operand": {RELAY}' in probe)
+
+
 def control(op, a):
+    if op == "relay":
+        relay_mode[0] = a["mode"]
+        return {"result": "success"}
     if op == "post":
         m = make(AGENT if a.get("sender", "agent") == "agent" else HUMAN, a.get("stream", 10), a.get("topic", "alpha"), a["content"], a.get("unread", True))
         log(ev="agent_post" if m["sender_id"] == AGENT else "ctl_human_post", id=m["id"], topic=m["subject"], content=m["content"])
@@ -125,6 +139,12 @@ class Handler(BaseHTTPRequestHandler):
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
         if self.headers.get("Content-Type", "").startswith("application/x-www-form-urlencoded"):
             q.update(parse_qs(body))
+        if relay_mode[0] != "up" and concerns_relay(self.command, url.path.removeprefix("/api/v1"), q):
+            log(ev="relay_" + relay_mode[0], path=url.path)
+            if relay_mode[0] == "hang":
+                time.sleep(300)
+            self.close_connection = True
+            return
         out = json.dumps(handle(self.command, url.path.removeprefix("/api/v1"), q, body)).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")

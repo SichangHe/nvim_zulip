@@ -11,6 +11,7 @@ the world around the plugin (nothing in the plugin is replaced)
 - `fake_zulip.py`: HTTP stub, the endpoints the plugin calls (`/register`, `/events` long poll, `/messages`, `/messages/flags`); control calls under `/_ctl/`
 - `fake/wstt`: prints on stderr what the test appends to `$E2E_MIC` (`partial`, `kws`, `seg`, `die`), repeats the take every 0.5 s as the real one
 - `fake/wtts`: silent WAV of `$E2E_MS_PER_CHAR` ms per character; logs each text as `spoken`
+- `/_ctl/relay` (`w.relay("refuse"|"hang")`): the voice relay channel drops or never answers its calls
 - `fake/play`: reads the WAV, sleeps its length, logs `play_start` / `play_end` / `play_cut`
 - every fake appends to `$E2E_LOG`; `lib.lua` adds the plugin's tones (`earcon`); assertions read that timeline and the buffer
 
