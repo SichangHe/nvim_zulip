@@ -660,7 +660,8 @@ function M.on_delete(ids)
                     voice.log("conversation: message %s being read was deleted: stopping its speech; the core decides what is read next", tostring(item.message.id))
                     local idx = run.idx
                     player.stop()
-                    require("zulip.handsfree").deleted(item.message.id, item.message.sender_id, idx or 0)
+                    -- the human's own message is never a message an agent replaces: only others' deletions go to the core
+                    if item.message.sender_id ~= (api.account or {}).user_id then require("zulip.handsfree").deleted(item.message.id, item.message.sender_id, idx or 0) end
                 end
                 apply(conversation, buf, kept, nil, #vim.fn.win_findbuf(buf) == 0)
             end

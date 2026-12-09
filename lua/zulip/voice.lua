@@ -1352,7 +1352,7 @@ function M.listen_stream(on_text, on_done, on_kws)
     local adopted = rawget(_G, "__zulip_stream")
     _G.__zulip_stream = nil
     if adopted and not (adopted.pid and vim.uv.kill(adopted.pid, 0) == 0) then adopted = nil end
-    local tr = adopted and stream.adopt(adopted.tracker, vim.uv.now()) or stream.tracker(vim.uv.now())
+    local tr = adopted and stream.adopt(adopted.tracker, vim.uv.now(), adopted.core_path == require("zulip.core").loaded_path) or stream.tracker(vim.uv.now())
     local function feed(tag, text, a)
         for _, u in ipairs(stream.step(tr, tag, text, a, vim.uv.now())) do on_text(u.text, u.id, u.quiet) end
     end
@@ -1496,7 +1496,7 @@ function M.detach_listener()
     local h = l.recorder.handlers
     h.on_partial, h.on_kws, h.on_ready, h.on_output, h.on_segment, h.on_clip_end = noop, noop, noop, noop, noop, noop
     h.on_exit = function() _G.__zulip_stream = nil end
-    _G.__zulip_stream = { recorder = l.recorder, tracker = l.tracker, pid = l.recorder.pid }
+    _G.__zulip_stream = { recorder = l.recorder, tracker = l.tracker, pid = l.recorder.pid, core_path = require("zulip.core").loaded_path }
     log("stream: left running for the reload (pid %d)", l.recorder.pid)
     return true
 end

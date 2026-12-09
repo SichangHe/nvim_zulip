@@ -34,8 +34,10 @@ function M.step(tr, tag, text, a, now_ms)
 end
 
 --- A tracker handed over by the code before a reload: a handle goes on as it is; the table of the code before the core had one is replaced, its take counting as consumed.
-function M.adopt(old, now_ms)
-    if type(old) == "number" then return old end
+function M.adopt(old, now_ms, same_core)
+    -- a handle is an index into the tables of the core library that made it: a reload onto a newer core file has other tables, and every step on the old handle gives nothing
+    if type(old) == "number" and same_core ~= false then return old end
+    if type(old) == "number" then old = {} end
     local tr = M.tracker(now_ms)
     M.step(tr, "seed", old.text or "", old.id or 1, now_ms)
     return tr
