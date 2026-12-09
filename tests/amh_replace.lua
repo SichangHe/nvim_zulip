@@ -66,7 +66,7 @@ ck("the replacement is read from the chunk reached", #reads == 1 and reads[1].id
 -- no replacement: the reading goes on with what comes after the deleted message
 reads = {}
 player.last[A.key] = { id = 32, idx = 0 }
-player.run = { buf = buf, items = { { message = { id = 32, sender_id = 2 } } }, i = 1, idx = 0 }
+player.run = { buf = buf, items = { { message = { id = 32, sender_id = 3 } } }, i = 1, idx = 0 }
 conv.on_delete({ 32 })
 vim.wait(2000, function() return #reads > 0 end, 10)
 ck("it does not go on before 4 s", #reads == 0, vim.inspect(reads))
@@ -74,7 +74,7 @@ vim.wait(4000, function() return #reads > 0 end, 10)
 ck("without a replacement the reading goes on with the next message", #reads == 1 and reads[1].id > 32 and reads[1].idx == 0, vim.inspect(reads))
 -- a message of another sender is not the replacement
 reads = {}
-player.run = { buf = buf, items = { { message = { id = 34, sender_id = 2 } } }, i = 1, idx = 1 }
+player.run = { buf = buf, items = { { message = { id = 34, sender_id = 4 } } }, i = 1, idx = 1 }
 conv.on_delete({ 34 })
 conv.on_message({ message = { id = 42, sender_id = 9, sender_full_name = "Q", timestamp = 0, content = "other", stream_id = 1, subject = "t", type = "stream", flags = {} } })
 ck("another sender does not replace it", #reads == 0, vim.inspect(reads))
