@@ -279,9 +279,10 @@ function M.resume_reading(buf, conversation)
         return false
     end
     local from = vim.tbl_filter(function(m) return m.id >= last.id and m.sender_id ~= api.account.user_id end, shown.messages)
-    if #from == 0 or from[1].id ~= last.id then
+    if #from == 0 or (from[1].id ~= last.id and not M.deleted[last.id]) then
         return false
     end
+    if from[1].id ~= last.id then last = { id = from[1].id, idx = 0 } end   -- the message reading stopped at was deleted and nothing replaced it: on with the one after it
     voice.log("player: resuming %s at message %d chunk %d", conversation.key, last.id, last.idx)
     player.read(buf, conversation.key, from, last.idx, function(id) mark_upto(buf, id) end)
     return true
@@ -661,8 +662,10 @@ function M.on_delete(ids)
                 local run = player.run
                 local item = run and run.buf == buf and run.items and run.items[run.i]
                 if item and M.deleted[item.message.id] then
-                    voice.log("conversation: message %s being read was deleted: stopping its speech, waiting %d ms for its replacement", tostring(item.message.id), M.REPLACE_WAIT_MS)
-                    M.await_replacement(buf, conversation, item.message, run.idx)
+                    voice.log("conversation: message %s being read was deleted: stopping its speech; the core decides what is read next", tostring(item.message.id))
+                    local idx = run.idx
+                    player.stop()
+                    require("zulip.handsfree").deleted(item.message.id, item.message.sender_id, idx or 0)
                 end
                 apply(conversation, buf, kept, nil, #vim.fn.win_findbuf(buf) == 0)
             end
@@ -671,41 +674,18 @@ function M.on_delete(ids)
     return touched
 end
 
-M.REPLACE_WAIT_MS = 4000
-
---- 🧑 "Playback cuts off mid-message while reading an agent's reply.": an agent replaces its message by deleting it and posting the new text.
---- Reading never ends in silence: the speech stops at once (the text is gone), and a message of the same sender in the same conversation within
---- `REPLACE_WAIT_MS` is read in its place, from the chunk the old one had reached (as far as both texts agree); without one the reading goes on with
---- what came after the deleted message.
-function M.await_replacement(buf, conversation, message, idx)
-    player.stop()
-    local wait = { buf = buf, key = conversation.key, sender_id = message.sender_id, id = message.id, content = message.content or "", idx = idx or 0 }
-    M.replacing = wait
-    vim.defer_fn(function()
-        if M.replacing ~= wait then return end
-        M.replacing = nil
-        local shown = M.shown[buf]
-        if not (valid(buf) and shown and not player.run and M.current and M.current.key == wait.key) then return end
-        local after = vim.tbl_filter(function(m) return m.id > wait.id and m.sender_id ~= api.account.user_id end, shown.messages)
-        if #after == 0 then return end
-        voice.log("conversation: no replacement of message %d: reading on with message %d", wait.id, after[1].id)
-        player.read(buf, wait.key, after, 0, function(id) mark_upto(buf, id) end)
-    end, M.REPLACE_WAIT_MS)
-end
-
---- `message` just arrived: it is the replacement a reading waits for when it has the same sender and conversation. Returns whether it started.
-local function read_replacement(buf, key, message)
-    local wait = M.replacing
-    if not (wait and wait.key == key and wait.sender_id == message.sender_id and message.id > wait.id and not player.run) then return false end
-    M.replacing = nil
-    local old, new = wait.content, message.content or ""
-    local same = 0
-    while same < #old and same < #new and old:byte(same + 1) == new:byte(same + 1) do same = same + 1 end
-    local n_chunks = #select(1, voice.play_chunks(voice.blocks(new)))
-    local idx = math.max(0, math.min(n_chunks - 1, math.floor(wait.idx * same / math.max(#old, 1))))
-    voice.log("conversation: message %d replaces the one being read (%d): reading it from chunk %d of %d", message.id, wait.id, idx, n_chunks)
-    local shown = M.shown[buf]
-    player.read(buf, key, vim.tbl_filter(function(m) return m.id == message.id end, shown.messages), idx, function(id) mark_upto(buf, id) end)
+--- Read message `id` of `conversation` from chunk `idx` (the last chunk of it when the message is shorter), then the messages after it: what the core's `read_from` asks.
+function M.read_message_from(conversation, id, idx)
+    local buf, shown = M.bufs[conversation.key], nil
+    shown = buf and valid(buf) and M.shown[buf]
+    local from = shown and vim.tbl_filter(function(m) return m.id >= id and m.sender_id ~= api.account.user_id end, shown.messages)
+    if not from or #from == 0 or from[1].id ~= id or player.run then
+        voice.log("conversation: cannot read message %d of %s from chunk %d", id, conversation.key, idx)
+        return false
+    end
+    local n_chunks = #select(1, voice.play_chunks(voice.blocks(from[1].content or "")))
+    voice.log("conversation: reading message %d from chunk %d of %d", id, math.min(idx, math.max(n_chunks - 1, 0)), n_chunks)
+    player.read(buf, conversation.key, from, math.min(idx, math.max(n_chunks - 1, 0)), function(m) mark_upto(buf, m) end)
     return true
 end
 
@@ -774,7 +754,7 @@ function M.on_message(event)
         end
     end
     apply(conversation, buf, merged, nil, true)
-    read_replacement(buf, key, message)
+    require("zulip.handsfree").arrived(message.id, message.sender_id, M.current ~= nil and M.current.key == key)   -- the core tells a replacement of a deleted message by its ids
     return true
 end
 

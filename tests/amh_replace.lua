@@ -52,29 +52,32 @@ player.run = { buf = buf, items = { { message = { id = 30 } } }, i = 1 }
 conv.on_delete({ 30 })
 ck("the reading of a deleted message stops", stopped)
 player.stop = real_stop
--- 2b. a message replaced while being read (deleted, then the same sender posts the new text): the new one is read in its place, from the chunk reached
-conv.REPLACE_WAIT_MS = 200
+-- 2b. a message replaced while being read (deleted, then the same sender posts the new text): the voice core decides (it needs a library with `vs_replaces`:
+-- `ZULIP_VOICE_CORE_LIB=path/to/libvoice_core.so`); the new one is read from the chunk reached, and without one the reading goes on after 4 s
 local reads = {}
 player.read = function(_, _, messages, idx) reads[#reads + 1] = { id = messages[1].id, n = #messages, idx = idx } end
 player.stop = function() player.run = nil end
-player.run = { buf = buf, items = { { message = { id = 31, sender_id = 2, content = ("Sentence number one is here. "):rep(40) } } }, i = 1, idx = 2 }
+conv.current = A
+player.run = { buf = buf, items = { { message = { id = 31, sender_id = 2 } } }, i = 1, idx = 2 }
 conv.on_delete({ 31 })
-ck("a replacement is awaited", conv.replacing and conv.replacing.id == 31)
+ck("the core waits for a replacement, nothing is read", #reads == 0 and player.run == nil, vim.inspect(reads))
 conv.on_message({ message = { id = 41, sender_id = 2, sender_full_name = "P", timestamp = 0, content = ("Sentence number one is here. "):rep(40) .. "More.", stream_id = 1, subject = "t", type = "stream", flags = {} } })
 ck("the replacement is read from the chunk reached", #reads == 1 and reads[1].id == 41 and reads[1].idx == 2, vim.inspect(reads))
 -- no replacement: the reading goes on with what comes after the deleted message
 reads = {}
+player.last[A.key] = { id = 32, idx = 0 }
 player.run = { buf = buf, items = { { message = { id = 32, sender_id = 2 } } }, i = 1, idx = 0 }
 conv.on_delete({ 32 })
-vim.wait(1000, function() return #reads > 0 end, 10)
-ck("without a replacement the reading goes on with the next message", #reads == 1 and reads[1].id > 32, vim.inspect(reads))
+vim.wait(2000, function() return #reads > 0 end, 10)
+ck("it does not go on before 4 s", #reads == 0, vim.inspect(reads))
+vim.wait(4000, function() return #reads > 0 end, 10)
+ck("without a replacement the reading goes on with the next message", #reads == 1 and reads[1].id > 32 and reads[1].idx == 0, vim.inspect(reads))
 -- a message of another sender is not the replacement
 reads = {}
-player.run = { buf = buf, items = { { message = { id = 33, sender_id = 2 } } }, i = 1, idx = 1 }
-conv.on_delete({ 33 })
+player.run = { buf = buf, items = { { message = { id = 34, sender_id = 2 } } }, i = 1, idx = 1 }
+conv.on_delete({ 34 })
 conv.on_message({ message = { id = 42, sender_id = 9, sender_full_name = "Q", timestamp = 0, content = "other", stream_id = 1, subject = "t", type = "stream", flags = {} } })
-ck("another sender does not replace it", #reads == 0 and conv.replacing ~= nil)
-conv.replacing = nil
+ck("another sender does not replace it", #reads == 0, vim.inspect(reads))
 player.read, player.stop = function() end, real_stop
 -- 3. an edit replaces the text, a topic move removes it
 conv.on_update({ message_id = 20, content = "edited twenty", flags = {} })

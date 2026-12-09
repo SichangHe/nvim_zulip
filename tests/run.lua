@@ -141,7 +141,7 @@ check("conversations", sidebar.conversations({
     { id = 3, type = "stream", stream_id = 7, subject = "t", display_recipient = "s", flags = {} },
 }, 1), {
     { key = "1,2", name = "Other", user_ids = { 1, 2 }, newest_id = 4, n_unread = 1 },
-    { key = "7/t", name = "s > t", stream_id = 7, topic = "t", newest_id = 3, n_unread = 1 },
+    { key = "7/t", name = "s > t", stream_id = 7, channel = "s", topic = "t", newest_id = 3, n_unread = 1 },
 })
 check("tag", { conversation.tag("[nvim_omnigent]"), conversation.tag("nvim_omnigent.md:"), conversation.tag("a/b"), conversation.tag("x.y") }, { "nvim_omnigent", "nvim_omnigent", nil, nil })
 check("render prepends site", conversation.render({ { id = 1, sender_full_name = "Me", timestamp = 0, content = "[a.pdf](/user_uploads/2/a.pdf) [w](https://x.y/z)" } }, nil, "https://s.zulipchat.com")[3], "[a.pdf](https://s.zulipchat.com/user_uploads/2/a.pdf) [w](https://x.y/z)")
@@ -236,7 +236,8 @@ vconfig.speed, vconfig.autoplay, vconfig.device = 1.7, false, "Test Mic"
 state.save(true)
 vconfig.speed, vconfig.autoplay, vconfig.device = 1, true, "auto"
 state.apply({ voice = { autoplay = true } })
-check("saved settings load", { vconfig.speed, vconfig.device, state.handsfree }, { 1.7, "Test Mic", true })
+-- voice control is never restored on (a crashed Neovim left it true and it then started by itself): `state.apply` resets it
+check("saved settings load", { vconfig.speed, vconfig.device, state.handsfree }, { 1.7, "Test Mic", false })
 vconfig.start_word, vconfig.end_word = "pause", "over"
 state.save()
 vconfig.start_word, vconfig.end_word = "attention", "tomato"

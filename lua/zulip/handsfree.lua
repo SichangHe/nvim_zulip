@@ -17,7 +17,7 @@ local M = {
 }
 
 local lib, h
-local TAG = { config = 0, topics = 1, voice_on = 2, dictating = 3, keyword = 4, onset = 5, partial = 6, final = 7, failed = 8, chunk_started = 9, chunk_ended = 10, message = 11, thread = 12, log_done = 19, cue = 20, waiting = 21, announce = 22, tap = 13, timer = 14, sound_done = 15, urgent = 16, segment = 17, threads = 18 }
+local TAG = { config = 0, topics = 1, voice_on = 2, dictating = 3, keyword = 4, onset = 5, partial = 6, final = 7, failed = 8, chunk_started = 9, chunk_ended = 10, message = 11, thread = 12, log_done = 19, cue = 20, waiting = 21, announce = 22, tap = 13, timer = 14, sound_done = 15, urgent = 16, segment = 17, threads = 18, deleted = 26 }
 local KW = { ATTENTION = 0, POTATO = 1, TORNADO = 2, TOMATO = 3 }
 local STATE = { session = 1, command = 2, suspended = 4, choice = 8, held = 16, sound = 32 }
 local EARCON = { ready = "ready", command = "command", done = "done", cancel = "cancel", empty = "empty", tick = "tick", pulse_input = "pulseInput", pulse_command = "pulseCommand", error = "error", nothing = "nothing",
@@ -138,6 +138,10 @@ function act.play()
         if buf and not conv.resume_reading(buf, cur) and not conv.read_unread(buf, cur) then voice.log("voice core: Play, but nothing to read in %s", cur.key) end
     end
 end
+function act.read_from(a)
+    local conv = require("zulip.conversation")
+    if conv.current then conv.read_message_from(conv.current, a.id, a.chunk) end
+end
 function act.pause() if player.run and not player.paused() then player.toggle_pause() end end
 function act.sound(a)
     local done = function() M.step(TAG.sound_done, "", a.id) end
@@ -251,6 +255,7 @@ function M.step(tag, text, a, b, c, d)
         elseif kind == "navigate" then a_ = { nav = { dir = tonumber(f[2]), count = tonumber(f[3]), whole = f[4] == "1", unread = f[5] == "1", restart = f[6] == "1", end_ = f[7] == "1" } }
         elseif kind == "notify" then a_ = { prompt = prompt(f[2]) }
         elseif kind == "warm" then a_ = { names = { unpack(f, 2) } }
+        elseif kind == "read_from" then a_ = { id = tonumber(f[2]), chunk = tonumber(f[3]) }
         elseif kind == "start_timer" then a_ = { timer = tonumber(f[2]), ms = tonumber(f[3]) }
         elseif kind == "cancel_timer" then a_ = { timer = tonumber(f[2]) }
         end
@@ -319,15 +324,21 @@ end
 --- 🧑 2026-12-06 "the core owns every sound ... shells only play what the core tells them": a sound the plugin wants (`cue`: a tone by name, `announce`: "Now on X",
 --- `waiting`: the waiting sound while audio loads) is an event of the core, which queues it behind what plays, pauses the reading around it, drops it while the human is in a session
 --- and cuts it for speech or a control word. They return false when the core library is older than that (`vs_owns_sounds`): the caller then plays at once, as before.
-local function owns_sounds()
+local function owns(symbol)
     if not lib then
         local ok, l = pcall(core.lib)
-        if not ok or not pcall(function() return l.vs_owns_sounds end) or l.vs_owns_sounds() ~= 1 then return false end
+        if not ok or not pcall(function() return l[symbol] end) or l[symbol]() ~= 1 then return false end
         lib = l; h = lib.vs_new(); M.push_config()
-    elseif not pcall(function() return lib.vs_owns_sounds end) then return false end
+    elseif not pcall(function() return lib[symbol] end) then return false end
     if not poll then poll = vim.uv.new_timer(); poll:start(250, 250, vim.schedule_wrap(watch)) end
     return true
 end
+local function owns_sounds() return owns("vs_owns_sounds") end
+--- 🧑 "Playback cuts off mid-message while reading an agent's reply.": the shell stopped the speech of message `id` (sent by `sender`) at chunk `idx` because it was deleted;
+--- the core decides whether to wait for a replacement, and answers `read_from` or `play`. False when the core library is older (the reading just stays stopped).
+function M.deleted(id, sender, idx) if not owns("vs_replaces") then return false end M.step(TAG.deleted, "", id, sender, idx) return true end
+--- A message arrived in the conversation shown (`here`); the core knows by its ids whether it replaces a deleted one.
+function M.arrived(id, sender, here) if not owns("vs_replaces") then return false end M.step(TAG.message, "", here and 1 or 0, id, sender) return true end
 function M.cue(kind) if not owns_sounds() then return false end M.step(TAG.cue, kind) return true end
 function M.announce(name) if not owns_sounds() then return false end M.step(TAG.announce, name) return true end
 function M.waiting(on) if not owns_sounds() then return false end M.step(TAG.waiting, "", on and 1 or 0) return true end
