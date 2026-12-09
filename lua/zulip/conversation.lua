@@ -5,6 +5,7 @@ local loading, pending, retries = {}, {}, {}
 local viz = require("zulip.viz")
 local voice = require("zulip.voice")
 local player = require("zulip.player")
+local reads = require("zulip.reads")
 
 local M = {
     --- Message buffer of each conversation key.
@@ -213,20 +214,17 @@ local function queue_read(buf, ids)
 end
 
 -- 🧑 "mark messages as read after cursor go pass it"
---- Mark read, when `config.mark_read`, each unread message of `buf` whose last row the cursor in `win` has moved below.
+--- Mark read, when `config.mark_read`, each unread message of `buf` whose last row the cursor in `win` has moved below (the core decides: `reads.lua`).
 function M.mark_seen(buf, win)
     local shown = M.shown[buf]
     if not (config.mark_read and shown) then
         return
     end
-    local row, seen = vim.api.nvim_win_get_cursor(win)[1], {}
+    local row, last = vim.api.nvim_win_get_cursor(win)[1], nil
     for _, span in ipairs(shown.spans) do
-        if span.last < row and shown.unread[span.id] then
-            shown.unread[span.id] = nil
-            seen[#seen + 1] = span.id
-        end
+        if span.last < row and shown.unread[span.id] then last = span.id end
     end
-    queue_read(buf, seen)
+    if last then queue_read(buf, reads.mark("past", buf, shown, last)) end
 end
 
 --- Mark read each unread message of `buf` up to `id`, as reading reaches it (forward only).
@@ -235,14 +233,11 @@ local function mark_upto(buf, id)
     if not (config.mark_read and shown) then
         return
     end
-    local seen = {}
+    local last
     for _, message in ipairs(shown.messages) do
-        if message.id <= id and shown.unread[message.id] then
-            shown.unread[message.id] = nil
-            seen[#seen + 1] = message.id
-        end
+        if message.id <= id and shown.unread[message.id] then last = message.id end
     end
-    queue_read(buf, seen)
+    if last then queue_read(buf, reads.mark("heard", buf, shown, last)) end
 end
 
 --- Read aloud from chunk `idx` (0-based) of message `id` in `buf` (`conversation`), through the later messages of others.
