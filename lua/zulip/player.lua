@@ -717,6 +717,9 @@ function feed(run, tag, a, b)
         return
     end
     if started == started then
+        -- 🧑 "the notice plays between chunks": the core hears every boundary, so it can place a sound there (the hands-free poll sees only the whole reading)
+        if run.began then vim.schedule(function() require("zulip.handsfree").boundary() end) end
+        run.began = true
         run.i, run.idx = pos_of(run, started)
         run.warned = false
         M.last[run.key] = { id = run.items[run.i].message.id, idx = run.idx }

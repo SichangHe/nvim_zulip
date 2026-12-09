@@ -220,11 +220,15 @@ function M.mark_seen(buf, win)
     if not (config.mark_read and shown) then
         return
     end
-    local row, last = vim.api.nvim_win_get_cursor(win)[1], nil
+    local row, last, seen = vim.api.nvim_win_get_cursor(win)[1], nil, {}
+    local core_decides = reads.available()
     for _, span in ipairs(shown.spans) do
-        if span.last < row and shown.unread[span.id] then last = span.id end
+        if span.last < row and shown.unread[span.id] then
+            last = span.id
+            if not core_decides then shown.unread[span.id] = nil; seen[#seen + 1] = span.id end
+        end
     end
-    if last then queue_read(buf, reads.mark("past", buf, shown, last)) end
+    if last then queue_read(buf, core_decides and reads.mark("past", buf, shown, last) or seen) end
 end
 
 --- Mark read each unread message of `buf` up to `id`, as reading reaches it (forward only).
@@ -233,11 +237,15 @@ local function mark_upto(buf, id)
     if not (config.mark_read and shown) then
         return
     end
-    local last
+    local last, seen = nil, {}
+    local core_decides = reads.available()
     for _, message in ipairs(shown.messages) do
-        if message.id <= id and shown.unread[message.id] then last = message.id end
+        if message.id <= id and shown.unread[message.id] then
+            last = message.id
+            if not core_decides then shown.unread[message.id] = nil; seen[#seen + 1] = message.id end
+        end
     end
-    if last then queue_read(buf, reads.mark("heard", buf, shown, last)) end
+    if last then queue_read(buf, core_decides and reads.mark("heard", buf, shown, last) or seen) end
 end
 
 --- Read aloud from chunk `idx` (0-based) of message `id` in `buf` (`conversation`), through the later messages of others.

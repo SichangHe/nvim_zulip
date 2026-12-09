@@ -124,7 +124,7 @@ end
 local function earcons(e2e, kind) return e2e.events("plugin", "earcon", function(e) return e.kind == kind end) end
 local function urgent_said(e2e) return vim.iter(e2e.spoken()):any(function(t) return t:find("Urgent message from beta", 1, true) ~= nil end) end
 
---- An urgent message arrives while a report is read: the notice (three beeps, then the thread's name) is played once, the speech is never cut for it,
+--- An urgent message arrives while a report is read: the notice (three beeps, then the thread's name) is played once at the next boundary of the reading, the speech is never cut for it,
 --- and the urgent message is neither marked read nor read aloud by this.
 function S.urgent_while_reading(e2e)
     local w = e2e.start({ ms_per_char = 25, seed = function(w)
@@ -139,7 +139,10 @@ function S.urgent_while_reading(e2e)
     local t_post = e2e.now()
     e2e.wait("the notice beeps", function() return #earcons(e2e, "notice") > 0 end, 15000)
     e2e.wait("the thread is named", function() return urgent_said(e2e) end, 15000)
-    -- observed: the core queues the notice behind the whole unread reading (here ~12 s), not between two chunks; the scenario pins that it comes, once, and never cuts the speech
+    -- the notice plays at the next boundary of the reading (the end of the audio playing now), before the next message is spoken, not after the whole unread queue (~12 s here)
+    local notice_at = earcons(e2e, "notice")[1].at
+    local boundary = e2e.events("play", "play_end", function(e) return e.rate == 24000 and e.at >= t_post end)[1]
+    e2e.ck("the notice comes at the next boundary, not after the whole queue", boundary and notice_at - boundary.at < 1000 and notice_at - t_post < 4000, { t_post = t_post, notice_at = notice_at, boundary = boundary })
     e2e.ck("the reading is never cut for it", #e2e.events("play", "play_cut", function(e) return e.rate == 24000 and e.at >= t_post end) == 0)
     e2e.ck("the urgent message is not marked read", not vim.tbl_contains(flagged(e2e, 0, e2e.now()), urgent), flagged(e2e, 0, e2e.now()))
     e2e.ck("the notice is said once", #vim.tbl_filter(function(t) return t:find("Urgent message") end, e2e.spoken()) == 1)
@@ -330,7 +333,6 @@ function S.live_reload_onto_newer_core_mid_dictation(e2e) reload_midway(e2e, tru
 
 --- Scenarios that fail on the current code, with what is wrong: `all.sh` runs them and reports them without failing, and fails when one starts to pass (remove it here then).
 S.known_failing = {
-    live_reload_onto_newer_core_mid_dictation = "words said before a reload onto a newer core are doubled in the reply (\"please please fix the build\"): the new tracker is seeded without the take",
 }
 
 return S

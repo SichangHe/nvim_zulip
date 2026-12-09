@@ -280,6 +280,13 @@ local function sync_dictating()
     if now_dictating ~= dictating then dictating = now_dictating; M.step(TAG.dictating, "", dictating and 1 or 0) end
 end
 
+--- One chunk of the reading ended and the next one started (inside one audio file the player plays them back to back): the core may put a sound between them.
+function M.boundary()
+    if not (M.on and was_playing) then return end
+    M.step(TAG.chunk_ended, "", 1)
+    M.step(TAG.chunk_started)
+end
+
 local function watch()
     sync_dictating()
     local run = player.run

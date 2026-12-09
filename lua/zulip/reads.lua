@@ -32,6 +32,12 @@ local function sync(buf, shown)
     end
 end
 
+--- Whether the voice core library has the policy (a library from before it lacks `rd_*`: the caller then decides as it did).
+function M.available()
+    local ok, lib = pcall(core.lib)
+    return ok and pcall(function() return lib.rd_new end) and pcall(function() return lib.rd_step end) and pcall(function() return lib.rd_out end)
+end
+
 --- `what`: "heard", "past" or "hand" for message `id` of `shown`; returns the ids to flag read (also every earlier unread one of the thread) and clears them in `shown.unread`.
 function M.mark(what, buf, shown, id)
     sync(buf, shown)
