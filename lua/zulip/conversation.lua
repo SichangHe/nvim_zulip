@@ -196,7 +196,7 @@ local function flush_read(buf)
 end
 function M.flush_read(buf)
     if buf then return flush_read(buf) end
-    for b in pairs(vim.deepcopy(read_queue)) do flush_read(b) end
+    for _, b in ipairs(vim.tbl_keys(read_queue)) do flush_read(b) end
 end
 local function queue_read(buf, ids)
     if #ids == 0 then
