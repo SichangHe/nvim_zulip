@@ -204,8 +204,14 @@ end
 
 --- Once the new code is up: the reading continues where it was, voice control reopens the session it had, a dictation starts again.
 --- (The listener takes a moment to start; the conversation's messages arrive with the first load.)
+local after_carry   -- what to do once the session is back (the reload tone): the core drops that tone while the human is in a session or dictates, so it comes after they are restored
+local function carried()
+    local f = after_carry
+    after_carry = nil
+    if f then vim.defer_fn(f, 300) end
+end
 function M.carry_on(snap)
-    if not (snap.reading or snap.session or snap.dictating) then return end
+    if not (snap.reading or snap.session or snap.dictating) then return carried() end
     local tries = 0
     local function step()
         tries = tries + 1
@@ -214,12 +220,13 @@ function M.carry_on(snap)
         local buf = c and conv.bufs[c.key]
         local ready = buf and conv.shown[buf] and (not snap.handsfree or hf.on)
         if not ready then
-            if tries < 100 then vim.defer_fn(step, 100) end
+            if tries < 100 then vim.defer_fn(step, 100) else carried() end
             return
         end
         if snap.reading and c.key == snap.reading and not player.run then conv.resume_reading(buf, c) end
         if snap.session == "reply" and not hf.reply then hf.kws("ATTENTION", { id = 0 }, 0) elseif snap.session == "command" and not hf.reply and not (hf.in_command and hf.in_command()) then hf.kws("POTATO", { id = 0 }, 0) end
         if snap.dictating and not require("zulip.voice").session and conv.composes[snap.dictating] then require("zulip.voice").dictate(conv.composes[snap.dictating]) end
+        carried()
     end
     vim.schedule(step)
 end
@@ -275,12 +282,10 @@ end
 --- Reload now (at any time), then `on_done(err)` with `nil` on success (on failure the old code is back and running).
 function M.at_once(on_done)
     vim.schedule(function()
+        -- 🧑 2026-12-04 a live reload is heard: a short distinct sound, once, a core `Cue` (dropped while the human speaks, dictates or is in a session), after the session is back (`carry_on` plays it)
+        after_carry = function() pcall(function() require("zulip.voice").earcon("reload") end) end
         local status, err = M.now()
-        if status ~= "failed" then
-            -- 🧑 2026-12-04 a live reload is heard: a short distinct sound through the audio actor, and a notice
-            pcall(function() require("zulip.voice").earcon("reload") end)
-            vim.notify("zulip: reloaded the plugin; voice control and reading carried on")
-        end
+        if status == "failed" then after_carry = nil else vim.notify("zulip: reloaded the plugin; voice control and reading carried on") end
         on_done(status == "failed" and err or nil)
     end)
 end

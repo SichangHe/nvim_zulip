@@ -308,6 +308,10 @@ local function reload_midway(e2e, newer_core, mid_dictation)
     e2e.watch_earcons()
     if newer_core then e2e.ck("the new core runs", require("zulip.core").loaded_path:find("newer-core", 1, true) ~= nil, require("zulip.core").loaded_path) end
     e2e.wait("voice control is on again", function() return require("zulip.handsfree").on end, 8000)
+    vim.wait(2500)
+    -- the tone is played inside the reload, before the spy can be put on the new modules: it is the one 4-note (560 ms) tone on the line
+    local reload_tones = e2e.events("play", "play_start", function(e) return e.rate == 16000 and e.ms == 560 end)
+    e2e.ck("the reload is heard: one reload tone, none over a dictation", #reload_tones == (mid_dictation and 0 or 1), reload_tones)
     e2e.ck("the recorder was not started again", records(e2e) == 1, records(e2e))
     if mid_dictation then
         e2e.wait("the reply is open again", function() return require("zulip.handsfree").reply ~= nil end, 8000)
@@ -330,6 +334,35 @@ function S.live_reload_mid_reading(e2e) reload_midway(e2e, false, false) end
 function S.live_reload_onto_newer_core(e2e) reload_midway(e2e, true, false) end
 function S.live_reload_mid_dictation(e2e) reload_midway(e2e, false, true) end
 function S.live_reload_onto_newer_core_mid_dictation(e2e) reload_midway(e2e, true, true) end
+
+--- "After the end word, the end/start/end sounds loop" (old report): after the end word exactly one end tone (`done`) plays, and no start (`ready`) or end tone follows it.
+--- `how`: the end word is heard by the spotter and the transcript (`both`), by the spotter only until the final comes (`kws`), by the transcript final only (`stt`); `twice`: the same final arrives again.
+local function end_word_once(e2e, how, twice)
+    local w = e2e.start({ ms_per_char = 25, seed = function(w) w.post("alpha", report("alpha", 2)) end })
+    e2e.open("alpha")
+    e2e.voice_on()
+    e2e.wait("reading starts", function() return #speech_starts(e2e) > 0 end)
+    vim.wait(600)
+    w.mic("kws", "ATTENTION")
+    e2e.wait("the reply opens", function() return require("zulip.handsfree").reply ~= nil end)
+    vim.wait(300)
+    local t_end = e2e.now()
+    w.say("attention please fix the build tomato")
+    if how ~= "stt" then w.mic("kws", "TOMATO") end
+    vim.wait(500)
+    w.commit(0, "please fix the build tomato")
+    if twice then vim.wait(200) w.commit(0, "please fix the build tomato") end
+    e2e.wait("the reply is posted", function() return #posts(e2e) > 0 end, 8000)
+    vim.wait(4000)
+    local tones = vim.tbl_filter(function(e) return e.at >= t_end and (e.kind == "done" or e.kind == "ready") end, e2e.events("plugin", "earcon"))
+    e2e.ck("after the end word: one end tone, then no start or end tone", #tones == 1 and tones[1].kind == "done", tones)
+    e2e.ck("it is posted once", #posts(e2e) == 1 and posts(e2e)[1].content == "please fix the build", posts(e2e))
+    e2e.ck("no session is open after the end", require("zulip.handsfree").reply == nil)
+end
+function S.end_word_kws_and_final(e2e) end_word_once(e2e, "both", false) end
+function S.end_word_final_only(e2e) end_word_once(e2e, "stt", false) end
+function S.end_word_final_twice(e2e) end_word_once(e2e, "both", true) end
+function S.end_word_final_only_twice(e2e) end_word_once(e2e, "stt", true) end
 
 --- Scenarios that fail on the current code, with what is wrong: `all.sh` runs them and reports them without failing, and fails when one starts to pass (remove it here then).
 S.known_failing = {
