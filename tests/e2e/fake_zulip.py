@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""A fake Zulip server for the end-to-end playtests: `fake_zulip.py PORT_FILE`. Standard library only, no secrets, no network but loopback.
+
+Serves the calls of the plugin (`/users/me`, `/users/me/subscriptions`, `/get_stream_id`, `/messages`, `/messages/flags[/narrow]`, `/register`, `/events`) as the real server answers them,
+and the test's control calls under `/_ctl/` (`post`, `delete`, `edit`, `state`). Everything that changes the world is appended as a JSON line to the file `$E2E_LOG`.
+The human is user 1 (email `human@test`), the agent user 2; the channels are `AMH` (id 10) and `urgent` (id 11).
+"""
+import json, os, sys, threading, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+HUMAN, AGENT = 1, 2
+RELAY = 12
+STREAMS = {10: "AMH", 11: "urgent", RELAY: "voice-relay"}   # the relay is muted, as the human has it
+LOG = os.environ.get("E2E_LOG")
+LONGPOLL_S = float(os.environ.get("E2E_LONGPOLL_S", "25"))
+lock = threading.Condition()
+messages, events, next_id, next_event = [], [], [100], [0]
+queues = {"q1": 0}
+
+
+def log(**fields):
+    if LOG:
+        with open(LOG, "a") as f:
+            f.write(json.dumps({"t": time.time() * 1000, "src": "zulip", **fields}) + "\n")
+
+
+def push(event):
+    next_event[0] += 1
+    events.append({"id": next_event[0], **event})
+    lock.notify_all()
+
+
+def make(sender, stream, topic, content, unread=True):
+    next_id[0] += 1
+    flags = [] if unread and sender != HUMAN else ["read"]
+    m = {"id": next_id[0], "sender_id": sender, "sender_full_name": "Human" if sender == HUMAN else "Agent", "sender_email": "human@test" if sender == HUMAN else "agent@test",
+         "content": content, "timestamp": int(time.time()), "flags": flags, "type": "stream", "stream_id": stream, "display_recipient": STREAMS[stream], "subject": topic}
+    messages.append(m)
+    push({"type": "message", "message": dict(m), "flags": list(flags)})
+    return m
+
+
+def matches(m, narrow):
+    for term in narrow:
+        op, arg = term["operator"], term["operand"]
+        hit = {"channel": m["stream_id"] == arg, "stream": m["stream_id"] == arg, "topic": m["subject"] == arg}.get(op, True)
+        if hit == term.get("negated", False):
+            return False
+    return True
+
+
+def handle(method, path, q, body):
+    """Returns the JSON reply of an API call."""
+    with lock:
+        if path == "/users/me":
+            return {"result": "success", "user_id": HUMAN, "email": "human@test", "full_name": "Human"}
+        if path == "/users/me/subscriptions":
+            return {"result": "success", "subscriptions": [{"stream_id": i, "name": n, "is_muted": i == RELAY} for i, n in STREAMS.items()]}
+        if path == "/get_stream_id":
+            name = q.get("stream", [""])[0]
+            return {"result": "success", "stream_id": next((i for i, n in STREAMS.items() if n == name), RELAY)}
+        if path == "/messages" and method == "GET":
+            narrow = json.loads(q.get("narrow", ["[]"])[0])
+            hits = [dict(m) for m in messages if matches(m, narrow)]
+            return {"result": "success", "messages": hits[-int(q.get("num_before", ["100"])[0]):]}
+        if path == "/messages" and method == "POST":
+            stream = int(q["to"][0])
+            m = make(HUMAN, stream, q.get("topic", [""])[0], q["content"][0])
+            if stream == RELAY:
+                log(ev="relay_post", op=m["subject"])   # a request to the voice service (`ping`, `log`, ...)
+            else:
+                log(ev="post", id=m["id"], stream=STREAMS[stream], topic=m["subject"], content=m["content"])
+            return {"result": "success", "id": m["id"]}
+        if path in ("/messages/flags", "/messages/flags/narrow"):
+            ids = json.loads(q["messages"][0]) if path == "/messages/flags" else [m["id"] for m in messages if matches(m, json.loads(q["narrow"][0]))]
+            for m in messages:
+                if m["id"] in ids and q["flag"][0] in ("read",):
+                    m["flags"] = sorted(set(m["flags"]) | {"read"}) if q["op"][0] == "add" else [f for f in m["flags"] if f != "read"]
+            log(ev="flags", op=q["op"][0], flag=q["flag"][0], ids=ids)
+            push({"type": "update_message_flags", "op": q["op"][0], "flag": q["flag"][0], "messages": ids})
+            return {"result": "success"}
+        if path == "/register":
+            queues["q1"] = next_event[0]
+            return {"result": "success", "queue_id": "q1", "last_event_id": next_event[0], "event_queue_longpoll_timeout_seconds": 90}
+        if path == "/events" and method == "GET":
+            after = int(q["last_event_id"][0])
+            deadline = time.time() + (0 if q.get("dont_block", ["false"])[0] == "true" else LONGPOLL_S)
+            while not [e for e in events if e["id"] > after] and time.time() < deadline:
+                lock.wait(deadline - time.time())
+            fresh = [e for e in events if e["id"] > after]
+            return {"result": "success", "events": fresh or [{"id": after, "type": "heartbeat"}]}
+        if path == "/events" and method == "DELETE":
+            return {"result": "success"}
+        if path.startswith("/_ctl/"):
+            return control(path[6:], json.loads(body or "{}"))
+        log(ev="unhandled", method=method, path=path)
+        return {"result": "success"}
+
+
+def control(op, a):
+    if op == "post":
+        m = make(AGENT if a.get("sender", "agent") == "agent" else HUMAN, a.get("stream", 10), a.get("topic", "alpha"), a["content"], a.get("unread", True))
+        log(ev="agent_post" if m["sender_id"] == AGENT else "ctl_human_post", id=m["id"], topic=m["subject"], content=m["content"])
+        return {"result": "success", "id": m["id"]}
+    if op == "delete":
+        messages[:] = [m for m in messages if m["id"] != a["id"]]
+        push({"type": "delete_message", "message_id": a["id"], "message_ids": [a["id"]]})
+        log(ev="delete", id=a["id"])
+    elif op == "edit":
+        for m in messages:
+            if m["id"] == a["id"]:
+                m["content"] = a["content"]
+        push({"type": "update_message", "message_id": a["id"], "message_ids": [a["id"]], "content": a["content"], "flags": []})
+        log(ev="edit", id=a["id"], content=a["content"])
+    elif op == "state":
+        return {"result": "success", "messages": [dict(m) for m in messages]}
+    return {"result": "success"}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def reply(self):
+        url = urlparse(self.path)
+        q = parse_qs(url.query)
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
+        if self.headers.get("Content-Type", "").startswith("application/x-www-form-urlencoded"):
+            q.update(parse_qs(body))
+        out = json.dumps(handle(self.command, url.path.removeprefix("/api/v1"), q, body)).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(out)))
+        self.end_headers()
+        self.wfile.write(out)
+
+    do_GET = do_POST = do_DELETE = reply
+
+    def log_message(self, *args):
+        pass
+
+
+server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+server.daemon_threads = True
+with open(sys.argv[1], "w") as f:
+    f.write(str(server.server_address[1]))
+server.serve_forever()

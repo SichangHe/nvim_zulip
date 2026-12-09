@@ -1,6 +1,9 @@
-# The plugin updates itself only to commits whose runs here all succeeded (lua/zulip/update.lua).
+# The plugin updates itself only to commits whose runs here all succeed (lua/zulip/update.lua).
+# Both jobs run against the voice core library PUBLISHED as the release (not a fresh build): that is what the human's plugin downloads.
 name: test
 on: [push, pull_request]
+permissions:
+  contents: read
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -13,3 +16,18 @@ jobs:
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg   # tests/fake/wtts makes its WAVs with ffmpeg
       - name: tests
         run: tests/all.sh
+  # The human's daily flows through the real plugin and the real core (docs/e2e.md): a failure blocks the self-update like any other.
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: rhysd/action-setup-vim@v1
+        with:
+          neovim: true
+          version: stable
+      - name: playtests
+        run: tests/e2e/all.sh
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with: {name: e2e-timelines, path: "/tmp/nvim.*/**/timeline.jsonl", retention-days: 7}

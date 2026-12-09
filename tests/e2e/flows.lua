@@ -1,0 +1,336 @@
+--- The human's daily flows as end-to-end scenarios. Each is `function(e2e)` and states the observable timeline it expects; `run.lua NAME` runs one.
+--- Timeline entries (`e2e.events(src, ev)`): `zulip` post/flags/agent_post/delete/edit, `wtts` spoken, `play` play_start/play_end/play_cut (`rate` 24000: speech, 16000: a tone),
+--- `plugin` earcon (the tone's name), `wstt` record_start/record_died. `at` is in ms since the start.
+local S = {}
+
+--- A report of `n` paragraphs, each a sentence long enough to be a chunk of its own.
+local function report(title, n)
+    local out = { "[" .. title .. "] Report" }
+    for i = 1, n do out[#out + 1] = ("Paragraph %d of the %s report, long enough to be read as one chunk."):format(i, title) end
+    return table.concat(out, "\n\n")
+end
+local function speech_starts(e2e) return e2e.events("play", "play_start", function(e) return e.rate == 24000 end) end
+local function first_after(list, at) return vim.iter(list):find(function(e) return e.at > at end) end
+local function flagged(e2e, from, to)
+    local ids = {}
+    for _, f in ipairs(e2e.events("zulip", "flags", function(e) return e.at >= from and e.at <= to end)) do vim.list_extend(ids, f.ids) end
+    return ids
+end
+local function posts(e2e) return e2e.events("zulip", "post") end
+
+-- 🧑 "After sending a reply, the last message got replaced" (open bug; this must fail until it is fixed).
+--- start word, dictate, end word: after the send the own message is posted once, no other message changes or is marked read, and the reading goes on within 1.5 s.
+function S.reply_flow(e2e)
+    local ids = {}
+    local w = e2e.start({ ms_per_char = 25, seed = function(w)
+        ids.old = w.post("alpha", report("alpha old", 1), { unread = false })
+        ids.one = w.post("alpha", report("alpha one", 3))
+        ids.two = w.post("alpha", report("alpha two", 2))
+    end })
+    e2e.open("alpha")
+    e2e.voice_on()
+    e2e.wait("reading starts", function() return #speech_starts(e2e) > 0 end)
+    vim.wait(700)
+    local agent_text = w.shown()
+    local before = w.messages()
+    local t_start = e2e.now()
+    w.reply("please fix the build")
+    e2e.wait("the reply is posted", function() return #posts(e2e) > 0 end)
+    local sent = posts(e2e)[1]
+    vim.wait(1500)
+    e2e.ck("one post only", #posts(e2e) == 1, posts(e2e))
+    e2e.ck("the post is the reply without the end word, in this thread", sent.content == "please fix the build" and sent.topic == "alpha" and sent.stream == "AMH", sent)
+    local after = w.messages()
+    e2e.ck("the server holds the old messages unchanged plus the reply", #after == #before + 1 and vim.deep_equal(vim.tbl_map(function(m) return m.content end, vim.list_slice(after, 1, #before)), vim.tbl_map(function(m) return m.content end, before)))
+    local shown = w.shown()
+    e2e.ck("the agent messages shown are unchanged", shown:sub(1, #agent_text) == agent_text, { before = agent_text, after = shown })
+    e2e.ck("the reply is shown once", select(2, shown:gsub("please fix the build", "")) == 1, shown)
+    e2e.ck("the end word is not shown", not shown:find("tomato", 1, true))
+    e2e.ck("no message is marked read between the start word and 1.2 s after the send", #flagged(e2e, t_start, sent.at + 1200) == 0, flagged(e2e, t_start, sent.at + 1200))
+    local resumed = first_after(speech_starts(e2e), sent.at)
+    e2e.ck("reading resumes within 1.5 s of the send", resumed and resumed.at - sent.at <= 1500, resumed and (resumed.at - sent.at) or "never")
+    e2e.ck("no message is treated as deleted or replaced", not e2e.log_has("being read was deleted") and not e2e.log_has(" replaces "), vim.iter(require("zulip.voice").log_lines()):filter(function(l) return l:find("replac") or l:find("deleted") end):totable())
+    e2e.wait("the reading goes on to the end of the last message", function() return require("zulip.player").run == nil and e2e.now() > sent.at + 2000 end, 25000)
+    local heard = e2e.events("play", "play_end", function(e) return e.rate == 24000 and e.at > sent.at end)
+    e2e.ck("the rest of the cut message and the whole last message were played", #heard >= 2 and heard[#heard].ms >= 2000, heard)
+    local marked = flagged(e2e, 0, e2e.now())
+    e2e.ck("the old message and the own reply are never marked read", not vim.tbl_contains(marked, ids.old) and not vim.tbl_contains(marked, sent.id), marked)
+end
+
+
+--- The agent replaces the message being read (delete, then post) right around the human's reply: the reply is posted once, the new text is read from the chunk reached,
+--- and the reply never counts as the replacement.
+function S.reply_around_replace(e2e)
+    local ids = {}
+    local w = e2e.start({ ms_per_char = 25, seed = function(w)
+        ids.old = w.post("alpha", report("alpha old", 1), { unread = false })
+        ids.draft = w.post("alpha", report("alpha draft", 3))
+    end })
+    e2e.open("alpha")
+    e2e.voice_on()
+    e2e.wait("reading starts", function() return #speech_starts(e2e) > 0 end)
+    vim.wait(500)
+    w.reply("looks good")
+    e2e.wait("the reply is posted", function() return #posts(e2e) > 0 end)
+    w.delete(ids.draft)
+    vim.wait(300)
+    ids.final = w.post("alpha", report("alpha final", 3))
+    vim.wait(4500)
+    e2e.ck("one post only", #posts(e2e) == 1, posts(e2e))
+    local shown = w.shown()
+    e2e.ck("the draft is gone, the final text and the reply are shown once", not shown:find("alpha draft", 1, true) and select(2, shown:gsub("%[alpha final%]", "")) == 1 and select(2, shown:gsub("looks good", "")) == 1, shown)
+    local spoken = table.concat(e2e.spoken(), "\n")
+    e2e.ck("the final text is read", spoken:find("alpha final", 1, true) ~= nil, spoken)
+    e2e.ck("the reply is never read aloud", not spoken:find("looks good", 1, true), spoken)
+end
+
+--- Command mode with the command word: switch next and back, pause, resume, next message, latest message, help, send log.
+function S.command_flow(e2e)
+    local w = e2e.start({ ms_per_char = 25, seed = function(w)
+        w.post("alpha", report("alpha", 4))
+        w.post("beta", report("beta", 3))
+    end })
+    e2e.open("alpha")
+    e2e.voice_on()
+    e2e.wait("reading starts", function() return #speech_starts(e2e) > 0 end)
+    local conv = require("zulip.conversation")
+    local function topic() return conv.current.topic end
+    local function said(since) return table.concat(e2e.spoken(since), " | ") end
+    local function run(text, what, cond)
+        local n = #e2e.events("wtts", "spoken")
+        w.command(text)
+        e2e.wait(what, cond, 6000)
+        vim.wait(600)
+        return n
+    end
+    run("switch next", "switch to beta", function() return topic() == "beta" end)
+    e2e.wait("beta is announced", function() return said():find("Now on beta", 1, true) ~= nil end)
+    e2e.wait("beta is read", function() return first_after(speech_starts(e2e), e2e.now() - 3000) ~= nil end)
+    run("switch back", "switch back to alpha", function() return topic() == "alpha" end)
+    e2e.wait("alpha is announced", function() return said():find("Now on alpha", 1, true) ~= nil end)
+    local n = run("pause", "pause is spoken", function() return said():find("paused", 1, true) ~= nil end)
+    vim.wait(2500)
+    local t_pause = e2e.events("wtts", "spoken", function(e) return e.text == "paused" end)[1].at
+    e2e.ck("nothing is read while paused", first_after(speech_starts(e2e), t_pause + 1500) == nil, said(n))
+    run("resume", "playing is spoken", function() return said():find("playing", 1, true) ~= nil end)
+    local resumed = first_after(speech_starts(e2e), e2e.now() - 4000)
+    e2e.wait("reading resumes after resume", function() return first_after(speech_starts(e2e), t_pause + 2500) ~= nil end, 6000)
+    run("latest message", "latest message is spoken", function() return said():find("latest message", 1, true) ~= nil end)
+    run("help", "help is spoken", function() return said():find("Reading: play", 1, true) ~= nil end)
+    run("send log", "the log goes to the server", function() return #e2e.events("zulip", "relay_post", function(e) return e.op == "log" end) > 0 end)
+    e2e.ck("commands post nothing", #posts(e2e) == 0, posts(e2e))
+end
+
+local function earcons(e2e, kind) return e2e.events("plugin", "earcon", function(e) return e.kind == kind end) end
+local function urgent_said(e2e) return vim.iter(e2e.spoken()):any(function(t) return t:find("Urgent message from beta", 1, true) ~= nil end) end
+
+--- An urgent message arrives while a report is read: the notice (three beeps, then the thread's name) is played once, the speech is never cut for it,
+--- and the urgent message is neither marked read nor read aloud by this.
+function S.urgent_while_reading(e2e)
+    local w = e2e.start({ ms_per_char = 25, seed = function(w)
+        w.post("alpha", report("alpha", 3))
+        w.post("alpha", report("alpha second", 3))
+    end })
+    e2e.open("alpha")
+    e2e.voice_on()
+    e2e.wait("reading starts", function() return #speech_starts(e2e) > 0 end)
+    vim.wait(600)
+    local urgent = w.post("beta", "Urgent: the build is down.", { stream = 11 })
+    local t_post = e2e.now()
+    e2e.wait("the notice beeps", function() return #earcons(e2e, "notice") > 0 end, 15000)
+    e2e.wait("the thread is named", function() return urgent_said(e2e) end, 15000)
+    -- observed: the core queues the notice behind the whole unread reading (here ~12 s), not between two chunks; the scenario pins that it comes, once, and never cuts the speech
+    e2e.ck("the reading is never cut for it", #e2e.events("play", "play_cut", function(e) return e.rate == 24000 and e.at >= t_post end) == 0)
+    e2e.ck("the urgent message is not marked read", not vim.tbl_contains(flagged(e2e, 0, e2e.now()), urgent), flagged(e2e, 0, e2e.now()))
+    e2e.ck("the notice is said once", #vim.tbl_filter(function(t) return t:find("Urgent message") end, e2e.spoken()) == 1)
+    e2e.ck("nothing is posted", #posts(e2e) == 0, posts(e2e))
+end
+
+--- An urgent message arrives while the human dictates: no sound over the dictation, the reply is exactly what was said, and the notice follows the send.
+function S.urgent_while_dictating(e2e)
+    local w = e2e.start({ ms_per_char = 25, seed = function(w)
+        w.post("alpha", report("alpha", 3))
+    end })
+    e2e.open("alpha")
+    e2e.voice_on()
+    e2e.wait("reading starts", function() return #speech_starts(e2e) > 0 end)
+    w.mic("kws", "ATTENTION")
+    e2e.wait("the reply opens", function() return require("zulip.handsfree").reply ~= nil end)
+    vim.wait(300)
+    w.say("attention please fix")
+    w.post("beta", "Urgent: the build is down.", { stream = 11 })
+    vim.wait(3500)
+    e2e.ck("no notice during the dictation", #earcons(e2e, "notice") == 0 and not urgent_said(e2e), { earcons = #earcons(e2e, "notice"), spoken = e2e.spoken() })
+    w.say("the build tomato")
+    w.mic("kws", "TOMATO")
+    vim.wait(500)
+    w.commit(0, "please fix the build tomato")
+    e2e.wait("the reply is posted", function() return #posts(e2e) > 0 end)
+    e2e.ck("the reply is what was said, once", #posts(e2e) == 1 and posts(e2e)[1].content == "please fix the build", posts(e2e))
+    e2e.wait("the notice follows the send", function() return #earcons(e2e, "notice") > 0 and urgent_said(e2e) end, 10000)
+end
+
+--- The message being read is deleted and the agent posts its replacement (how an agent edits): the speech stops at once, the replacement is read from the chunk reached,
+--- the deleted text never comes back and nothing else is marked read or replaced.
+function S.deleted_then_replaced(e2e)
+    local ids = {}
+    local w = e2e.start({ ms_per_char = 40, seed = function(w)
+        ids.draft = w.post("alpha", report("alpha draft", 4))
+        ids.next = w.post("alpha", report("alpha next", 1))
+    end })
+    e2e.open("alpha")
+    e2e.voice_on()
+    e2e.wait("reading starts", function() return #speech_starts(e2e) > 0 end)
+    e2e.wait("the second chunk plays", function() return #speech_starts(e2e) > 1 end)
+    w.delete(ids.draft)
+    local t_del = e2e.events("zulip", "delete")[1].at
+    e2e.wait("the speech stops", function() return #e2e.events("play", "play_cut", function(e) return e.rate == 24000 and e.at >= t_del end) > 0 end, 2000)
+    local cut = e2e.events("play", "play_cut", function(e) return e.at >= t_del end)[1]
+    e2e.ck("the speech stops within 500 ms of the delete", cut and cut.at - t_del < 500, cut and (cut.at - t_del))
+    vim.wait(600)
+    ids.final = w.post("alpha", report("alpha final", 4))
+    local t_new = e2e.now()
+    e2e.wait("the replacement is read", function() return first_after(speech_starts(e2e), t_new) ~= nil end, 6000)
+    e2e.ck("the replacement is read from the chunk reached, not from the start", e2e.log_has("replaces") , "no `replaces` line in the log")
+    local shown = w.shown()
+    e2e.ck("the deleted text is gone and the replacement is shown once", not shown:find("alpha draft", 1, true) and select(2, shown:gsub("%[alpha final%]", "")) == 1, shown)
+    e2e.ck("nothing else changed: the next message is shown once", select(2, shown:gsub("%[alpha next%]", "")) == 1)
+    e2e.ck("the deleted message is never marked read", not vim.tbl_contains(flagged(e2e, 0, e2e.now()), ids.draft), flagged(e2e, 0, e2e.now()))
+end
+
+--- The message being read is deleted and nothing replaces it: after the 4 s wait for a replacement the reading goes on with the next message.
+function S.deleted_without_replacement(e2e)
+    local ids = {}
+    local w = e2e.start({ ms_per_char = 40, seed = function(w)
+        ids.draft = w.post("alpha", report("alpha draft", 4))
+        ids.next = w.post("alpha", report("alpha next", 2))
+    end })
+    e2e.open("alpha")
+    e2e.voice_on()
+    e2e.wait("the second chunk plays", function() return #speech_starts(e2e) > 1 end)
+    w.delete(ids.draft)
+    local t_del = e2e.now()
+    vim.wait(3000)
+    e2e.ck("nothing is read during the 4 s wait for a replacement", first_after(speech_starts(e2e), t_del) == nil)
+    e2e.wait("reading goes on with the next message", function() return first_after(speech_starts(e2e), t_del) ~= nil end, 4000)
+    local next_start = first_after(speech_starts(e2e), t_del)
+    e2e.ck("it goes on within 5.5 s of the delete", next_start and next_start.at - t_del < 5500, next_start and (next_start.at - t_del))
+    e2e.ck("the text read is the next message's", vim.iter(e2e.spoken()):any(function(t) return t:find("alpha next", 1, true) end))
+end
+
+--- The message being read is edited: its new text replaces the old in the buffer, once, and the reading is not left silent.
+function S.edited_while_read(e2e)
+    local ids = {}
+    local w = e2e.start({ ms_per_char = 40, seed = function(w)
+        ids.one = w.post("alpha", report("alpha one", 4))
+        ids.two = w.post("alpha", report("alpha two", 1))
+    end })
+    e2e.open("alpha")
+    e2e.voice_on()
+    e2e.wait("the second chunk plays", function() return #speech_starts(e2e) > 1 end)
+    w.edit(ids.one, report("alpha edited", 4))
+    local t_edit = e2e.now()
+    vim.wait(800)
+    local shown = w.shown()
+    e2e.ck("the new text is shown once and the old one is gone", select(2, shown:gsub("%[alpha edited%]", "")) == 1 and not shown:find("alpha one", 1, true), shown)
+    e2e.ck("the other message is untouched", select(2, shown:gsub("%[alpha two%]", "")) == 1)
+    e2e.wait("reading is not left silent", function() return e2e.events("play", "play_start", function(e) return e.rate == 24000 and e.at > t_edit end)[1] ~= nil end, 6000)
+    e2e.ck("an edit marks nothing read at once", #flagged(e2e, t_edit, t_edit + 800) == 0)
+end
+
+local function records(e2e) return #e2e.events("wstt", "record_start") end
+
+--- The microphone is lost mid-reading and comes back: voice control stays on, the human is told once, the recorder starts again, and the next reply and command work.
+function S.mic_loss_and_recovery(e2e)
+    local w = e2e.start({ ms_per_char = 25, seed = function(w)
+        w.post("alpha", report("alpha", 5))
+        w.post("beta", report("beta", 2))
+    end })
+    e2e.open("alpha")
+    e2e.voice_on()
+    e2e.wait("reading starts", function() return #speech_starts(e2e) > 0 end)
+    local hf = require("zulip.handsfree")
+    w.mic("die")
+    local t_die = e2e.now()
+    e2e.wait("the recorder starts again", function() return records(e2e) == 2 end, 8000)
+    e2e.ck("it restarts within 5 s", e2e.events("wstt", "record_start")[2].at - t_die < 5000, e2e.events("wstt", "record_start")[2].at - t_die)
+    e2e.ck("voice control is still on", hf.on == true)
+    local told = #earcons(e2e, "error") + #vim.tbl_filter(function(t) return t:lower():find("microphone") end, e2e.spoken())
+    e2e.ck("the human is told of the loss (a tone or a spoken notice), once", told >= 1 and told <= 2, { earcons = #earcons(e2e, "error"), spoken = e2e.spoken() })
+    e2e.ck("the loss did not change what is posted or marked", #posts(e2e) == 0)
+    vim.wait(500)
+    w.reply("after the loss")
+    e2e.wait("the reply is posted", function() return #posts(e2e) > 0 end)
+    e2e.ck("the reply is posted once, as said", #posts(e2e) == 1 and posts(e2e)[1].content == "after the loss", posts(e2e))
+    vim.wait(1200)
+    w.command("switch next")
+    e2e.wait("the command works after the recovery", function() return require("zulip.conversation").current.topic == "beta" end, 6000)
+end
+
+--- A live reload in the middle of the reading (`newer_core`: onto a newer voice core library file, as an update brings), or in the middle of a dictation (`mid_dictation`):
+--- the recorder keeps running (not started again), the reading or the open reply goes on, a reply is posted once with exactly what was said, and a command works afterwards.
+local function reload_midway(e2e, newer_core, mid_dictation)
+    local w = e2e.start({ ms_per_char = 25, seed = function(w)
+        w.post("alpha", report("alpha", 5))
+        w.post("beta", report("beta", 2))
+    end })
+    e2e.open("alpha")
+    e2e.voice_on()
+    e2e.wait("reading starts", function() return #speech_starts(e2e) > 0 end)
+    if mid_dictation then
+        w.mic("kws", "ATTENTION")
+        e2e.wait("the reply opens", function() return require("zulip.handsfree").reply ~= nil end)
+        vim.wait(300)
+        w.say("attention please")
+        vim.wait(700)
+    end
+    local old_path = require("zulip.core").loaded_path
+    if newer_core then   -- what `update.core_refresh` leaves for the reload: the same library under another name, loaded beside the running one
+        local dir = vim.fs.dirname(old_path)
+        local copy = dir .. "/abi1-e2e-newer-core.so"
+        vim.system({ "sh", "-c", ("cat %s > %s && printf x >> %s"):format(vim.fn.shellescape(old_path), vim.fn.shellescape(copy), vim.fn.shellescape(copy)) }):wait()
+        local current = vim.fn.glob(dir .. "/*.current")
+        if current ~= "" then vim.fn.writefile({ "abi1-e2e-newer-core.so" }, current) end
+        local from_env = vim.env.ZULIP_VOICE_CORE_LIB
+        vim.env.ZULIP_VOICE_CORE_LIB = from_env and copy or nil   -- a library given by the environment is the one `lib()` loads
+        local fresh = loadfile(vim.fn.getcwd() .. "/lua/zulip/core.lua")()
+        fresh.lib()
+        e2e.ck("the new core file is loaded beside the old one", fresh.loaded_path == copy, fresh.loaded_path)
+        require("zulip.reload").new_core = fresh
+    end
+    local result
+    require("zulip.reload").at_once(function(err) result = err or "ok" end)
+    e2e.wait("the reload is done", function() return result ~= nil end, 10000)
+    e2e.ck("the reload succeeded", result == "ok", result)
+    e2e.watch_earcons()
+    if newer_core then e2e.ck("the new core runs", require("zulip.core").loaded_path:find("newer-core", 1, true) ~= nil, require("zulip.core").loaded_path) end
+    e2e.wait("voice control is on again", function() return require("zulip.handsfree").on end, 8000)
+    e2e.ck("the recorder was not started again", records(e2e) == 1, records(e2e))
+    if mid_dictation then
+        e2e.wait("the reply is open again", function() return require("zulip.handsfree").reply ~= nil end, 8000)
+        w.say("fix the build tomato")
+        w.mic("kws", "TOMATO")
+        vim.wait(500)
+        w.commit(0, "please fix the build tomato")
+    else
+        vim.wait(1000)
+        w.reply("fix the build")
+    end
+    e2e.wait("the reply is posted", function() return #posts(e2e) > 0 end, 8000)
+    vim.wait(1200)
+    e2e.ck("it is posted once, with exactly what was said", #posts(e2e) == 1 and posts(e2e)[1].content == (mid_dictation and "please fix the build" or "fix the build"), posts(e2e))
+    vim.wait(1500)
+    w.command("switch next")
+    e2e.wait("a command works after the reload", function() return require("zulip.conversation").current.topic == "beta" end, 8000)
+end
+function S.live_reload_mid_reading(e2e) reload_midway(e2e, false, false) end
+function S.live_reload_onto_newer_core(e2e) reload_midway(e2e, true, false) end
+function S.live_reload_mid_dictation(e2e) reload_midway(e2e, false, true) end
+function S.live_reload_onto_newer_core_mid_dictation(e2e) reload_midway(e2e, true, true) end
+
+--- Scenarios that fail on the current code, with what is wrong: `all.sh` runs them and reports them without failing, and fails when one starts to pass (remove it here then).
+S.known_failing = {
+    live_reload_onto_newer_core_mid_dictation = "words said before a reload onto a newer core are doubled in the reply (\"please please fix the build\"): the new tracker is seeded without the take",
+}
+
+return S

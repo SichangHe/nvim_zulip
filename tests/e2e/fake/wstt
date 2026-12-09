@@ -1,0 +1,40 @@
+#!/usr/bin/env python3
+"""Stand-in for `wstt record --no-clipboard`: prints on stderr what the test appends to the file $E2E_MIC, as the real one prints what it hears.
+A line of the file is written as is plus a newline, with these forms: `partial TEXT` is the take so far (`\\r ESC[2K TEXT`, no newline), `kws WORD` is `kws: WORD t=SECONDS`,
+`seg INDEX START TEXT` is `seg: INDEX START TEXT`, `die` ends the process with code 2 (the microphone is gone). The take so far is repeated every $E2E_REPEAT_S (0.5) seconds while nothing new is said, as the real one does. On SIGINT it prints the stats line and exits 0.
+`transcribe FILE`: prints a fixed text."""
+import json, os, signal, sys, time
+def log(ev, **kw):
+    with open(os.environ["E2E_LOG"], "a") as f:
+        f.write(json.dumps({"t": time.time() * 1000, "src": "wstt", "ev": ev, **kw}) + "\n")
+if sys.argv[1:2] == ["transcribe"]:
+    print("heard something"); sys.exit(0)
+if sys.argv[1:2] != ["record"]:
+    sys.exit(2)
+def done(*_):
+    sys.stderr.write("\nspeech_seconds=1.0 finalize_seconds=0.1\n"); sys.stderr.flush(); log("record_end"); os._exit(0)
+signal.signal(signal.SIGINT, done); signal.signal(signal.SIGTERM, done)
+log("record_start", n=sum(1 for l in open(os.environ["E2E_LOG"]) if '"record_start"' in l) + 1)
+out = sys.stderr
+out.write("recording; press Control-C to finish\n"); out.flush()
+path, t0 = os.environ["E2E_MIC"], time.time()
+beat_at = time.time()
+last, last_at, repeat_s = None, 0, float(os.environ.get("E2E_REPEAT_S", "0.5"))
+pos = os.path.getsize(path)   # what was said before this start is not heard
+while True:
+    with open(path) as f:
+        f.seek(pos)
+        lines = f.readlines()
+        pos = f.tell()
+    for line in lines:
+        kind, _, rest = line.rstrip("\n").partition(" ")
+        if kind == "partial": out.write("\r\033[2K" + rest); last, last_at = rest, time.time()
+        elif kind == "kws": out.write(f"\nkws: {rest} t={time.time() - t0:.3f}\n")
+        elif kind == "seg": out.write(f"\nseg: {rest}\n")
+        elif kind == "die": log("record_died"); os._exit(2)
+        out.flush()
+    if last and time.time() - last_at > repeat_s:   # the real one repeats the take so far while nothing new is said: that repeat ends an utterance
+        out.write("\r\033[2K" + last); out.flush(); last_at = time.time()
+    if time.time() - beat_at > 1:   # the real one prints something every second or so (an empty partial when nothing is heard): silence is not a dead recorder
+        out.write("\r\033[2K"); out.flush(); beat_at = time.time()
+    time.sleep(0.02)

@@ -1,0 +1,13 @@
+#!/usr/bin/env python3
+"""Stand-in for the audio player: reads a WAV on stdin, `plays` it for its length, logs `play_start` and `play_end` (or `play_cut` when killed) to $E2E_LOG."""
+import json, os, signal, struct, sys, time
+def log(ev, **kw):
+    with open(os.environ["E2E_LOG"], "a") as f:
+        f.write(json.dumps({"t": time.time() * 1000, "src": "play", "ev": ev, **kw}) + "\n")
+data = sys.stdin.buffer.read()
+rate, align = struct.unpack_from("<I", data, 24)[0], struct.unpack_from("<H", data, 32)[0]
+ms = (len(data) - 44) / (rate * align) * 1000
+signal.signal(signal.SIGTERM, lambda *_: (log("play_cut", ms=round(ms), rate=rate), os._exit(0)))
+log("play_start", ms=round(ms), rate=rate)
+time.sleep(ms / 1000)
+log("play_end", ms=round(ms), rate=rate)
