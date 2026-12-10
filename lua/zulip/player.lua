@@ -6,6 +6,7 @@
 local config = require("zulip.config")
 local core = require("zulip.core")
 local voice = require("zulip.voice")
+local plan = require("zulip.plan")
 local M = {
     --- The reading in progress, or `nil`: `{ buf, key, items, i, idx, state, auto, paused, held, gen, proc, mark }`.
     --- `i` is the item and `idx` the 0-based chunk being read; `state` (`loading`, `playing`, `paused` or `error`) comes from the core;
@@ -457,8 +458,15 @@ local function get_bundle(item, idx, on_done, now)
         return
     end
     item.waiting[idx] = { on_done }
-    local n = require("zulip.local_tts").enabled() and (now and 1 or LOCAL_BATCH) or voice.SPEECH_BATCH
-    local texts = voice.with_paragraph_ends(item.chunks, item.block_of, idx, n)
+    local local_speech = require("zulip.local_tts").enabled()
+    local n = local_speech and (now and 1 or LOCAL_BATCH) or voice.SPEECH_BATCH
+    local texts
+    if plan.available() then   -- the core sizes the request: chunks and text length (`pace.rs`, the web app's rule too)
+        local rest = voice.with_paragraph_ends(item.chunks, item.block_of, idx, #item.chunks - idx)
+        texts = vim.list_slice(rest, 1, math.max(1, plan.batch(vim.tbl_map(vim.fn.strchars, rest), local_speech and (now and 3 or 2) or 0)))
+    else
+        texts = voice.with_paragraph_ends(item.chunks, item.block_of, idx, n)
+    end
     voice.tts(texts, idx, function(err, rendered)
         local callbacks = item.waiting[idx]
         item.waiting[idx] = nil

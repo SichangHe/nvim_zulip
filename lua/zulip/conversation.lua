@@ -6,6 +6,8 @@ local viz = require("zulip.viz")
 local voice = require("zulip.voice")
 local player = require("zulip.player")
 local reads = require("zulip.reads")
+local plan = require("zulip.plan")
+local flags = require("zulip.flags")
 
 local M = {
     --- Message buffer of each conversation key.
@@ -172,7 +174,7 @@ local function restore_left(buf, key, win)
     end)
 end
 
---- Mark-read is batched: ids wait `READ_BATCH_MS` after the last one, then go in one background call per thread
+--- Mark-read is batched by the voice core (`flags.lua`); a library from before it: ids wait `READ_BATCH_MS` after the last one, then go in one background call per thread
 --- (it used to be one call per cursor move or per message read aloud: a scroll through a thread spent the cap).
 M.READ_BATCH_MS = 1500
 local read_queue = {}   -- buf -> { ids = {}, timer }
@@ -196,6 +198,7 @@ local function flush_read(buf)
     end, nil, "background")
 end
 function M.flush_read(buf)
+    if flags.available() then return flags.flush() end
     if buf then return flush_read(buf) end
     for _, b in ipairs(vim.tbl_keys(read_queue)) do flush_read(b) end
 end
@@ -203,6 +206,7 @@ local function queue_read(buf, ids)
     if #ids == 0 then
         return
     end
+    if flags.available() then return flags.add(ids) end   -- the core batches, sends, retries
     local q = read_queue[buf]
     if not q then
         q = { ids = {}, timer = vim.uv.new_timer() }
@@ -248,18 +252,36 @@ local function mark_upto(buf, id)
     if last then queue_read(buf, core_decides and reads.mark("heard", buf, shown, last) or seen) end
 end
 
+--- The messages of `shown` as the core's plan lists them: `{ id, mine, read, chunks }`.
+local function plan_msgs(shown)
+    return vim.tbl_map(function(m)
+        return { id = m.id, mine = m.sender_id == api.account.user_id, read = not shown.unread[m.id], chunks = #(voice.play_chunks(voice.blocks(m.content or ""))) }
+    end, shown.messages)
+end
+
+--- The messages to read from chunk `idx` of message `id` (through the later messages of others) and the chunk the first one starts at.
+--- The core decides (`plan.lua`); a library from before it keeps the old rule.
+local function reading_queue(shown, id, idx)
+    if plan.available() then
+        local by_id = {}
+        for _, m in ipairs(shown.messages) do by_id[m.id] = m end
+        local queue = plan.queue(plan_msgs(shown), id, idx, false)
+        return vim.tbl_map(function(e) return by_id[e.id] end, queue), queue[1] and queue[1].idx or 0
+    end
+    local messages = vim.tbl_filter(function(message) return message.id >= id and message.sender_id ~= api.account.user_id end, shown.messages)
+    return messages, messages[1] and messages[1].id == id and idx or 0
+end
+
 --- Read aloud from chunk `idx` (0-based) of message `id` in `buf` (`conversation`), through the later messages of others.
 --- Only others' messages are read: when `id` is the account's own, reading starts at the next message of someone else
 --- (nothing happens when there is none). Earlier unread messages count as read: reading only moves forward.
 local function read_from(buf, conversation, id, idx)
-    local messages = vim.tbl_filter(function(message)
-        return message.id >= id and message.sender_id ~= api.account.user_id
-    end, M.shown[buf].messages)
+    local messages, first_idx = reading_queue(M.shown[buf], id, idx)
     if #messages == 0 then
         return vim.notify("zulip voice: no message from others to read here")
     end
     mark_upto(buf, id - 1)
-    player.read(buf, conversation.key, messages, messages[1].id == id and idx or 0, function(done_id)
+    player.read(buf, conversation.key, messages, first_idx, function(done_id)
         mark_upto(buf, done_id)
     end)
 end
@@ -287,7 +309,8 @@ function M.resume_reading(buf, conversation)
     end
     if from[1].id ~= last.id then last = { id = from[1].id, idx = 0 } end   -- the message reading stopped at was deleted and nothing replaced it: on with the one after it
     voice.log("player: resuming %s at message %d chunk %d", conversation.key, last.id, last.idx)
-    player.read(buf, conversation.key, from, last.idx, function(id) mark_upto(buf, id) end)
+    local messages, first_idx = reading_queue(shown, last.id, last.idx)
+    player.read(buf, conversation.key, messages, first_idx, function(id) mark_upto(buf, id) end)
     return true
 end
 
@@ -296,6 +319,10 @@ end
 function M.read_unread(buf, conversation)
     local shown = M.shown[buf]
     local first = shown and vim.iter(shown.messages):find(function(m) return shown.unread[m.id] and m.sender_id ~= api.account.user_id end)
+    if plan.available() and shown then   -- the core: the unread messages of others, nothing older than the newest read one
+        local queue = plan.unread(plan_msgs(shown))
+        first = queue[1] and vim.iter(shown.messages):find(function(m) return m.id == queue[1].id end)
+    end
     if not first or player.run or voice.session then return false end
     voice.log("player: reading the unread of %s from message %d", conversation.key, first.id)
     read_from(buf, conversation, first.id, 0)
@@ -314,6 +341,11 @@ local function step(buf, conversation, unit, delta)
     local last = player.last[conversation.key]
     if not at then
         return fail("no message here")
+    end
+    if plan.available() then   -- the core decides where a skip goes (`plan.rs` `jump`: the web app's rule too)
+        local r = plan.jump(plan_msgs(shown), { whole = unit == "message", dir = delta, heard = last, anchor = at.id })
+        if r.kind == "to" then return read_from(buf, conversation, r.id, r.idx) end
+        return fail(r.kind == "end" and "end of messages" or "no earlier message")
     end
     local id, idx = last and last.id or at.id, last and last.idx or 0
     local function n_chunks(message_id)

@@ -177,6 +177,17 @@ function M.lib()
             uint32_t vs_owns_sounds(void);
             uint32_t vs_mic_events(void);
             uint32_t vs_replaces(void);
+            double rd_anchor(uint32_t h);
+            uint32_t fq_new(void);
+            const uint8_t *fq_out(void);
+            uint32_t fq_ours(uint32_t h, double id, double now);
+            uint32_t fq_step(uint32_t h, uint32_t tag, const uint8_t *p, uint32_t len, uint32_t ok, double now);
+            uint32_t pace_batch(const uint8_t *p, uint32_t len, uint32_t mode);
+            uint32_t pace_heard_done(double paused, double start, double end);
+            double pace_resume_seek(double seek, double paused, double end);
+            double pace_const(uint32_t which);
+            const uint8_t *plan_out(void);
+            uint32_t plan_step(const uint8_t *p, uint32_t len);
         ]])
     end
     local path = vim.env.ZULIP_VOICE_CORE_LIB or current_path()   -- tests and development: a library built from a checkout
@@ -199,7 +210,7 @@ function M.lib()
     M.loaded_path = path
     -- a library of the same ABI from before the audio actor (`au_new`) or voice control (`vs_new`) lacks it: fetch the current release in the background,
     -- kept as a new file, loaded by the next update check or start
-    if not pcall(function() return loaded.au_new and loaded.vs_new and loaded.hold_new and loaded.st_new and loaded.snd_new and loaded.rd_new end) and not M.refreshing then
+    if not pcall(function() return loaded.au_new and loaded.vs_new and loaded.hold_new and loaded.st_new and loaded.snd_new and loaded.rd_new and loaded.plan_step and loaded.fq_new end) and not M.refreshing then
         M.refreshing = true
         vim.schedule(function() M.download(function() end, true) end)
     end
