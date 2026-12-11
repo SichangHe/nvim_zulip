@@ -19,6 +19,10 @@ api.account = { user_id = 1, site = "https://x.y" }
 api.request = function(method, path, params, cb)
     if path == "/messages" and method == "GET" then
         queue[#queue + 1] = function() cb(nil, { messages = vim.deepcopy(conv_messages) }) end
+    elseif path == "/register" then
+        cb(nil, { queue_id = "reading-test", last_event_id = -1 })
+    elseif path == "/events" then
+        return { kill = function() end }
     else
         cb(nil, {})
     end

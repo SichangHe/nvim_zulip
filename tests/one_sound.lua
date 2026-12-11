@@ -15,6 +15,14 @@ local ok, lib = pcall(require("zulip.core").lib)
 if not ok or not pcall(function() return lib.vs_owns_sounds end) then print("SKIP one sound: the voice core library loaded has no vs_owns_sounds"); os.exit(0) end
 local played, ends, waiting = {}, {}, 0
 voice.play_earcon = function(kind, then_do) played[#played + 1] = kind; ends[#ends + 1] = then_do end
+local cues = {
+    ["The message was updated."] = "updated",
+    ["Playback was interrupted."] = "interrupted",
+    ["Something went wrong."] = "error",
+    ["The service is rate limited. Please wait."] = "limited",
+    ["The app was reloaded."] = "reload",
+}
+voice.say = function(text, then_do) played[#played + 1] = cues[text] or text; ends[#ends + 1] = then_do end
 voice.play_loading = function(done)
     waiting = waiting + 1
     audio.play({ max_ms = 100000 }, function(fin) return function() waiting = waiting - 1; fin(); done() end end)
