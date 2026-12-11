@@ -468,13 +468,22 @@ local function apply_untracked(conversation, buf, messages, entering, quiet)
         end
     end
     local unread, unread_set = {}, {}
+    local was_shown, reposted = {}, {}
+    for _, message in ipairs(before and before.messages or {}) do was_shown[message.id] = true end
     -- 🧑 "Don't show messages I sent as unread"
     for _, message in ipairs(messages) do
         if not vim.list_contains(message.flags, "read") and not (api.account and message.sender_id == api.account.user_id) then
-            unread[#unread + 1] = message.id
-            unread_set[message.id] = true
+            -- 🧑 2026-12-10 "the agent's message that previously played gets played again": a new message the core counts as the repost of a heard one is read already
+            if before and not was_shown[message.id] and reads.arrived_new(buf, message) then
+                reposted[#reposted + 1] = message.id
+                message.flags = vim.list_extend(vim.list_slice(message.flags or {}), { "read" })
+            else
+                unread[#unread + 1] = message.id
+                unread_set[message.id] = true
+            end
         end
     end
+    if #reposted > 0 then queue_read(buf, reposted) end
     -- 🧑 "Can't tell where new messages start"
     -- Marking read clears the unread flags, so the marker's message is kept across reloads.
     vim.b[buf].zulip_new_id = unread[1] or vim.b[buf].zulip_new_id
@@ -703,7 +712,12 @@ function M.on_delete(ids)
                     -- the human's own message is never a message an agent replaces: only others' deletions go to the core
                     if item.message.sender_id ~= (api.account or {}).user_id then require("zulip.handsfree").deleted(item.message.id, item.message.sender_id, idx or 0) end
                 end
+                local gone = {}
+                for _, m in ipairs(shown.messages) do if M.deleted[m.id] and m.sender_id ~= (api.account or {}).user_id then gone[#gone + 1] = m end end
+                local flag = {}
+                for _, m in ipairs(gone) do vim.list_extend(flag, reads.deleted(buf, shown, m.id)) end
                 apply(conversation, buf, kept, nil, #vim.fn.win_findbuf(buf) == 0)
+                if #flag > 0 then queue_read(buf, flag) end
             end
         end
     end

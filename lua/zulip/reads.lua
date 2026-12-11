@@ -49,4 +49,34 @@ function M.mark(what, buf, shown, id)
     return ids
 end
 
+local function now_ms() return os.time() * 1000 end
+
+--- An agent message was deleted (call before it leaves `shown`): the core counts a replacement of a read message that is already here read; returns the ids to flag.
+function M.deleted(buf, shown, id)
+    if not M.available() then return {} end
+    sync(buf, shown)
+    known[id] = nil
+    local ids = step(TAG.deleted, id, nil, nil, now_ms())
+    for _, i in ipairs(ids) do known[i] = true; shown.unread[i] = nil end
+    return ids
+end
+
+--- A new agent message (already in `shown`): the core counts it read when it replaces a read message deleted just before (a repost of what was heard); returns the ids to flag.
+function M.arrived(buf, shown, message)
+    if not M.available() then return {} end
+    local read = not shown.unread[message.id]
+    local ids = step(TAG.arrived, message.id, buf, read, now_ms(), message.content)
+    known[message.id] = read
+    for _, i in ipairs(ids) do known[i] = true; shown.unread[i] = nil end
+    return ids
+end
+
+--- A new unread message of others (not yet in `shown`): whether the core counts it read as the repost of a read message deleted just before.
+function M.arrived_new(buf, message)
+    if not M.available() then return false end
+    local ids = step(TAG.arrived, message.id, buf, false, now_ms(), message.content)
+    for _, i in ipairs(ids) do known[i] = true end
+    return vim.list_contains(ids, message.id)
+end
+
 return M

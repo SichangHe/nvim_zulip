@@ -84,6 +84,30 @@ function S.reply_around_replace(e2e)
     e2e.ck("the reply is never read aloud", not spoken:find("looks good", 1, true), spoken)
 end
 
+--- 2026-12-10 "the agent's message that previously played gets played again" after a send: amh deletes a heard message and reposts it (changed footer, Chinese text, short text).
+--- The reply is posted once and no repost of a heard message is read again.
+function S.heard_repost_after_send(e2e)
+    local ids = {}
+    local w = e2e.start({ ms_per_char = 25, seed = function(w)
+        ids.a = w.post("alpha", "The build finished with two warnings today and the tests pass.\n\nPending: one item", { unread = false })
+        ids.b = w.post("alpha", "构建完成了两个警告请查看结果然后告诉我下一步怎么做 待办一项", { unread = false })
+        ids.c = w.post("alpha", "All done now.", { unread = false })
+    end })
+    e2e.open("alpha")
+    e2e.voice_on()
+    vim.wait(500)
+    w.reply("thanks")
+    e2e.wait("the reply is posted", function() return #posts(e2e) > 0 end)
+    w.delete(ids.a); w.delete(ids.b); w.delete(ids.c)
+    w.post("alpha", "The build finished with two warnings today and the tests pass.\n\nPending: two items")
+    w.post("alpha", "构建完成了两个警告请查看结果然后告诉我下一步怎么做 待办两项")
+    w.post("alpha", "All done now.")
+    vim.wait(6000)
+    e2e.ck("one post only", #posts(e2e) == 1, posts(e2e))
+    local spoken = table.concat(e2e.spoken(), "\n")
+    e2e.ck("no repost of a heard message is read", #speech_starts(e2e) == 0 and not spoken:find("build finished", 1, true) and not spoken:find("All done", 1, true), { spoken, require("zulip.voice").log_lines() })
+end
+
 --- Command mode with the command word: switch next and back, pause, resume, next message, latest message, help, send log.
 function S.command_flow(e2e)
     local w = e2e.start({ ms_per_char = 25, seed = function(w)
