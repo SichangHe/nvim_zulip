@@ -63,7 +63,7 @@ for row = 1, last do
     vim.api.nvim_win_set_cursor(win, { row, 0 })
     conv.mark_seen(buf, win)
 end
-vim.wait(3500, function() return (api.counts.by_path["POST /messages/flags (bg)"] or 0) > before end, 10)
+vim.wait(1500, function() return (api.counts.by_path["POST /messages/flags (bg)"] or 0) > before end, 10)
 vim.wait(300, function() return false end, 10)
 ck("mark-read is one call", (api.counts.by_path["POST /messages/flags (bg)"] or 0) - before == 1, (api.counts.by_path["POST /messages/flags (bg)"] or 0) - before)
 -- 5. 40 background calls: about half the cap starts now; an urgent and a normal call start at once
