@@ -345,7 +345,8 @@ local function owns_sounds() return owns("vs_owns_sounds") end
 --- the core decides whether to wait for a replacement, and answers `read_from` or `play`. False when the core library is older (the reading just stays stopped).
 function M.deleted(id, sender, idx) if not owns("vs_replaces") then return false end M.step(TAG.deleted, "", id, sender, idx) return true end
 --- A message arrived in the conversation shown (`here`); the core knows by its ids whether it replaces a deleted one.
-function M.arrived(id, sender, here) if not owns("vs_replaces") then return false end M.step(TAG.message, "", here and 1 or 0, id, sender) return true end
+--- `own`: the human wrote it: the core counts it as nothing to read (2 in `a`; a core from before this ignores it, which is as good). 🧑 2026-12-12 "still reads your last reply every time after I reply".
+function M.arrived(id, sender, here, own) if not owns("vs_replaces") then return false end M.step(TAG.message, "", here and (own and 2 or 1) or 0, id, sender) return true end
 function M.cue(kind) if not owns_sounds() then return false end M.step(TAG.cue, kind) return true end
 function M.announce(name) if not owns_sounds() then return false end M.step(TAG.announce, name) return true end
 function M.waiting(on) if not owns_sounds() then return false end M.step(TAG.waiting, "", on and 1 or 0) return true end

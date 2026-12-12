@@ -772,7 +772,7 @@ function M.on_message(event)
         end
     end
     apply(conversation, buf, merged, nil, true)
-    require("zulip.handsfree").arrived(message.id, message.sender_id, M.current ~= nil and M.current.key == key)   -- the core tells a replacement of a deleted message by its ids
+    require("zulip.handsfree").arrived(message.id, message.sender_id, M.current ~= nil and M.current.key == key, api.account ~= nil and message.sender_id == api.account.user_id)   -- the core tells a replacement of a deleted message by its ids
     return true
 end
 

@@ -58,6 +58,24 @@ function S.reply_flow(e2e)
 end
 
 
+--- 🧑 2026-12-12 "still reads your last reply every time after I reply. Again.": the agent's last message was heard to its end; the human replies. The own message arriving by event
+--- must not start a reading: nothing is spoken after the send (the core counts the human's own message as nothing to read).
+function S.reply_after_heard_reads_nothing(e2e)
+    local w = e2e.start({ ms_per_char = 25, seed = function(w) w.post("alpha", report("alpha last", 1)) end })
+    e2e.open("alpha")
+    e2e.voice_on()
+    e2e.wait("reading starts", function() return #speech_starts(e2e) > 0 end)
+    e2e.wait("the reading ended", function() return require("zulip.player").run == nil end, 25000)
+    vim.wait(500)
+    local heard = #speech_starts(e2e)
+    w.reply("thanks")
+    e2e.wait("the reply is posted", function() return #posts(e2e) > 0 end)
+    vim.wait(4000)
+    e2e.ck("one post only", #posts(e2e) == 1, posts(e2e))
+    e2e.ck("the reply is shown", w.shown():find("thanks", 1, true) ~= nil, w.shown())
+    e2e.ck("nothing is read after the reply", #speech_starts(e2e) == heard, { spoken = e2e.spoken(), log = require("zulip.voice").log_lines() })
+end
+
 --- The agent replaces the message being read (delete, then post) right around the human's reply: the reply is posted once, the new text is read from the chunk reached,
 --- and the reply never counts as the replacement.
 function S.reply_around_replace(e2e)
