@@ -568,6 +568,8 @@ local function start_process(run, gen)
     local k = run.idx - bundle.firstIdx
     local offset_ms = run.resume_ms or bundle.offsetsMs[k + 1] or 0
     run.resume_ms = nil
+    -- the position is this process's from now on: a pause before the first tick must not save the previous chunk's (🧑 2026-12-11 log 16:39:04: "+14692 ms, 44 bytes", an empty replay)
+    run.position_ms = offset_ms
     local started_ms = vim.uv.now()
     local speed = config.voice.speed
     local proc_key = {}
