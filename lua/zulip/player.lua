@@ -826,6 +826,8 @@ function M.autoplay(buf, key, messages, mark, start)
             run.items[#run.items + 1] = item_of(message)
             more = more + run.items[#run.items].n
         end
+        -- the core moves the position through the messages it knows: the appended ones too
+        nav.messages(key, require("zulip.conversation").shown[buf])
         return feed(run, APPEND, more)
     end
     start()   -- what a new reading starts with is the core's (`nav.lua` "A": a reading cut off mid-chunk first, then the unread past the watermark)

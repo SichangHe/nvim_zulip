@@ -267,7 +267,9 @@ end
 
 --- Carry out the core's answer `o` for `conversation` (buffer `buf`): play its queue, or show a skip's target, or say why nothing plays (`quiet`: say nothing).
 --- `forward`: earlier unread messages count as read (reading moves forward; not for a resume or autoplay, whose marks the core lists). Returns whether a reading started.
+local skip_timer
 local function carry_out(buf, conversation, o, forward, quiet)
+    if o.play and skip_timer then skip_timer:stop() end
     local shown = M.shown[buf]
     if o.hand and #o.hand > 0 and shown then queue_read(buf, reads.available() and reads.mark("hand", buf, shown, math.max(unpack(o.hand))) or o.hand) end
     if o.heard and #o.heard > 0 and config.mark_read and shown then
@@ -280,16 +282,16 @@ local function carry_out(buf, conversation, o, forward, quiet)
         for _, m in ipairs(shown.messages) do by_id[m.id] = m end
         local messages = {}
         for _, e in ipairs(o.play.queue) do messages[#messages + 1] = by_id[e.id] end
-        if #messages == 0 then return false end
+        if #messages == 0 then nav.event(conversation.key, "H") return false end   -- not played: the core must not count it as playing
         if forward then mark_upto(buf, messages[1].id - 1) end
         voice.log("conversation: reading %s from message %d chunk %d%s (%d message(s))", conversation.key, messages[1].id, o.play.queue[1].idx, o.play.seek > 0 and (" +" .. o.play.seek .. " ms") or "", #messages)
         player.read(buf, conversation.key, messages, o.play.queue[1].idx, function(done_id) mark_upto(buf, done_id) end)
         return true
     end
-    if o.target then   -- taps in quick succession: the target moves at once, the last one plays when they stop
-        local timer = vim.uv.new_timer()
-        timer:start(o.target.ms, 0, vim.schedule_wrap(function()
-            timer:close()
+    if o.target then   -- taps in quick succession: the target moves at once, the last one plays when they stop (one timer: a new tap restarts it)
+        skip_timer = skip_timer or vim.uv.new_timer()
+        skip_timer:stop()
+        skip_timer:start(o.target.ms, 0, vim.schedule_wrap(function()
             if M.bufs[conversation.key] == buf and valid(buf) then carry_out(buf, conversation, ask(buf, conversation, "U"), true) end
         end))
         return false

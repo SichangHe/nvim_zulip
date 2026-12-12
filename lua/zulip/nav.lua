@@ -76,6 +76,18 @@ function M.seek(key, id, idx) return parse(run(("K %d %d"):format(id, idx), key)
 
 --- Every conversation's position, to carry across a live reload; `restore` puts it back.
 function M.dump() return parse(run("W", "")).persist or "" end
+--- The positions of a plugin from before the core kept them (`player.last`: key -> `{ id, idx, done }`) as the core's saved lines: once, at the reload onto this version.
+function M.from_last(last)
+    local lines = {}
+    for key, p in pairs(type(last) == "table" and last or {}) do
+        if type(p) == "table" and p.id then
+            local esc = key:gsub("[%% \t\r\n]", function(c) return ("%%%02X"):format(c:byte()) end)
+            local at = ("%d %d"):format(p.id, p.idx or 0)
+            lines[#lines + 1] = ("%s %s 0 - - %s - -"):format(esc == "" and "%" or esc, p.done and "- -" or at, at)
+        end
+    end
+    return table.concat(lines, "\n")
+end
 function M.restore(blob) if blob and blob ~= "" then run("R", "", blob) end end
 
 return M
