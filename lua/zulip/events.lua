@@ -36,7 +36,7 @@ end
 
 --- Cancel every queue.
 function M.stop_all()
-    for name in pairs(vim.deepcopy(sessions)) do
+    for _, name in ipairs(vim.tbl_keys(sessions)) do
         M.stop(name)
     end
 end
