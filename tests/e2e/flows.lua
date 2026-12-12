@@ -456,6 +456,46 @@ end
 function S.relay_refused_local_voice(e2e) relay_down(e2e, "refuse") end
 function S.relay_hung_local_voice(e2e) relay_down(e2e, "hang") end
 
+--- 2026-12-10 regression (decf169, reverted in 6ca8c6f; human log Dec 10 16:14): "'previous message' loaded nothing and chunks after 'next message' were cut to ~0.3 s".
+--- "next message" while reading goes to the start of the next message and every chunk after it plays to its end (no speech cut short, none shorter than its text);
+--- once the reading ran out, "previous message" reads the message last heard again, from its start, to its end.
+function S.prev_next_message(e2e)
+    local ids = {}
+    local w = e2e.start({ ms_per_char = 25, seed = function(w)
+        ids.one = w.post("alpha", report("alpha one", 3))
+        ids.two = w.post("alpha", report("alpha two", 2))
+        ids.three = w.post("alpha", report("alpha three", 2))
+    end })
+    local player = require("zulip.player")
+    local function playing() local run = player.run; return run and run.items[run.i] and run.items[run.i].message.id end
+    -- speech cut before its end (a prompt is never cut here: nothing interrupts it), and the ms of speech heard to the end (prompts are under 1 s, chunks about 2 s each)
+    local function cuts(from) return e2e.events("play", "play_cut", function(e) return e.rate == 24000 and e.at > from end) end
+    local function heard_ms(from)
+        local ms = 0
+        for _, e in ipairs(e2e.events("play", "play_end", function(e) return e.rate == 24000 and e.at > from and e.ms >= 1000 end)) do ms = ms + e.ms end
+        return ms
+    end
+    e2e.open("alpha")
+    e2e.voice_on()
+    e2e.wait("reading starts", function() return #speech_starts(e2e) > 0 end)
+    e2e.wait("message one plays", function() return playing() == ids.one end)
+    vim.wait(800)
+    w.command("next message")
+    e2e.wait("next message goes to message two", function() return playing() == ids.two end, 6000)
+    local t_next = e2e.now()
+    e2e.wait("the reading runs to its end", function() return player.run == nil end, 30000)
+    e2e.ck("no chunk after next message is cut short", #cuts(t_next) == 0, { cut = cuts(t_next), log = require("zulip.voice").log_lines() })
+    -- messages two and three: four chunks of about 2 s each (a chunk cut to ~0.3 s, the 2026-12-10 symptom, falls short)
+    e2e.ck("messages two and three are heard whole (at least 7.5 s of speech)", heard_ms(t_next) >= 7500, heard_ms(t_next))
+    local before = #speech_starts(e2e)
+    local t_prev = e2e.now()
+    w.command("previous message")
+    e2e.wait("previous message reads the message last heard (three)", function() return playing() == ids.three end, 6000)
+    e2e.wait("previous message is heard", function() return #speech_starts(e2e) > before end, 6000)
+    e2e.wait("and read to its end", function() return player.run == nil end, 20000)
+    e2e.ck("previous message plays message three whole (at least 3.5 s of speech, nothing cut)", heard_ms(t_prev) >= 3500 and #cuts(t_prev) == 0, { ms = heard_ms(t_prev), cut = cuts(t_prev) })
+end
+
 --- Scenarios that fail on the current code, with what is wrong: `all.sh` runs them and reports them without failing, and fails when one starts to pass (remove it here then).
 S.known_failing = {
 }
