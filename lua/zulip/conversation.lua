@@ -203,6 +203,16 @@ local function queue_read(buf, ids)
     if #ids == 0 then
         return
     end
+    -- the cached messages carry the flags a re-render reads: a heard message stays read there, or the next event (the human's own reply) would show it unread again and it would be read again
+    -- (human log 2026-12-11 16:35:34: message 649455865, heard at 16:33:18, read again right after a reply sent; "marked 12 read" a moment later)
+    local shown = M.shown[buf]
+    if shown then
+        local set = {}
+        for _, id in ipairs(ids) do set[id] = true end
+        for _, m in ipairs(shown.messages) do
+            if set[m.id] and not vim.list_contains(m.flags or {}, "read") then m.flags = vim.list_extend(vim.list_slice(m.flags or {}), { "read" }) end
+        end
+    end
     local q = read_queue[buf]
     if not q then
         q = { ids = {}, timer = vim.uv.new_timer() }
