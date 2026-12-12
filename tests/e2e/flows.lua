@@ -123,7 +123,9 @@ function S.heard_repost_after_send(e2e)
     vim.wait(6000)
     e2e.ck("one post only", #posts(e2e) == 1, posts(e2e))
     local spoken = table.concat(e2e.spoken(), "\n")
-    e2e.ck("no repost of a heard message is read", #speech_starts(e2e) == 0 and not spoken:find("build finished", 1, true) and not spoken:find("All done", 1, true), { spoken, require("zulip.voice").log_lines() })
+    -- spoken status notices ("There is nothing new to play here.": the core speaks its cues since agent_manager dfaa82b) are no message: only message text counts
+    local read = vim.tbl_filter(function(t) return t:find("build finished", 1, true) or t:find("All done", 1, true) or t:find("构建", 1, true) end, e2e.spoken())
+    e2e.ck("no repost of a heard message is read", #read == 0, { spoken, require("zulip.voice").log_lines() })
 end
 
 --- Command mode with the command word: switch next and back, pause, resume, next message, latest message, help, send log.
@@ -353,7 +355,9 @@ local function reload_midway(e2e, newer_core, mid_dictation)
     vim.wait(2500)
     -- the tone is played inside the reload, before the spy can be put on the new modules: it is the one 4-note (560 ms) tone on the line
     local reload_tones = e2e.events("play", "play_start", function(e) return e.rate == 16000 and e.ms == 560 end)
-    e2e.ck("the reload is heard: one reload tone, none over a dictation", #reload_tones == (mid_dictation and 0 or 1), reload_tones)
+    -- since agent_manager dfaa82b the core says "The app was reloaded." instead of the tone; either is the one reload notice
+    local reload_said = #vim.tbl_filter(function(t) return t:find("app was reloaded", 1, true) or t:find("应用已重新加载", 1, true) end, e2e.spoken())
+    e2e.ck("the reload is heard: one reload tone or notice, none over a dictation", #reload_tones + reload_said == (mid_dictation and 0 or 1), { tones = reload_tones, spoken = e2e.spoken() })
     e2e.ck("the recorder was not started again", records(e2e) == 1, records(e2e))
     if mid_dictation then
         e2e.wait("the reply is open again", function() return require("zulip.handsfree").reply ~= nil end, 8000)
