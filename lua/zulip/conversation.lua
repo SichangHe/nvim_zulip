@@ -1071,8 +1071,9 @@ end
 --- 🧑 "jump to the conversation on gf on a tag"
 --- Open the channel topic named by the tag under the cursor; otherwise run the built-in `gf`.
 function M.goto_tag()
-    if not open_tag(M.tag(vim.fn.expand("<cWORD>"))) then
-        vim.cmd.normal({ "gf", bang = true })
+    local word = vim.fn.expand("<cWORD>")
+    if not open_tag(M.tag(word)) and not pcall(vim.cmd.normal, { "gf", bang = true }) then
+        vim.notify(("zulip: no listed topic or file named %s"):format(M.tag(word) or word), vim.log.levels.WARN)
     end
 end
 
