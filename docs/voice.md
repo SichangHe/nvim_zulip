@@ -36,7 +36,7 @@
     - next bundle (or the next message's first) is fetched while one plays; with no pre-rendered bundle one `tts` request covers up to 6 chunks
 - message end calls `mark(id)`, which marks it and earlier unread messages read (forward only)
 - `autoplay`: unread messages of others, queued once per message id; ignored while dictating
-- steps (`step_chunk`, `step_message`) move the position at once and restart after 250 ms, so quick presses add up
+- position and next target are the voice core's (`nav.lua`, core `nav.rs`): the player reports a chunk started (`S`), heard to its end (`E`), its progress (`P`), paused (`Z`), the reading ran out (`Q`) or stopped (`H`); skips, "previous/latest message", restart, resume and autoplay ask the core (`conversation.lua` `carry_out` plays its answer). Quick presses within the core's 350 ms debounce move the target only; the last one plays
 - speed: `atempo` filters (two chained above 2.0) passed with `-ss`; elapsed time scales by speed; changing it restarts the chunk
 - follow: when `run.following`, a chunk's end moves the cursor there, and a load moves it to the new position; a `CursorMoved` not caused by the player turns it off
 - keys: one table in `conversation.open`; voice actions sit on insert/change keys (`i o O a A s S c p r x I`) that do nothing in the read-only buffer, rare ones on `gv` + letter; `tests/run.lua` feeds the real keys; compose buffers only get `<C-g>` (normal), `<C-c>`, and `<CR>`/`<Esc>` while recording
@@ -55,7 +55,7 @@ tests: `tests/voice.lua` against the live service; speaker and microphone replac
     - each piece appends; `strip_end_word` found: send after 1 s of quiet, else after `long_silence_s`; empty: close after `empty_s`
     - send writes the compose buffer, done earcon, resumes the player if the reply paused it
 - `voice.earcon`: tones played through `play_cmd`; frames count as silence while it sounds (`mute_until_ms`)
-- reading: pause keeps `resume_ms` (position in the bundle); skipping forward marks the left message read; `play` from the cursor marks earlier messages read
+- reading: a pause tells the core (`Z`); a chunk's audio starts where the core says (`nav.seek`: where that very chunk was paused, else its start); skipping forward marks the left message read; `play` from the cursor marks earlier messages read
 
 `lua/zulip/switch.lua`: `matches` ranks threads by squashed name (exact, prefix, substring, edit distance); `run` opens or asks via `vim.ui.select`; handsfree `switch_to` uses it and keeps `choice` for "first/second/third"
     - dictation diagnostics: log lists playback state at start, capture stats (mean, max, floor, clipped samples); the last 2 min of raw audio is saved to `stdpath("cache")/zulip/last_dictation.wav`; `hold` kills every player process

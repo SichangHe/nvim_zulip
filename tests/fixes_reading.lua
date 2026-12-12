@@ -153,7 +153,8 @@ do -- 🧑 "When I switched to a previous channel or thread, it did not resume p
     conv.open(C)
     flush()
     local b = conv.bufs[C.key]
-    player.last[C.key] = { id = 1, idx = 1 }   -- the reading stopped in its second chunk when the human switched away
+    require("zulip.nav").messages(C.key, conv.shown[b])
+    require("zulip.nav").event(C.key, "S 1 1")   -- the reading stopped in its second chunk when the human switched away (the core keeps where)
     player.stop()
     config.voice.autoplay = true
     config.voice.play_cmd = { "sleep", "30" }
@@ -162,7 +163,7 @@ do -- 🧑 "When I switched to a previous channel or thread, it did not resume p
     conv.open(C)
     flush()
     check("switching back resumes the cut-off reading", vim.wait(3000, function()
-        return vim.iter(voice.log_lines()):any(function(l) return l:find("player: resuming 1/t at message 1 chunk 1", 1, true) ~= nil end)
+        return vim.iter(voice.log_lines()):any(function(l) return l:find("conversation: reading 1/t from message 1 chunk 1", 1, true) ~= nil end)
     end, 20), true)
     player.stop()
     check("buffer still valid", vim.api.nvim_buf_is_valid(b), true)

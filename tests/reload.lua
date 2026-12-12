@@ -147,7 +147,8 @@ local compose = conv.composes[A.key]
 vim.api.nvim_buf_set_lines(compose, 0, -1, false, { "draft" })
 local player = require("zulip.player")
 local hf = require("zulip.handsfree")
-player.last[A.key] = { id = 1, idx = 0 }
+require("zulip.nav").messages(A.key, conv.shown[conv.bufs[A.key]])
+require("zulip.nav").event(A.key, "S 1 0")   -- the core's position: reading message 1 (carried across the reload by `nav.dump`)
 player.run = { buf = conv.bufs[A.key], key = A.key, state = "playing", items = {}, i = 1, idx = 0, gen = 0 }   -- a reading under way
 hf.kws("POTATO", { id = 0 }, 0)   -- command mode open (in the core)
 player.run.held, player.run.holders = false, nil   -- the command session holds the reading; the reload snapshot counts a reading that is not held

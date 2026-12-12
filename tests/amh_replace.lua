@@ -65,7 +65,8 @@ conv.on_message({ message = { id = 41, sender_id = 2, sender_full_name = "P", ti
 ck("the replacement is read from the chunk reached", #reads == 1 and reads[1].id == 41 and reads[1].idx == 2, vim.inspect(reads))
 -- no replacement: the reading goes on with what comes after the deleted message
 reads = {}
-player.last[A.key] = { id = 32, idx = 0 }
+require("zulip.nav").messages(A.key, conv.shown[buf])
+require("zulip.nav").event(A.key, "S 32 0")   -- the core's position: reading message 32
 player.run = { buf = buf, items = { { message = { id = 32, sender_id = 3 } } }, i = 1, idx = 0 }
 conv.on_delete({ 32 })
 vim.wait(2000, function() return #reads > 0 end, 10)

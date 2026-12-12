@@ -253,12 +253,13 @@ vim.api.nvim_set_current_buf(conversation.bufs[offline.key])
 local calls, real = {}, {}
 local planted_account = api.account == nil
 api.account = api.account or { user_id = 0 }
-for _, name in ipairs({ "step_chunk", "step_message", "change_speed", "stop", "toggle_pause", "read" }) do
+for _, name in ipairs({ "change_speed", "stop", "toggle_pause", "read" }) do
     real[name] = player[name]
     player[name] = function(...) calls[#calls + 1] = name .. ":" .. tostring((...)) end
 end
 local function press(keys) vim.api.nvim_feedkeys(vim.keycode(keys), "x", false) end
-for _, keys in ipairs({ "o", "O", "a", "A", "s", "S", "x", "i", "r" }) do press(keys) end
+-- skips go through the voice core (`nav.lua`); taps within its debounce only move the target, so each waits it out
+for _, keys in ipairs({ "o", "O", "a", "A", "s", "S", "x", "i", "r" }) do press(keys) vim.wait(400) end
 check("voice keys act", calls, { "read:" .. conversation.bufs[offline.key], "read:" .. conversation.bufs[offline.key], "read:" .. conversation.bufs[offline.key], "read:" .. conversation.bufs[offline.key], "change_speed:0.1", "change_speed:-0.1", "stop:nil", "read:" .. conversation.bufs[offline.key], "read:" .. conversation.bufs[offline.key] })
 for _, key in ipairs({ "v", "V", "y", "[", "]", "{", "}", "f", "d" }) do
     check("key " .. key .. " stays a motion/selection key", vim.fn.maparg(key, "n", false, true).buffer ~= 1, true)
@@ -294,18 +295,25 @@ vim.api.nvim_set_current_buf(conversation.bufs[offline.key])
 local started = {}
 player.read = function(_, _, messages, idx) started[#started + 1] = { messages[1].id, idx } end
 player.run = nil
-player.last[offline.key] = nil
+-- the position is the voice core's (`nav.lua`): a fresh keeper has heard nothing in this thread
+local nav = require("zulip.nav")
+nav.restore("")
 press("O")
-local cursor_id = conversation.shown[conversation.bufs[offline.key]].spans[1] and started[1] and started[1][1]
+vim.wait(400)
 check("previous chunk with nothing heard plays the cursor message's last chunk", started[1] ~= nil and started[1][2], 0)
-player.last[offline.key] = { id = started[1][1], idx = 0 }
+nav.event(offline.key, ("S %d 0"):format(started[1][1]))   -- heard, then stopped
+nav.event(offline.key, "H")
 press("A")
+vim.wait(400)
 check("previous message replays the last heard message", started[2], { started[1][1], 0 })
+local shown_msgs = conversation.shown[conversation.bufs[offline.key]].messages
+local later = vim.iter(shown_msgs):find(function(m) return m.id > started[1][1] and m.sender_id ~= api.account.user_id end)
 press("a")
-check("next message starts after the last heard", started[3][1] > started[1][1], true)
+vim.wait(400)
+check("next message starts after the last heard (the first unread, the web's rule, `plan.rs`)", started[3] ~= nil and later ~= nil and started[3][1] == later.id, true)
 press("o")
-check("next chunk past the last chunk goes to the next message", started[4][1] > started[1][1], true)
-player.last[offline.key] = nil
+vim.wait(400)
+check("next chunk goes on to the first unread chunk", started[4] ~= nil and started[4][1] > started[1][1], true)
 local real_run, picked = switch.run, 0
 switch.run = function() picked = picked + 1 end
 press("t")

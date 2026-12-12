@@ -32,11 +32,11 @@ local function snapshot()
     local snap = {
         opts = package.loaded["zulip"].opts,
         account = (mod("api") or {}).account,   -- 2026-11-30 reload failed at api.lua:31: the fresh api had no account yet when reopened windows made requests
-        current = conv.current, previous = conv.previous, left = conv.left, last = mod("player").last,
+        current = conv.current, previous = conv.previous, left = conv.left, nav = mod("nav") and (function() local ok, d = pcall(mod("nav").dump) return ok and d or nil end)(),
         handsfree = mod("handsfree").on, autoplay = config.voice.autoplay, follow = config.voice.follow,
         focus = vim.api.nvim_get_current_win(), wins = {}, composes = {},
     }
-    -- carried across: the reading (position is `player.last`; the key says which conversation was being read), an open reply or command mode, a dictation, unsent compose text
+    -- carried across: the reading (the voice core's positions, `nav.lua`; the key says which conversation was being read), an open reply or command mode, a dictation, unsent compose text
     local run, hf, voice = mod("player").run, mod("handsfree"), mod("voice")
     if run and not require("zulip.player").paused() and not require("zulip.player").held() then snap.reading = run.key end
     local in_command = hf.in_command and hf.in_command()
@@ -130,7 +130,8 @@ local function restore(snap)
     local config, conv, state = require("zulip.config"), require("zulip.conversation"), require("zulip.state")
     config.voice.autoplay, config.voice.follow = snap.autoplay, snap.follow
     require("zulip.local_tts").warm()
-    conv.left, require("zulip.player").last = snap.left, snap.last
+    conv.left = snap.left
+    pcall(require("zulip.nav").restore, snap.nav)
     conv.reopening = true   -- reopening the windows is not a switch: nothing is announced
     -- 🧑 2026-12-04 "after a reload the windows get equal widths, but the sidebar should be narrow": splits and closes while the windows come back re-equalize them;
     -- that is off meanwhile, and every window gets its size back at the end.

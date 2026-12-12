@@ -210,12 +210,14 @@ function act.switch_next(a)
 end
 function act.navigate(a)
     local nav, ctx = a.nav, M.context_now()
+    if not ctx then return end
     if player.run and player.paused() then player.toggle_pause() end
+    -- where it goes is the core's (`nav.lua`): the shell names the move, never the message
     if nav.end_ then ctx.last_message()
-    elseif nav.restart then player.restart_message()
-    elseif nav.dir == 0 then player.replay_chunk()
-    elseif nav.whole and nav.dir < 0 and ctx.prev_message then for _ = 1, nav.count do ctx.prev_message() end
-    else for _ = 1, nav.count do ctx.step(nav.whole and "message" or "chunk", nav.dir) end end
+    elseif nav.restart then ctx.restart_message()
+    elseif nav.dir == 0 and player.run then player.replay_chunk()
+    elseif nav.whole and nav.dir < 0 then ctx.prev_message(nav.count)
+    else ctx.step(nav.whole and "message" or "chunk", nav.dir, nav.count) end
 end
 --- The core cut the recording at the end word and wants the utterance as a final transcript, to confirm the end.
 function act.flush()

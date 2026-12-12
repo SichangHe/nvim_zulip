@@ -6,6 +6,7 @@
 local config = require("zulip.config")
 local core = require("zulip.core")
 local voice = require("zulip.voice")
+local nav = require("zulip.nav")
 local M = {
     --- The reading in progress, or `nil`: `{ buf, key, items, i, idx, state, auto, paused, held, gen, proc, mark }`.
     --- `i` is the item and `idx` the 0-based chunk being read; `state` (`loading`, `playing`, `paused` or `error`) comes from the core;
@@ -13,8 +14,6 @@ local M = {
     run = nil,
     --- The core's player handle, reused by every reading.
     h = nil,
-    --- Where reading stopped, by conversation key: `{ id, idx }`.
-    last = {},
     --- Runs once when the reading ends without being stopped.
     on_idle = nil,
     --- Buffers whose window shows the status line.
@@ -393,11 +392,13 @@ local function halt(run)
 end
 
 --- Stop reading, keeping the holds (a reading that replaces this one inherits them).
-local function drop_run()
+--- `replaced`: a new reading the core asked for takes its place (the core already moved on: no "stopped" to tell).
+local function drop_run(replaced)
     local run = M.run
     M.run, M.on_idle = nil, nil
     require("zulip.local_tts").supersede()
     if run then
+        if not replaced then nav.event(run.key, "H") end   -- stopped: the core keeps where it was, to go on later
         halt(run)
         close_timer(run, "ticker")
         if vim.api.nvim_buf_is_valid(run.buf) then
@@ -407,7 +408,7 @@ local function drop_run()
     M.paint()
 end
 
---- Stop reading; the position is remembered for `gp`.
+--- Stop reading; the core keeps the position (`nav.lua`).
 function M.stop()
     drop_run()
     if M.hh then core.lib().hold_step(M.hh, 7, 0, 0, core.now()) end
@@ -503,14 +504,6 @@ end
 
 local feed
 
---- Where the reading of `run` goes on once chunk `ended` (a core index) has been heard: `{ id, idx }` of the chunk after it, or `{ done = true }` after the last.
---- 🧑 "no message plays twice": a resume starts at what was not yet heard, never at the chunk that just ended.
-function M.position_after(run, ended)
-    local i, idx = pos_of(run, ended + 1)
-    local item = run.items[i]
-    return item and { id = item.message.id, idx = idx } or { done = true }
-end
-
 --- Get the audio of the core's current item and report it loaded under the core's generation `gen`.
 local function load(run, gen)
     run.i, run.idx = pos_of(run, core.lib().pl_index(M.h))
@@ -521,7 +514,6 @@ local function load(run, gen)
     if not trace.active() then
         trace.begin("load")
     end
-    M.last[run.key] = { id = item.message.id, idx = run.idx }
     highlight(run, true)
     M.paint()
     log("player: load message %s chunk %d of %d (%s)", tostring(item.message.id), run.idx, item.n, require("zulip.local_tts").enabled() and "local speech, service as fallback" or "voice service")
@@ -566,10 +558,9 @@ local function start_process(run, gen)
     local item, bundle = run.items[run.i], run.bundle
     local epoch = run.gen
     local k = run.idx - bundle.firstIdx
-    local offset_ms = run.resume_ms or bundle.offsetsMs[k + 1] or 0
-    run.resume_ms = nil
-    -- the position is this process's from now on: a pause before the first tick must not save the previous chunk's (🧑 2026-12-11 log 16:39:04: "+14692 ms, 44 bytes", an empty replay)
-    run.position_ms = offset_ms
+    -- where this chunk's audio starts is the core's: where the human paused this very chunk, else its start (a seek never goes with another chunk: 2026-12-10 "cut to ~0.3 s")
+    local seek_ms = nav.seek(run.key, item.message.id, run.idx)
+    local offset_ms = (bundle.offsetsMs[k + 1] or 0) + seek_ms
     local started_ms = vim.uv.now()
     local speed = config.voice.speed
     local proc_key = {}
@@ -653,6 +644,8 @@ local function start_process(run, gen)
         get_bundle(run.items[run.i + 1], 0, function() end)
     end
     feed(run, STARTED, gen, 0)
+    -- the position is this process's from now on: a pause before the first tick must not save the previous chunk's (🧑 2026-12-11 log 16:39:04: "+14692 ms, 44 bytes", an empty replay)
+    if M.run == run then nav.event(run.key, ("P %d"):format(seek_ms)) end
 end
 
 --- Every `TICK_MS` of a reading: report crossing into the bundle's next chunk, highlight the sentence being spoken, and let the core
@@ -661,7 +654,6 @@ local function tick(run)
     local p = run.play
     if p then
         local position_ms, at = p.offset_ms + (vim.uv.now() - p.started_ms) * p.speed, 0
-        run.position_ms = position_ms
         for j, start_ms in ipairs(p.bundle.offsetsMs) do
             if start_ms <= position_ms then
                 at = j - 1
@@ -674,6 +666,7 @@ local function tick(run)
         -- the sentence inside the chunk, estimated from the elapsed share of the chunk's audio by characters
         local from_ms = p.bundle.offsetsMs[run.idx - p.bundle.firstIdx + 1] or 0
         local to_ms = p.bundle.offsetsMs[run.idx - p.bundle.firstIdx + 2] or p.bundle.durationMs or from_ms
+        nav.event(run.key, ("P %d"):format(math.max(0, position_ms - from_ms)))
         local sentence = M.sentence_at(p.item.chunks[run.idx + 1] or "", to_ms > from_ms and (position_ms - from_ms) / (to_ms - from_ms) or 0)
         if sentence ~= run.sentence or run.sentence_for ~= run.idx then
             run.sentence, run.sentence_for = sentence, run.idx
@@ -708,7 +701,7 @@ function feed(run, tag, a, b)
         else
             log("player: chunk %d of message %s ended; the cursor stays: follow is off", idx, tostring(run.items[i] and run.items[i].message.id))
         end
-        M.last[run.key] = M.position_after(run, ended)
+        if run.items[i] then nav.event(run.key, ("E %d %d"):format(run.items[i].message.id, idx)) end   -- heard to its end: the core moves the position past it
         for j = i, pos_of(run, ended + 1) - 1 do
             if run.mark then
                 run.mark(run.items[j].message.id)
@@ -724,11 +717,11 @@ function feed(run, tag, a, b)
         run.began = true
         run.i, run.idx = pos_of(run, started)
         run.warned = false
-        M.last[run.key] = { id = run.items[run.i].message.id, idx = run.idx }
+        nav.event(run.key, ("S %d %d"):format(run.items[run.i].message.id, run.idx))
         highlight(run, true)
     end
     if run.state == "idle" then
-        if M.last[run.key] then M.last[run.key].done = true end   -- read to its end: nothing to resume in this conversation
+        nav.event(run.key, "Q")   -- read to its end: nothing to resume in this conversation
         return finish(run)
     elseif req == 1 then
         return load(run, gen)
@@ -744,7 +737,7 @@ end
 --- from `idx` of the first one, replacing any reading; `mark(id)` is called as each message ends.
 function M.read(buf, key, messages, idx, mark)
     trace.begin("read")
-    drop_run()   -- a hold outlives the reading it was made on: the core keeps it for the next one
+    drop_run(true)   -- a hold outlives the reading it was made on: the core keeps it for the next one
     local ok, lib = pcall(core.lib)
     if not ok then
         return fail(lib)
@@ -803,9 +796,9 @@ function M.read(buf, key, messages, idx, mark)
     end
 end
 
---- Read the unread `messages` of `buf` that nobody has queued yet, when `config.voice.autoplay`.
---- They join the running queue of that buffer; a reading of another buffer yields only if it is autoplay.
-function M.autoplay(buf, key, messages, mark)
+--- When `config.voice.autoplay` and the unread `messages` of `buf` hold one nobody has queued yet: they join the running queue of that buffer,
+--- else `start()` begins a reading (what it reads is the core's); a reading of another buffer yields only if it is autoplay.
+function M.autoplay(buf, key, messages, mark, start)
     -- 🧑 "if I turn on autoplay, and then I. Manually open up the voice input. It doesn't pause": nothing new starts while the human dictates or a reply is open
     if not config.voice.autoplay or voice.session or require("zulip.handsfree").reply then
         return
@@ -835,7 +828,7 @@ function M.autoplay(buf, key, messages, mark)
         end
         return feed(run, APPEND, more)
     end
-    M.read(buf, key, fresh, 0, mark)
+    start()   -- what a new reading starts with is the core's (`nav.lua` "A": a reading cut off mid-chunk first, then the unread past the watermark)
     if M.run then
         M.run.auto = true
     end
@@ -858,8 +851,8 @@ function apply(run, o)
     end
     if run then
         local pos = band(rshift(o, 1), 3)
-        if pos == 1 then run.resume_ms = run.state == "playing" and run.position_ms or run.resume_ms
-        elseif pos == 2 then run.resume_ms = nil end
+        if pos == 1 and run.state == "playing" then nav.event(run.key, "Z")   -- the core keeps where in the chunk it was paused
+        elseif pos == 2 then nav.event(run.key, "X") end
         if band(o, 8) ~= 0 then
             feed(run, PAUSE, 0)
             halt(run)
@@ -935,59 +928,11 @@ function M.toggle_follow()
     M.paint()
 end
 
---- Move `delta` (+1 or -1) chunks, across messages.
-function M.step_chunk(delta)
-    local run = M.run
-    if not run then
-        return
-    end
-    if delta > 0 then
-        if run.idx + 1 < run.items[run.i].n then
-            run.idx = run.idx + 1
-        elseif run.items[run.i + 1] then
-            run.i, run.idx = run.i + 1, 0
-        end
-    elseif run.idx > 0 then
-        run.idx = run.idx - 1
-    elseif run.i > 1 then
-        run.i = run.i - 1
-        run.idx = math.max(run.items[run.i].n - 1, 0)
-    end
-    restart(run)
-end
-
---- Move to the next message, or the previous one; previous first restarts the current message.
-function M.step_message(delta)
-    local run = M.run
-    if not run then
-        return
-    end
-    if delta > 0 and run.items[run.i + 1] then
-        if run.mark then
-            run.mark(run.items[run.i].message.id)
-        end
-        run.i, run.idx = run.i + 1, 0
-    elseif delta < 0 then
-        run.i, run.idx = run.idx > 0 and run.i or math.max(run.i - 1, 1), 0
-    end
-    restart(run)
-end
-
 --- Replay the chunk being read from its start.
 function M.replay_chunk()
     if M.run then
         restart(M.run)
     end
-end
-
---- Replay the message being read from its first chunk.
-function M.restart_message()
-    local run = M.run
-    if not run then
-        return
-    end
-    run.idx = 0
-    restart(run)
 end
 
 --- Run `fn` now, or when the reading in progress ends (not if it is stopped or replaced).

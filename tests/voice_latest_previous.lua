@@ -16,8 +16,11 @@ local function check(name, ok_) if not ok_ then f = f + 1 print("FAIL " .. name)
 conv.last_message(buf, c)
 check("latest message reads message 4", player.run and player.run.items[1].message.id == 4)
 player.run.idx = 1   -- some chunk later: voice previous still goes up a whole message
+require("zulip.nav").event("k", "S 4 1")
+vim.wait(400)
 conv.prev_message(buf, c)
 check("previous message reads message 3 from its start", player.run and player.run.items[1].message.id == 3 and player.run.idx == 0)
+vim.wait(400)   -- taps within the core's skip debounce (350 ms) only move the target
 conv.prev_message(buf, c)
 check("and again message 2", player.run and player.run.items[1].message.id == 2)
 player.stop()

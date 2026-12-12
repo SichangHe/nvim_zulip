@@ -5,7 +5,7 @@
 local M = {}
 
 --- Must equal `ABI` in `src/ffi.rs`; the release of this number has the functions declared below.
-local ABI = 1
+local ABI = 2
 local REPO = "SichangHe/agent_manager"
 
 --- The release asset for this machine; the library files live in `dir`.
@@ -154,6 +154,9 @@ function M.lib()
             uint32_t pl_status(uint32_t h);
             double pl_index(uint32_t h);
             double pl_gen(uint32_t h);
+            uint32_t nav_new(void);
+            const uint8_t *nav_out(void);
+            uint32_t nav_step(uint32_t h, const uint8_t *p, uint32_t len, double now);
             uint32_t hold_new(void);
             uint32_t hold_step(uint32_t h, uint32_t tag, double a, double b, double now);
             uint32_t hold_state(uint32_t h);
@@ -199,7 +202,7 @@ function M.lib()
     M.loaded_path = path
     -- a library of the same ABI from before the audio actor (`au_new`) or voice control (`vs_new`) lacks it: fetch the current release in the background,
     -- kept as a new file, loaded by the next update check or start
-    if not pcall(function() return loaded.au_new and loaded.vs_new and loaded.hold_new and loaded.st_new and loaded.snd_new and loaded.rd_new end) and not M.refreshing then
+    if not pcall(function() return loaded.au_new and loaded.vs_new and loaded.hold_new and loaded.st_new and loaded.snd_new and loaded.rd_new and loaded.nav_new end) and not M.refreshing then
         M.refreshing = true
         vim.schedule(function() M.download(function() end, true) end)
     end

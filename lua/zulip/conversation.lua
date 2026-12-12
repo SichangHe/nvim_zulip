@@ -6,6 +6,7 @@ local viz = require("zulip.viz")
 local voice = require("zulip.voice")
 local player = require("zulip.player")
 local reads = require("zulip.reads")
+local nav = require("zulip.nav")
 
 local M = {
     --- Message buffer of each conversation key.
@@ -258,20 +259,53 @@ local function mark_upto(buf, id)
     if last then queue_read(buf, core_decides and reads.mark("heard", buf, shown, last) or seen) end
 end
 
---- Read aloud from chunk `idx` (0-based) of message `id` in `buf` (`conversation`), through the later messages of others.
---- Only others' messages are read: when `id` is the account's own, reading starts at the next message of someone else
---- (nothing happens when there is none). Earlier unread messages count as read: reading only moves forward.
-local function read_from(buf, conversation, id, idx)
-    local messages = vim.tbl_filter(function(message)
-        return message.id >= id and message.sender_id ~= api.account.user_id
-    end, M.shown[buf].messages)
-    if #messages == 0 then
-        return vim.notify("zulip voice: no message from others to read here")
+--- Ask the voice core (`nav.lua`) about the reading of `conversation` (buffer `buf`), its messages told first. `head`: see `nav.ask`.
+local function ask(buf, conversation, head)
+    nav.messages(conversation.key, M.shown[buf])
+    return nav.ask(conversation.key, head)
+end
+
+--- Carry out the core's answer `o` for `conversation` (buffer `buf`): play its queue, or show a skip's target, or say why nothing plays (`quiet`: say nothing).
+--- `forward`: earlier unread messages count as read (reading moves forward; not for a resume or autoplay, whose marks the core lists). Returns whether a reading started.
+local function carry_out(buf, conversation, o, forward, quiet)
+    local shown = M.shown[buf]
+    if o.hand and #o.hand > 0 and shown then queue_read(buf, reads.available() and reads.mark("hand", buf, shown, math.max(unpack(o.hand))) or o.hand) end
+    if o.heard and #o.heard > 0 and config.mark_read and shown then
+        local ids = {}
+        for _, id in ipairs(o.heard) do vim.list_extend(ids, reads.available() and reads.mark("heard", buf, shown, id) or { id }) end
+        queue_read(buf, ids)
     end
-    mark_upto(buf, id - 1)
-    player.read(buf, conversation.key, messages, messages[1].id == id and idx or 0, function(done_id)
-        mark_upto(buf, done_id)
-    end)
+    if o.play and shown then
+        local by_id = {}
+        for _, m in ipairs(shown.messages) do by_id[m.id] = m end
+        local messages = {}
+        for _, e in ipairs(o.play.queue) do messages[#messages + 1] = by_id[e.id] end
+        if #messages == 0 then return false end
+        if forward then mark_upto(buf, messages[1].id - 1) end
+        voice.log("conversation: reading %s from message %d chunk %d%s (%d message(s))", conversation.key, messages[1].id, o.play.queue[1].idx, o.play.seek > 0 and (" +" .. o.play.seek .. " ms") or "", #messages)
+        player.read(buf, conversation.key, messages, o.play.queue[1].idx, function(done_id) mark_upto(buf, done_id) end)
+        return true
+    end
+    if o.target then   -- taps in quick succession: the target moves at once, the last one plays when they stop
+        local timer = vim.uv.new_timer()
+        timer:start(o.target.ms, 0, vim.schedule_wrap(function()
+            timer:close()
+            if M.bufs[conversation.key] == buf and valid(buf) then carry_out(buf, conversation, ask(buf, conversation, "U"), true) end
+        end))
+        return false
+    end
+    if quiet then return false end
+    if o.end_ then
+        player.stop()
+        vim.notify("zulip voice: end of messages")
+    elseif o.no_earlier then fail("no earlier message")
+    elseif o.nothing then fail("no message from others to read here") end
+    return false
+end
+
+--- Read aloud from chunk `idx` (0-based) of message `id` in `buf` (`conversation`), through the later messages of others (the core's queue).
+local function read_from(buf, conversation, id, idx)
+    return carry_out(buf, conversation, ask(buf, conversation, ("F %d %d"):format(id, idx)), true)
 end
 
 --- Read aloud from the message under the cursor of `buf`.
@@ -284,92 +318,46 @@ local function speak(buf, conversation)
     read_from(buf, conversation, at.id, 0)
 end
 
---- Continue the reading of `conversation` (buffer `buf`) where it stopped (`player.last`), if it stopped before the end. Returns whether it started.
+--- Continue the reading of `conversation` (buffer `buf`) where it stopped, if it stopped before the end (the core keeps where). Returns whether it started.
 function M.resume_reading(buf, conversation)
-    local last = player.last[conversation.key]
-    local shown = M.shown[buf]
-    if not last or last.done or not shown or player.run or voice.session then
+    if not M.shown[buf] or player.run or voice.session then
         return false
     end
-    local from = vim.tbl_filter(function(m) return m.id >= last.id and m.sender_id ~= api.account.user_id end, shown.messages)
-    if #from == 0 or (from[1].id ~= last.id and not M.deleted[last.id]) then
-        return false
-    end
-    if from[1].id ~= last.id then last = { id = from[1].id, idx = 0 } end   -- the message reading stopped at was deleted and nothing replaced it: on with the one after it
-    voice.log("player: resuming %s at message %d chunk %d", conversation.key, last.id, last.idx)
-    player.read(buf, conversation.key, from, last.idx, function(id) mark_upto(buf, id) end)
-    return true
+    return carry_out(buf, conversation, ask(buf, conversation, "C"), false, true)
 end
 
---- Start reading the first unread message of others in `buf` (`conversation`), through the later ones. Returns whether there was one.
+--- Start what autoplay reads in `buf` (`conversation`): a reading cut off mid-way, else the unread messages of others past the newest heard (the core's rule). Returns whether there was one.
 --- The core's `Play` when nothing is loaded and no reading of this thread was cut off (a switch made in command mode starts none).
 function M.read_unread(buf, conversation)
-    local shown = M.shown[buf]
-    local first = shown and vim.iter(shown.messages):find(function(m) return shown.unread[m.id] and m.sender_id ~= api.account.user_id end)
-    if not first or player.run or voice.session then return false end
-    voice.log("player: reading the unread of %s from message %d", conversation.key, first.id)
-    read_from(buf, conversation, first.id, 0)
-    return true
+    if not M.shown[buf] or player.run or voice.session then return false end
+    return carry_out(buf, conversation, ask(buf, conversation, "A"), false, true)
 end
 
---- Move `delta` (+1 or -1) by `unit` (`chunk` or `message`). While reading that moves the reading;
---- otherwise it starts reading: previous replays the last chunk or message heard, next starts after it;
---- with nothing heard it starts from the cursor message (its last chunk for previous chunk).
-local function step(buf, conversation, unit, delta)
-    if player.run then
-        return unit == "chunk" and player.step_chunk(delta) or player.step_message(delta)
-    end
+--- The message under the cursor of the window showing `buf`, if any (where the human is when nothing was heard).
+local function anchor(buf)
     local shown = M.shown[buf]
-    local at = shown and M.span_at(shown.spans, vim.api.nvim_win_get_cursor(0)[1])
-    local last = player.last[conversation.key]
-    if not at then
-        return fail("no message here")
-    end
-    local id, idx = last and last.id or at.id, last and last.idx or 0
-    local function n_chunks(message_id)
-        local message = vim.iter(shown.messages):find(function(m) return m.id == message_id end)
-        return message and #(voice.play_chunks(voice.blocks(message.content))) or 0
-    end
-    if not last and unit == "chunk" and delta < 0 then
-        idx = math.max(n_chunks(id) - 1, 0)
-    elseif last and unit == "chunk" and delta > 0 then
-        idx = idx + 1
-        if idx >= n_chunks(id) then
-            local after = vim.iter(shown.messages):find(function(m) return m.id > id and m.sender_id ~= api.account.user_id end)
-            id, idx = after and after.id or id, after and 0 or idx - 1
-        end
-    elseif last and unit == "message" then
-        idx = 0
-        if delta > 0 then
-            local after = vim.iter(shown.messages):find(function(m) return m.id > id and m.sender_id ~= api.account.user_id end)
-            id = after and after.id or id
-        end
-    elseif not last then
-        idx = 0
-    end
-    read_from(buf, conversation, id, idx)
+    local win = vim.fn.bufwinid(buf)
+    local at = shown and win ~= -1 and M.span_at(shown.spans, vim.api.nvim_win_get_cursor(win)[1])
+    return at and tostring(at.id) or "-"
+end
+
+--- Move `delta` (+1, -1, or 0: again) by `unit` (`chunk` or `message`), `count` times; `restart`: back first restarts a chunk or message heard a while (the keyboard; the voice's
+--- "previous message" goes to the message before). Where it goes is the core's (`plan.rs` `jump`), from the chunk playing, else the chunk heard last, else the cursor.
+local function step(buf, conversation, unit, delta, count, restart)
+    if not M.shown[buf] then return fail("no message here") end
+    if player.run and player.paused() then player.toggle_pause() end
+    local o = ask(buf, conversation, ("N %d %d %d %d %s 0"):format(unit == "message" and 1 or 0, delta, count or 1, restart == false and 0 or 1, anchor(buf)))
+    carry_out(buf, conversation, o, true)
 end
 
 --- By voice, "previous message": the start of the message before the one being read, whatever chunk is playing (the web app's rule; the keyboard's `step` restarts the current one first).
-function M.prev_message(buf, conversation)
-    local run = player.run
-    if not (run and run.buf == buf and M.shown[buf] and run.items[run.i]) then return step(buf, conversation, "message", -1) end
-    local id, prev = run.items[run.i].message.id, nil
-    for _, m in ipairs(M.shown[buf].messages) do
-        if m.id < id and m.sender_id ~= api.account.user_id then prev = m end
-    end
-    read_from(buf, conversation, (prev or run.items[run.i].message).id, 0)
-end
+function M.prev_message(buf, conversation, count) step(buf, conversation, "message", -1, count, false) end
 
 --- By voice, "latest message": read the newest message from others, from its start.
-function M.last_message(buf, conversation)
-    local newest
-    for _, m in ipairs(M.shown[buf] and M.shown[buf].messages or {}) do
-        if m.sender_id ~= api.account.user_id then newest = m end
-    end
-    if not newest then return fail("no message from others here") end
-    read_from(buf, conversation, newest.id, 0)
-end
+function M.last_message(buf, conversation) carry_out(buf, conversation, ask(buf, conversation, "L"), true) end
+
+--- By voice, "restart": the message being read (or heard last) from its start.
+function M.restart_message(buf, conversation) carry_out(buf, conversation, ask(buf, conversation, "G"), false) end
 
 --- Each of `lines` as a Markdown quote, then an empty line to write on.
 function M.quote(lines)
@@ -386,7 +374,7 @@ end
 function M.decide_playback(buf, conversation, unread_others)
     player.autoplay(buf, conversation.key, unread_others, function(id)
         mark_upto(buf, id)
-    end)
+    end, function() M.read_unread(buf, conversation) end)
     -- 🧑 "When I switched to a previous channel or thread, it did not resume playing": a reading cut off by switching away continues where it stopped
     -- One rule after a switch with autoplay on: unread messages play (above); else a reading of this thread stopped for any reason continues; else the "nothing" sound.
     -- 🧑 2026-12-02 "in voice control mode the plugin doesn't say which agent it switched to": as the web app (voicecontrol.mjs announceSwitch, "Now on {name}"),
@@ -681,6 +669,7 @@ function M.on_delete(ids)
             local kept = without_deleted(shown.messages)
             if #kept ~= #shown.messages then
                 touched[#touched + 1] = key
+                for _, id in ipairs(ids) do nav.event(key, "D " .. id) end   -- a position on it moves on (the core's)
                 local run = player.run
                 local item = run and run.buf == buf and run.items and run.items[run.i]
                 if item and M.deleted[item.message.id] then
@@ -704,17 +693,13 @@ end
 
 --- Read message `id` of `conversation` from chunk `idx` (the last chunk of it when the message is shorter), then the messages after it: what the core's `read_from` asks.
 function M.read_message_from(conversation, id, idx)
-    local buf, shown = M.bufs[conversation.key], nil
-    shown = buf and valid(buf) and M.shown[buf]
-    local from = shown and vim.tbl_filter(function(m) return m.id >= id and m.sender_id ~= api.account.user_id end, shown.messages)
-    if not from or #from == 0 or from[1].id ~= id or player.run then
+    local buf = M.bufs[conversation.key]
+    if not (buf and valid(buf) and M.shown[buf]) or player.run or not vim.iter(M.shown[buf].messages):find(function(m) return m.id == id end) then
         voice.log("conversation: cannot read message %d of %s from chunk %d", id, conversation.key, idx)
         return false
     end
-    local n_chunks = #select(1, voice.play_chunks(voice.blocks(from[1].content or "")))
-    voice.log("conversation: reading message %d from chunk %d of %d", id, math.min(idx, math.max(n_chunks - 1, 0)), n_chunks)
-    player.read(buf, conversation.key, from, math.min(idx, math.max(n_chunks - 1, 0)), function(m) mark_upto(buf, m) end)
-    return true
+    voice.log("conversation: reading message %d from chunk %d (the core clamps it to the message)", id, idx)
+    return carry_out(buf, conversation, ask(buf, conversation, ("F %d %d"):format(id, idx)), false, true)
 end
 
 --- An `update_message` event: new content replaces the text in the cache and buffer; a move to another topic or channel is a delete from this conversation.
@@ -1190,11 +1175,10 @@ function M.open(conversation)
         local keys = config.voice.keys
         local handsfree_ctx
         handsfree_ctx = {
-            step = function(unit, delta)
-                step(buf, conversation, unit, delta)
-            end,
-            prev_message = function() M.prev_message(buf, conversation) end,
+            step = function(unit, delta, count) step(buf, conversation, unit, delta, count) end,
+            prev_message = function(count) M.prev_message(buf, conversation, count) end,
             last_message = function() M.last_message(buf, conversation) end,
+            restart_message = function() M.restart_message(buf, conversation) end,
             compose = function()
                 M.compose(conversation)
                 return M.composes[conversation.key]
