@@ -177,7 +177,7 @@ end
 -- 🧑 2026-12-02 "the urgent-message voice notice plays over my own speech": the core releases the notice only in standby while the human is silent and not dictating
 do
     -- the sounds still queued by the scenario before (a command's tick) are not the notice: let them finish first
-    vim.wait(8000, function() return not hf.sound_busy() end, 20)
+    vim.wait(20000, function() return not hf.sound_busy() end, 20)   -- "no previous conversation" is a sentence now (said again after the speech that cut it), not a 0.6 s tone
     check("no sound left over from the scenario before", hf.sound_busy(), false)
     local sounds = {}
     local real_earcon, real_say = voice.play_earcon, voice.say

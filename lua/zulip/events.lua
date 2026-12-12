@@ -62,7 +62,22 @@ function M.start(on_change, opts)
     local function alive()
         return sessions[name] == session
     end
+    -- The connection to Zulip, told to the voice core (tag 28), which says "Connection lost." once and "Reconnected." (DESIGN.md "Redesign: one owner per state").
+    -- Its source is the `main` event queue (the one the sidebar keeps open for as long as the plugin runs), not `voice.offline`, which is about the voice service:
+    -- the first failed request is "retrying", a second failure in a row "offline", a request that answers "live". Only changes are sent.
+    local fails = 0
+    local function conn(ok)
+        if name ~= "main" then return end
+        fails = ok and 0 or fails + 1
+        local s = ok and 0 or (fails >= 2 and 2 or 1)
+        if M.conn_state ~= s then
+            M.conn_state = s
+            require("zulip.voice").log("events: connection to Zulip %s", ({ [0] = "live", "retrying", "offline" })[s])
+            pcall(function() require("zulip.handsfree").conn(s) end)
+        end
+    end
     local function warn(err)
+        conn(false)
         if opts.on_error then
             opts.on_error(err)
         end
@@ -94,6 +109,7 @@ function M.start(on_change, opts)
                     warn(register_err)
                     return feed(2, 0 / 0)
                 end
+                conn(true)
                 session.queue_id = reply.queue_id
                 session.timeout_seconds = (reply.event_queue_longpoll_timeout_seconds or 90) + 10
                 feed(2, reply.last_event_id)
@@ -126,6 +142,7 @@ function M.start(on_change, opts)
                 return feed(7)
             end
             session.warned = false
+            conn(true)
             local changed, max_id = {}, 0 / 0
             for _, event in ipairs(reply.events) do
                 if event.id > last_event_id then

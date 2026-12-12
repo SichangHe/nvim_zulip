@@ -9,7 +9,7 @@ local function check(name, got, want)
     if not vim.deep_equal(got, want) then failures = failures + 1 print(("FAIL %s: got %s, want %s"):format(name, vim.inspect(got), vim.inspect(want))) end
 end
 local tags, earcons = {}, {}
-hf.step = function(tag) tags[#tags + 1] = tag end
+hf.step = function(tag) if tag ~= 0 then tags[#tags + 1] = tag end end   -- tag 0: the config pushed when the core starts
 voice.earcon = function(name) earcons[#earcons + 1] = name end
 hf.on = true
 voice.MIC_RETRY_MS, voice.MIC_RETRY_MAX_MS = 50, 120

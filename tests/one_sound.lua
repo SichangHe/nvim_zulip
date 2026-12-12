@@ -37,13 +37,15 @@ finish_current()
 check("it plays when the first reported its end", played, { "updated", "interrupted" })
 finish_current()
 
--- the waiting sound yields to a cue, and comes back after it
-hf.waiting(true); settle()
+-- the waiting sound (the core's, 150 ms after the player reports loading) yields to a cue, and comes back after it
+hf.loading(true); vim.wait(400, function() return waiting > 0 end, 10)
 check("the waiting sound plays on an empty line", waiting, 1)
-voice.earcon("error"); settle()
-check("a cue cuts the waiting sound", { waiting, played[#played] }, { 0, "error" })
+voice.earcon("updated"); settle()
+check("a cue cuts the waiting sound", { waiting, played[#played] }, { 0, "updated" })
 finish_current()
 check("the waiting sound comes back after the cue", waiting, 1)
+voice.earcon("error"); settle()
+check("the generic error cue plays nothing (🧑 \"something went wrong. That's useless.\")", { waiting, played[#played] }, { 1, "updated" })
 
 -- a control word drains the queue at once: what waited never plays
 hf.step(2, "", 1)   -- voice control on

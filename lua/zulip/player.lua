@@ -69,8 +69,14 @@ function M.lead_in_ms()
     return M.audio_end_ms and vim.uv.now() - M.audio_end_ms < M.WARM_MS and M.LEAD_IN_MS or M.WAKE_LEAD_IN_MS
 end
 
---- Loading audio for longer than this plays the loading sound at once; a quicker load stays silent.
-M.LOADING_SOUND_AFTER_MS = 150
+--- Whether the core was last told the reading's audio is loading (tag 27). The waiting sound is the core's: it starts it 150 ms after `true`, so a quick load stays silent.
+M.loading_reported = false
+--- Report to the voice core whether the reading's audio is loading or retrying; only changes are sent.
+local function report_loading(on)
+    if M.loading_reported == on then return end
+    M.loading_reported = on
+    pcall(function() require("zulip.handsfree").loading(on) end)
+end
 
 --- Loading audio longer than this counts as a failed load, which the core retries after a backoff.
 M.LOAD_TIMEOUT_MS = 30000
@@ -383,7 +389,6 @@ end
 --- Silence the audio: kill the player process and drop a pending restart; `run.gen` makes their callbacks stale.
 local function halt(run)
     run.gen, run.play = run.gen + 1, nil
-    if run.loading_stop then run.loading_stop(); run.loading_stop = nil end
     close_timer(run, "debounce")
     if run.proc then
         run.proc:kill(15)
@@ -396,6 +401,7 @@ end
 local function drop_run(replaced)
     local run = M.run
     M.run, M.on_idle = nil, nil
+    report_loading(false)   -- a stopped or replaced reading loads nothing (a replacing one reports its own load)
     require("zulip.local_tts").supersede()
     if run then
         if not replaced then nav.event(run.key, "H") end   -- stopped: the core keeps where it was, to go on later
@@ -416,6 +422,8 @@ end
 
 local function finish(run)
     M.run = nil
+    report_loading(false)
+    pcall(function() require("zulip.handsfree").queue_end() end)   -- read to its end by itself: the core plays its end tone
     if M.hh then core.lib().hold_step(M.hh, 7, 0, 0, core.now()) end
     halt(run)
     close_timer(run, "ticker")
@@ -519,12 +527,7 @@ local function load(run, gen)
     log("player: load message %s chunk %d of %d (%s)", tostring(item.message.id), run.idx, item.n, require("zulip.local_tts").enabled() and "local speech, service as fallback" or "voice service")
     local done = false
     local timeout = vim.uv.new_timer()
-    local sound = vim.uv.new_timer()
-    sound:start(M.LOADING_SOUND_AFTER_MS, 0, vim.schedule_wrap(function()
-        if not done and M.run == run and not run.loading_stop then
-            run.loading_stop = require("zulip.voice").loading_sound()
-        end
-    end))
+    if not M.held() then report_loading(true) end   -- a load while input holds playback is not a wait the human hears: nothing will play until the release
     local function report(err, bundle)
         if done then
             log("player: speech for chunk %d arrived after the load ended, dropped (%s)", run.idx, err and tostring(err) or "clip was made")
@@ -533,9 +536,8 @@ local function load(run, gen)
         done = true
         timeout:stop()
         timeout:close()
-        sound:stop()
-        sound:close()
-        if run.loading_stop then run.loading_stop(); run.loading_stop = nil end
+        -- a failed load stays "loading" (the core's player retries it after a backoff, as the web counts error-retrying as loading)
+        if M.run == run and not err then report_loading(false) end
         if M.run == run and core.lib().pl_gen(M.h) == gen then
             run.bundle, run.error = bundle, err
             feed(run, LOADED, gen, err and 0 or 1)
@@ -683,6 +685,7 @@ function feed(run, tag, a, b)
     local req = lib.play_step(M.h, tag, a or 0, b or 0, M.held() and 0 or 1, core.now())
     local gen, ended, started, before = lib.pl_gen(M.h), lib.pl_ended(), lib.pl_started(), run.state
     run.state = STATES[lib.pl_status(M.h) + 1]
+    if M.run == run and run.state ~= "loading" and run.state ~= "error" then report_loading(false) end
     if lib.pl_pause_audio() == 1 then
         halt(run)
     end

@@ -82,7 +82,8 @@ do -- 🧑 "move to the end of each chunk as soon as that chunk has played": the
     player.read(buf, C.key, { conv_messages[1] }, 0, function() end)
     check("cursor at the start of the message for its first chunk", vim.api.nvim_win_get_cursor(0)[1], row)
     -- 🧑 "starting the play is so slow": the clip waited for is one chunk; the next ones are made while it plays
-    check("local speech: the first bundle is one chunk", vim.wait(8000, function()
+    -- (15 s: "nothing new to play" from the open above cannot be spoken here and becomes a tone, which `play_cmd` = sleep holds ~3.5 s before reading starts)
+    check("local speech: the first bundle is one chunk", vim.wait(15000, function()
         return vim.iter(voice.log_lines()):any(function(l) return l:find("player: start sleep at chunk 0", 1, true) ~= nil end)
     end, 20), true)
     local starts = vim.tbl_filter(function(l) return l:find("tts: %d chunk%(s%) from local speech") end, voice.log_lines())

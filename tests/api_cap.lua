@@ -1,6 +1,6 @@
 --- The call cap, headless, with a stubbed curl: `nvim --headless -u NONE -l tests/api_cap.lua`.
 --- Background calls leave half the cap free; urgent and normal calls never wait behind them; mark-read of a scroll through a thread is one call;
---- a switch that waits shows "loading…" and starts the loading sound; calls are counted by path.
+--- a switch that waits shows "loading…" and plays no loading sound (a fetch is not audio loading); calls are counted by path.
 vim.env.XDG_STATE_HOME = vim.fn.tempname()
 vim.opt.rtp:prepend(vim.fn.getcwd())
 local bin = vim.fn.tempname()
@@ -25,9 +25,9 @@ player.read = function() end
 local fails = 0
 local function ck(name, ok, info) if not ok then fails = fails + 1 print("FAIL " .. name .. ": " .. tostring(info)) end end
 
--- 2. a switch: cached messages at once; "loading…" and the loading sound while the fetch waits
-local sounds, stopped = 0, 0
-voice.loading_sound = function() sounds = sounds + 1; return function() stopped = stopped + 1 end end
+-- 2. a switch: cached messages at once; "loading…" while the fetch waits, and no loading sound
+local sounds = 0
+voice.play_loading = function() sounds = sounds + 1 end
 local A = { key = "1/t", name = "c > t", stream_id = 1, topic = "t", newest_id = 30, n_unread = 30 }
 conv.convs[A.key] = A
 vim.env.FAKE_DELAY = "0.6"
@@ -35,11 +35,10 @@ conv.open(A)
 local buf = conv.bufs[A.key]
 ck("placeholder while loading", vim.api.nvim_buf_get_lines(buf, 0, -1, false)[1] == "loading…", vim.inspect(vim.api.nvim_buf_get_lines(buf, 0, 2, false)))
 vim.wait(400, function() return sounds > 0 end, 10)
-ck("loading sound after the threshold", sounds == 1, sounds)
+ck("no loading sound for a fetch", sounds == 0, sounds)
 vim.wait(3000, function() return conv.shown[buf] end, 10)
 vim.wait(100, function() return false end, 10)
 ck("rendered", conv.shown[buf] ~= nil)
-ck("sound stopped", stopped == 1, stopped)
 ck("placeholder gone", vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1] ~= "loading…")
 
 -- 3. a second switch to the cached thread, cache current: no fetch, no indicator

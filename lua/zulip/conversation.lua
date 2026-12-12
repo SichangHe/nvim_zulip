@@ -559,17 +559,15 @@ local function apply(conversation, buf, messages, entering, quiet)
     return require("zulip.watchdog").track("render " .. conversation.key, apply_untracked, conversation, buf, messages, entering, quiet)
 end
 
---- What the human waits for shows at once: "loading…" at the end of the buffer (the buffer's own text when it is empty), and the loading sound
---- when the wait passes `WAIT_SOUND_MS`. `M.stop_waiting(buf)` removes both when the fetch answers.
-M.WAIT_SOUND_MS = 150
+--- What the human waits for shows at once: "loading…" at the end of the buffer (the buffer's own text when it is empty). `M.stop_waiting(buf)` removes it when the fetch answers.
+--- No sound: 🧑 "[Neovim] would play the loading sound when switching threads even when voice control is off". Fetching a thread is not loading audio (nothing may be read);
+--- the waiting sound is the voice core's, after the player reports its audio loading (`handsfree.loading`).
 local ns_wait = vim.api.nvim_create_namespace("zulip_loading")
 local waits = {}
 function M.stop_waiting(buf)
     local w = waits[buf]
     waits[buf] = nil
     if not w then return end
-    if w.timer then w.timer:stop(); w.timer:close() end
-    if w.sound then pcall(w.sound) end
     if valid(buf) then
         vim.api.nvim_buf_clear_namespace(buf, ns_wait, 0, -1)
         if w.placeholder and vim.api.nvim_buf_line_count(buf) == 1 and vim.api.nvim_buf_get_lines(buf, 0, -1, false)[1] == "loading…" then
@@ -592,14 +590,6 @@ function M.start_waiting(buf)
     else
         vim.api.nvim_buf_set_extmark(buf, ns_wait, n - 1, 0, { virt_lines = { { { "loading… (newest messages)", "Comment" } } } })
     end
-    w.timer = vim.uv.new_timer()
-    w.timer:start(M.WAIT_SOUND_MS, 0, vim.schedule_wrap(function()
-        if waits[buf] == w and not w.sound then
-            local ok, stop = pcall(voice.loading_sound)
-            if ok then w.sound = stop end
-            voice.log("conversation: waiting for the server on %s, loading sound started", buf)
-        end
-    end))
 end
 
 --- Fetch the conversation's newest messages into its buffer and mark where the new messages start.

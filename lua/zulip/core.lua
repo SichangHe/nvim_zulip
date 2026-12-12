@@ -5,7 +5,7 @@
 local M = {}
 
 --- Must equal `ABI` in `src/ffi.rs`; the release of this number has the functions declared below.
-local ABI = 2
+local ABI = 3
 local REPO = "SichangHe/agent_manager"
 
 --- The release asset for this machine; the library files live in `dir`.

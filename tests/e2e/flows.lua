@@ -496,6 +496,46 @@ function S.prev_next_message(e2e)
     e2e.ck("previous message plays message three whole (at least 3.5 s of speech, nothing cut)", heard_ms(t_prev) >= 3500 and #cuts(t_prev) == 0, { ms = heard_ms(t_prev), cut = cuts(t_prev) })
 end
 
+--- 🧑 2026-12-12 "It doesn't do the loading sound, especially after switching threads or after I finished voice input": with autoplay on and a slow speech engine, the switch to a
+--- thread with unread messages loads their audio, and the waiting sound (the voice core's, after the player reports loading) plays before the first chunk is heard.
+--- The fetch of the thread itself never plays it: the sound comes only while the player loads audio to read.
+function S.loading_sound_after_switch(e2e)
+    -- message chunks are slow to make; prompts ("Now on beta") are not: a prompt that waits for its speech holds the core's line, and no waiting sound plays meanwhile
+    -- (a limit of the core's queue, not of this shell)
+    vim.env.E2E_TTS_DELAY_MS, vim.env.E2E_TTS_SLOW_MATCH = "1500", "Paragraph"
+    local w = e2e.start({ ms_per_char = 25, seed = function(w)
+        w.post("alpha", report("alpha one", 2))
+    end })
+    local voice, player, audio = require("zulip.voice"), require("zulip.player"), require("zulip.audio")
+    local waits, sounding = {}, nil
+    local play_loading = voice.play_loading
+    voice.play_loading = function(done)
+        waits[#waits + 1] = e2e.now()
+        sounding = true
+        return play_loading(function() sounding = false; if done then done() end end)
+    end
+    e2e.open("alpha")
+    e2e.voice_on()
+    e2e.wait("reading starts", function() return #speech_starts(e2e) > 0 end, 10000)
+    w.post("beta", report("beta one", 2))   -- after the reading began: its speech is not made ahead
+    vim.wait(1000)
+    local conv = require("zulip.conversation")
+    local t_switch = e2e.now()
+    w.command("switch next")
+    e2e.wait("switched to beta", function() return conv.current and conv.current.topic == "beta" end, 4000)
+    local covered = false   -- the waiting sound was heard while the player reported beta's audio loading
+    e2e.wait("beta is read", function()
+        if player.loading_reported and sounding and audio.current() then covered = true end
+        local run = player.run
+        return run and run.items[run.i] and run.items[run.i].message.content:find("beta one", 1, true) ~= nil and run.state == "playing"
+    end, 20000)
+    local chunk = vim.iter(speech_starts(e2e)):find(function(e) return e.at > t_switch and e.ms and e.ms >= 1000 end)
+    local after = vim.tbl_filter(function(at) return at > t_switch and (not chunk or at < chunk.at) end, waits)
+    e2e.ck("the waiting sound played after the switch, before beta's first chunk was heard", #after > 0, { waits = waits, t_switch = t_switch, chunk = chunk })
+    e2e.ck("it was playing while the player loaded beta's audio", covered, vim.tbl_filter(function(l) return l:find("voice core") or l:find("player: load") or l:find("player: start") end, voice.log_lines()))
+    vim.env.E2E_TTS_DELAY_MS, vim.env.E2E_TTS_SLOW_MATCH = nil, nil
+end
+
 --- Scenarios that fail on the current code, with what is wrong: `all.sh` runs them and reports them without failing, and fails when one starts to pass (remove it here then).
 S.known_failing = {
 }

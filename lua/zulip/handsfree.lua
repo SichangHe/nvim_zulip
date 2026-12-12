@@ -17,11 +17,11 @@ local M = {
 }
 
 local lib, h
-local TAG = { config = 0, topics = 1, voice_on = 2, dictating = 3, keyword = 4, onset = 5, partial = 6, final = 7, failed = 8, chunk_started = 9, chunk_ended = 10, message = 11, thread = 12, log_done = 19, cue = 20, waiting = 21, announce = 22, tap = 13, timer = 14, sound_done = 15, urgent = 16, segment = 17, threads = 18, deleted = 26 }
+local TAG = { config = 0, topics = 1, voice_on = 2, dictating = 3, keyword = 4, onset = 5, partial = 6, final = 7, failed = 8, chunk_started = 9, chunk_ended = 10, message = 11, thread = 12, log_done = 19, cue = 20, announce = 22, loading = 27, conn = 28, queue_end = 29, tap = 13, timer = 14, sound_done = 15, urgent = 16, segment = 17, threads = 18, deleted = 26 }
 local KW = { ATTENTION = 0, POTATO = 1, TORNADO = 2, TOMATO = 3 }
 local STATE = { session = 1, command = 2, suspended = 4, choice = 8, held = 16, sound = 32 }
 local EARCON = { ready = "ready", command = "command", done = "done", cancel = "cancel", empty = "empty", tick = "tick", pulse_input = "pulseInput", pulse_command = "pulseCommand", error = "error", nothing = "nothing",
-    updated = "updated", interrupted = "interrupted", disconnected = "disconnected", limited = "limited", notice = "notice", reload = "reload" }
+    updated = "updated", interrupted = "interrupted", disconnected = "disconnected", limited = "limited", notice = "notice", reload = "reload", ["end"] = "end" }
 local timers, rows_by_name = {}, {}
 local seen_utt, dictating, last_key, was_playing, had_content = 0, false, nil, false, false
 local poll
@@ -153,7 +153,8 @@ function act.sound(a)
     end
     local text = a.announce and ("Now on " .. ((a.announce:match("([^>]*)$") or a.announce):gsub("^%s+", ""):gsub("[_>]", " "))) or words(a.say)
     if text == "" then return done() end
-    voice.say(text, done)
+    -- 🧑 "Indicator sounds sometimes disappear": speech that fails or times out (e.g. "Connection lost." with the voice service unreachable) becomes a tone, never silence
+    voice.say(text, function(ok) if ok == false then voice.log("voice core: %q could not be spoken: a tone instead", text); voice.play_earcon("notice", done) else done() end end)
 end
 function act.warm(a) -- the core's `Warm`: "Now on X" of the next and previous thread, made ahead
     voice.warm_say(vim.tbl_map(function(n) return "Now on " .. ((n:match("([^>]*)$") or n):gsub("^%s+", ""):gsub("[_>]", " ")) end, a.names))
@@ -196,7 +197,7 @@ end
 function act.switch(a) switch_row(rows_by_name[a.text]) end
 function act.switch_back()
     local previous = require("zulip.conversation").previous
-    if previous then switch_row(previous) else voice.earcon("error"); vim.notify("zulip voice: no previous conversation") end
+    if previous then switch_row(previous) else voice.earcon("no_previous"); vim.notify("zulip voice: no previous conversation") end
 end
 function act.switch_next(a)
     local current = require("zulip.conversation").current
@@ -206,7 +207,7 @@ function act.switch_next(a)
     local row = a and a.text and a.text ~= "" and rows_by_name[a.text]
     if row and current and row.key == current.key then row = nil end
     row = row or vim.iter(require("zulip.sidebar").rows):find(function(r) return not (current and r.key == current.key) end)
-    if row then switch_row(row) else voice.earcon("error"); vim.notify("zulip voice: no other conversation") end
+    if row then switch_row(row) else voice.earcon("no_other"); vim.notify("zulip voice: no other conversation") end
 end
 function act.navigate(a)
     local nav, ctx = a.nav, M.context_now()
@@ -331,7 +332,7 @@ function M.urgent(topic)
 end
 
 --- 🧑 2026-12-06 "the core owns every sound ... shells only play what the core tells them": a sound the plugin wants (`cue`: a tone by name, `announce`: "Now on X",
---- `waiting`: the waiting sound while audio loads) is an event of the core, which queues it behind what plays, pauses the reading around it, drops it while the human is in a session
+--- a problem by name, said as a sentence by the core) is an event of the core, which queues it behind what plays, pauses the reading around it, drops it while the human is in a session
 --- and cuts it for speech or a control word. They return false when the core library is older than that (`vs_owns_sounds`): the caller then plays at once, as before.
 local function owns(symbol)
     if not lib then
@@ -351,7 +352,13 @@ function M.deleted(id, sender, idx) if not owns("vs_replaces") then return false
 function M.arrived(id, sender, here, own) if not owns("vs_replaces") then return false end M.step(TAG.message, "", here and (own and 2 or 1) or 0, id, sender) return true end
 function M.cue(kind) if not owns_sounds() then return false end M.step(TAG.cue, kind) return true end
 function M.announce(name) if not owns_sounds() then return false end M.step(TAG.announce, name) return true end
-function M.waiting(on) if not owns_sounds() then return false end M.step(TAG.waiting, "", on and 1 or 0) return true end
+--- Facts the core turns into sounds (ABI 3, DESIGN.md "Redesign: one owner per state"): the shell reports, the core decides what is heard.
+--- `loading(on)`: the reading's audio is loading or retrying; the core plays its waiting sound after 150 ms (its timer 8), never offline, in a session or while dictating.
+function M.loading(on) if owns_sounds() then M.step(TAG.loading, "", on and 1 or 0) end end
+--- `conn(state)`: the connection to Zulip, 0 live, 1 retrying, 2 offline; the core says "Connection lost." once, then silence, and "Reconnected.".
+function M.conn(s) if owns_sounds() then M.step(TAG.conn, "", s) end end
+--- The reading ran out by itself (not a stop, pause or switch): the core plays its end tone.
+function M.queue_end() if owns_sounds() then M.step(TAG.queue_end) end end
 
 --- An on-device keyword; `seconds` is the audio clock of the word (`kws: WORD t=SECONDS`).
 function M.kws(word, _, seconds)
@@ -404,12 +411,12 @@ local function stop_timers()
     if poll then poll:stop(); poll:close(); poll = nil end
 end
 
---- A recorder that ended by itself: voice control stays on (only the human's command or `M.shutdown` turns it off); the core says why once (`MicLost`, tag 24; an older core: the notification and the error earcon), `voice.listen_stream` starts it again.
+--- A recorder that ended by itself: voice control stays on (only the human's command or `M.shutdown` turns it off); the core says why once (`MicLost`, tag 24), `voice.listen_stream` starts it again.
 voice.on_listener_stop = function(reason)
     if not (M.on and reason) then return end
     voice.log("voice control: microphone lost, voice control stays on: %s", reason)
     vim.notify("zulip voice: microphone lost (" .. reason .. "); trying again (see :ZulipVoiceLog)", vim.log.levels.WARN)
-    if pcall(function() return lib.vs_mic_events end) then M.step(24, reason:sub(1, 120)) else voice.earcon("error") end
+    if owns_sounds() then M.step(24, reason:sub(1, 120)) end   -- the core says it (ABI 3 has `MicLost`); no generic error tone
     player.paint()
 end
 
@@ -417,7 +424,7 @@ end
 voice.on_mic_back = function()
     if not M.on then return end
     voice.log("voice control: microphone back")
-    if pcall(function() return lib.vs_mic_events end) then M.step(25, "") else voice.earcon("ready") end
+    if owns_sounds() then M.step(25, "") end
     player.paint()
 end
 
