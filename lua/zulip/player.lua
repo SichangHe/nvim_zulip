@@ -803,14 +803,6 @@ end
 --- When `config.voice.autoplay` and the unread `messages` of `buf` hold one nobody has queued yet: they join the running queue of that buffer,
 --- else `start()` begins a reading (what it reads is the core's); a reading of another buffer yields only if it is autoplay.
 function M.autoplay(buf, key, messages, mark, start)
-    -- 🧑 "if I turn on autoplay, and then I. Manually open up the voice input. It doesn't pause": nothing new starts while the human dictates or a reply is open
-    if not config.voice.autoplay or voice.session or require("zulip.handsfree").reply then
-        return
-    end
-    -- 🧑 2026-12-02 "playback kept talking after command mode started": nothing starts while command mode listens (log 22:05:09: a reload started a reading in command mode)
-    if require("zulip.handsfree").in_command() then
-        return
-    end
     -- 🧑 "It plays back other agents' messages while I am seeing a different thread": only the conversation open now autoplays
     local current = require("zulip.conversation").current
     if not current or current.key ~= key then
@@ -819,11 +811,17 @@ function M.autoplay(buf, key, messages, mark, start)
     local fresh = vim.tbl_filter(function(message)
         return not queued[message.id]
     end, messages)
-    local run = M.run
-    if #fresh == 0 or (run and run.buf ~= buf and not run.auto) then
+    if #fresh == 0 then
         return
     end
-    if run and run.buf == buf then
+    -- what an arrival does is the core's (`app_arrival`, DESIGN step 5): nothing starts while the human dictates, a reply is open or command mode listens
+    -- (🧑 "if I turn on autoplay, and then I. Manually open up the voice input. It doesn't pause"; 🧑 2026-12-02 "playback kept talking after command mode started");
+    -- a reading of this thread goes on through it, autoplay or not (the web's rule); else autoplay starts one unless the human reads another thread
+    local run, hf = M.run, require("zulip.handsfree")
+    local blocked = voice.session ~= nil or hf.reply ~= nil or hf.in_command()
+    local bits = 1 + (blocked and 4 or 0) + (config.voice.autoplay and 8 or 0) + ((run and run.buf == buf) and 16 or 0) + ((run and run.buf ~= buf and not run.auto) and 32 or 0) + 64
+    local act = require("zulip.core").lib().app_arrival(bits)   -- 0 nothing, 2 later, 4 append, 5 start (1 heard and 3 banner do not come: it has items, nvim is never locked)
+    if act == 4 then
         local more = 0
         for _, message in ipairs(fresh) do
             queued[message.id] = true
@@ -833,6 +831,9 @@ function M.autoplay(buf, key, messages, mark, start)
         -- the core moves the position through the messages it knows: the appended ones too
         nav.messages(key, require("zulip.conversation").shown[buf])
         return feed(run, APPEND, more)
+    end
+    if act ~= 5 then
+        return
     end
     start()   -- what a new reading starts with is the core's (`nav.lua` "A": a reading cut off mid-chunk first, then the unread past the watermark)
     if M.run then

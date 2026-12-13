@@ -536,6 +536,47 @@ function S.loading_sound_after_switch(e2e)
     vim.env.E2E_TTS_DELAY_MS, vim.env.E2E_TTS_SLOW_MATCH = nil, nil
 end
 
+--- DESIGN migration step 5 (items 8, 15): a new message arriving in the thread shown is the core's choice (`app_arrival`), the web's rule: a reading of this thread the human
+--- started goes on through it even with autoplay off (nvim used to leave it unread until asked again).
+function S.arrival_joins_a_reading_with_autoplay_off(e2e)
+    local w = e2e.start({ ms_per_char = 25, seed = function(w) w.post("alpha", report("alpha one", 3)) end })
+    require("zulip.config").voice.autoplay = false
+    local player, conv = require("zulip.player"), require("zulip.conversation")
+    local function playing() local run = player.run; return run and run.items[run.i] and run.items[run.i].message.id end
+    e2e.open("alpha")
+    e2e.voice_on()
+    vim.wait(1500)
+    e2e.ck("autoplay off: nothing starts by itself", player.run == nil)
+    conv.read_unread(conv.bufs[conv.current.key], conv.current)   -- the human starts the reading
+    e2e.wait("reading starts", function() return #speech_starts(e2e) > 0 end)
+    local new = w.post("alpha", report("alpha two", 1))
+    e2e.wait("the new message is read after the first", function() return playing() == new end, 30000)
+end
+
+--- DESIGN migration step 5 (item 10): opening an urgent-channel thread opens the agent's thread of the same topic (the core's `redirect_of`, also for nvim's `AMH > topic` names),
+--- marks the urgent thread read on the server, and announces the agent's thread, not the urgent one.
+function S.urgent_thread_opens_the_agent_thread(e2e)
+    local w = e2e.start({ ms_per_char = 25, seed = function(w)
+        w.post("alpha", report("alpha one", 1), { unread = false })
+        w.post("beta", report("beta one", 1), { unread = false })
+    end })
+    local conv, sidebar = require("zulip.conversation"), require("zulip.sidebar")
+    e2e.open("alpha")
+    e2e.voice_on()
+    local notice = w.post("beta", "Urgent: the build is down.", { stream = 11 })
+    e2e.wait("the urgent thread is listed", function() return vim.iter(sidebar.rows or {}):any(function(r) return r.channel ~= "AMH" and r.topic == "beta" end) end, 10000)
+    local urgent = vim.iter(sidebar.rows):find(function(r) return r.channel ~= "AMH" and r.topic == "beta" end)
+    local t_open = e2e.now()
+    conv.open(urgent)
+    e2e.wait("the agent's thread is open", function() return conv.current and conv.current.channel == "AMH" and conv.current.topic == "beta" end, 5000)
+    e2e.wait("the urgent thread is marked read on the server", function()
+        return #e2e.events("zulip", "flags", function(e) return e.op == "add" and vim.tbl_contains(e.ids or {}, notice) end) > 0
+    end, 5000)
+    vim.wait(2000)
+    local said = table.concat(e2e.spoken(), " | ")
+    e2e.ck("the agent's thread is announced, not the urgent one", not said:lower():find("urgent", 1, true), said)
+end
+
 --- Scenarios that fail on the current code, with what is wrong: `all.sh` runs them and reports them without failing, and fails when one starts to pass (remove it here then).
 S.known_failing = {
 }

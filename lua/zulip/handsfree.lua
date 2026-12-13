@@ -324,6 +324,16 @@ function M.on_text(text, id, quiet)
     M.step(quiet and TAG.final or TAG.partial, text, id, 1000, 0, 0)
 end
 
+--- The sidebar row that opening `conversation` really opens: an urgent-channel thread opens the agents' thread of its topic (the core's `redirect_of`, DESIGN step 5); nil: itself.
+function M.redirect(conversation)
+    if not (conversation.channel and vim.tbl_contains(config.notify.channels, conversation.channel) and conversation.topic) then return nil end
+    if not lib then lib = core.lib(); h = lib.vs_new(); M.push_config() end
+    push_threads()
+    local name = "urgent · " .. conversation.topic
+    local n = lib.vs_redirect(h, name, #name)
+    return n > 0 and rows_by_name[ffi.string(lib.vs_out(), n)] or nil
+end
+
 --- An urgent message arrived in `topic`: the core releases its sound only in standby while the human is neither speaking nor dictating (it runs, quietly, even with voice control off).
 function M.urgent(topic)
     if not lib then lib = core.lib(); h = lib.vs_new(); M.push_config() end

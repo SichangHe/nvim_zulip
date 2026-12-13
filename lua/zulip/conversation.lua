@@ -1062,10 +1062,8 @@ end
 
 function M.open(conversation)
     -- 🧑 "make the urgent channels just redirect the human to the real channels": an urgent-channel conversation opens the agent's AMH thread
-    if conversation.channel and vim.tbl_contains(config.notify.channels, conversation.channel) and conversation.topic then
-        local real = vim.iter(require("zulip.sidebar").rows or {}):find(function(r)
-            return r.channel == "AMH" and r.topic and r.topic:lower() == conversation.topic:lower()
-        end)
+    do
+        local real = require("zulip.handsfree").redirect(conversation)   -- the core's choice (`redirect_of`)
         if real then
             voice.log("conversation: urgent thread %s redirected to %s", conversation.name, real.name)
             -- 🧑 "correctly mark that redirection as already being read, which would make it so that it does not redirect again": the urgent thread counts as read
