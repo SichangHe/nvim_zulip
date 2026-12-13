@@ -132,6 +132,7 @@ function M.lib()
             uint32_t vc_abi(void);
             uint32_t app_after_switch(uint32_t bits);
             uint32_t app_arrival(uint32_t bits);
+            uint32_t pace_batch(const uint8_t *p, uint32_t len, uint32_t mode);
             double out_a(void);
             uint32_t out_b(void);
             uint32_t conn_new(void);

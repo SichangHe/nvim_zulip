@@ -31,7 +31,6 @@ local MAX_CHUNK_CHARS = 240
 local MAX_TTS_CHARS = 1800
 local PREPARED_TTL_MS = 6 * 3600 * 1000
 local URL_TTL_MS = 50000
-local SPEECH_BATCH = 6
 local FALLBACK_MS = 3000
 
 local function fail(err)
@@ -558,7 +557,6 @@ function M.tts(texts, first_idx, on_done, opts)
 end
 
 --- How many chunks one on-demand speech request holds.
-M.SPEECH_BATCH = SPEECH_BATCH
 
 --- Download the audio of `bundle` into `bundle.bytes`, minting a new link when the old one is stale; `on_done(err)`.
 function M.fetch(bundle, on_done)

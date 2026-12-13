@@ -436,10 +436,6 @@ local function finish(run)
     return on_idle and on_idle()
 end
 
---- Chunks per local speech bundle: a bundle plays only once all of it is made, so the clip that is waited for is one chunk
---- (`now`) and the ones made ahead while it plays are a few.
-local LOCAL_BATCH = 3
-
 --- The bundle with chunk `idx` of `item`, rendering one when the service did not; `on_done(err, bundle)`.
 --- `now`: it is played at once, so with local speech only that chunk is made first.
 local function get_bundle(item, idx, on_done, now)
@@ -466,7 +462,13 @@ local function get_bundle(item, idx, on_done, now)
         return
     end
     item.waiting[idx] = { on_done }
-    local n = require("zulip.local_tts").enabled() and (now and 1 or LOCAL_BATCH) or voice.SPEECH_BATCH
+    -- how many chunks go into the request is the core's (`pace_batch`, DESIGN step 6): the service up to 12 chunks and 900 characters; local speech 3, and only
+    -- the chunk waited for when it plays at once (a bundle plays only once all of it is made)
+    local lens = {}
+    for i = idx + 1, #item.chunks do lens[#lens + 1] = #item.chunks[i] end
+    local mode = require("zulip.local_tts").enabled() and (now and 3 or 2) or 0
+    local line = table.concat(lens, " ")
+    local n = math.max(1, require("zulip.core").lib().pace_batch(line, #line, mode))
     local texts = voice.with_paragraph_ends(item.chunks, item.block_of, idx, n)
     voice.tts(texts, idx, function(err, rendered)
         local callbacks = item.waiting[idx]
