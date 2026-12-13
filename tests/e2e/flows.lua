@@ -577,6 +577,22 @@ function S.urgent_thread_opens_the_agent_thread(e2e)
     e2e.ck("the agent's thread is announced, not the urgent one", said:find("Now on beta", 1, true) ~= nil and not said:lower():find("now on urgent", 1, true), said)
 end
 
+--- 🧑 2026-12-10 16:15 PST (log uploaded 00:15Z Dec 11) "Switching back message doesn't work": the reading of a 3-chunk message ran out (16:12:55); "previous message" twice
+--- (16:14:35, 16:14:59) only said its prompt and read nothing (decf169: `player.last` had no id after the end). Fixed in migration step 1 (`nav.rs`); this replays the log.
+function S.log_previous_message_after_the_end(e2e)
+    local id
+    local w = e2e.start({ ms_per_char = 20, seed = function(w) id = w.post("alpha", report("alpha one", 3)) end })
+    local player = require("zulip.player")
+    local function playing() local run = player.run; return run and run.items[run.i] and run.items[run.i].message.id end
+    e2e.open("alpha")
+    e2e.voice_on()
+    e2e.wait("reading starts", function() return #speech_starts(e2e) > 0 end)
+    e2e.wait("the reading ran out", function() return player.run == nil end, 30000)
+    vim.wait(1500)
+    w.command("previous message")
+    e2e.wait("previous message reads the message heard last", function() return playing() == id end, 6000)
+end
+
 --- Scenarios that fail on the current code, with what is wrong: `all.sh` runs them and reports them without failing, and fails when one starts to pass (remove it here then).
 S.known_failing = {
 }

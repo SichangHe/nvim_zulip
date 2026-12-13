@@ -73,7 +73,10 @@ function M.start(on_change, opts)
         if M.conn_state ~= s then
             M.conn_state = s
             require("zulip.voice").log("events: connection to Zulip %s", ({ [0] = "live", "retrying", "offline" })[s])
+            local was = M.conn_was_down
+            M.conn_was_down = s ~= 0
             pcall(function() require("zulip.handsfree").conn(s) end)
+            if s == 0 and was then pcall(function() require("zulip.player").reconnected() end) end   -- the core decides what the reconnect resumes
         end
     end
     local function warn(err)

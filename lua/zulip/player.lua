@@ -489,7 +489,7 @@ local function get_bundle(item, idx, on_done, now)
 end
 
 --- Event tags of the core's `play_step` (`src/ffi.rs`); the core's items are the chunks of all messages of the run in a row.
-local PLAY, APPEND, PAUSE, RESUME, LOADED, STARTED, BOUNDARY, ENDED, TICK = 0, 1, 3, 4, 7, 8, 9, 10, 11
+local PLAY, APPEND, PAUSE, RESUME, RETRY, LOADED, STARTED, BOUNDARY, ENDED, TICK = 0, 1, 3, 4, 5, 7, 8, 9, 10, 11
 --- `run.state` by the core's status; blocked does not occur here (nothing asks for a tap).
 local STATES = { "idle", "loading", "playing", "paused", "paused", "error" }
 
@@ -876,6 +876,33 @@ function apply(run, o)
         end
     end
     return o
+end
+
+local tap_h
+local TAP_STATUS = { loading = 1, playing = 2, paused = 3, error = 4 }
+--- The connection to Zulip is live again after an outage: what that does is the voice core's (`tap.rs` Reconnected, as on the web; DESIGN step 4's open nvim part):
+--- a reading whose audio failed is retried now (not after the backoff); a reading the human paused stays paused; one held otherwise resumes; with no reading,
+--- a reading cut off in the thread shown goes on.
+function M.reconnected()
+    local lib = core.lib()
+    tap_h = tap_h or lib.tap_new()
+    local run = M.run
+    lib.tap_step(tap_h, 8, 0, M.paused() and 128 or 0, core.now())   -- the human's pause is `hold.rs`'s: the tap machine is told it
+    local status = run and (M.paused() and 3 or TAP_STATUS[run.state] or 0) or 0
+    local act = lib.tap_step(tap_h, 7, status, 0, core.now())
+    log("player: connection back (status %d): %s", status, ({ [0] = "nothing", [4] = "resume", [5] = "retry" })[act] or tostring(act))
+    if act == 5 and run then
+        feed(run, RETRY)
+    elseif act == 4 then
+        if run then
+            M.continue()
+        else
+            local conv = require("zulip.conversation")
+            local cur = conv.current
+            local buf = cur and conv.bufs[cur.key]
+            if buf and conv.resume_reading then conv.resume_reading(buf, cur) end
+        end
+    end
 end
 
 --- Pause, or resume when paused.

@@ -132,6 +132,8 @@ function M.lib()
             uint32_t vc_abi(void);
             uint32_t app_after_switch(uint32_t bits);
             uint32_t app_arrival(uint32_t bits);
+            uint32_t tap_new(void);
+            uint32_t tap_step(uint32_t h, uint32_t tag, uint32_t status, uint32_t bits, double now);
             uint32_t pace_batch(const uint8_t *p, uint32_t len, uint32_t mode);
             double out_a(void);
             uint32_t out_b(void);
