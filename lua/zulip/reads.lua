@@ -107,4 +107,7 @@ function M.flush() step(TAG.flush) end
 --- Ids an earlier run read and the server had not confirmed (`M.pending` carried across a live reload).
 function M.restore(ids) if ids and #ids > 0 then step(TAG.restore, nil, nil, nil, nil, table.concat(ids, " ")) end end
 
+--- Stops the retry timer (live reload: the new module keeps its own; the old one left running was a duplicate timer, CI reload.lua).
+function M.stop() if timer then timer:stop(); timer:close(); timer = nil end end
+
 return M
