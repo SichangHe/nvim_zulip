@@ -721,6 +721,7 @@ function feed(run, tag, a, b)
         run.i, run.idx = pos_of(run, started)
         run.warned = false
         nav.event(run.key, ("S %d %d"):format(run.items[run.i].message.id, run.idx))
+        if run.started then run.started(run.items[run.i].message.id) end
         highlight(run, true)
     end
     if run.state == "idle" then
@@ -738,7 +739,7 @@ end
 
 --- Read `messages` (`{ id, sender_full_name, content }`) of the conversation buffer `buf` with key `key`
 --- from `idx` of the first one, replacing any reading; `mark(id)` is called as each message ends.
-function M.read(buf, key, messages, idx, mark)
+function M.read(buf, key, messages, idx, mark, started)
     trace.begin("read")
     drop_run(true)   -- a hold outlives the reading it was made on: the core keeps it for the next one
     local ok, lib = pcall(core.lib)
@@ -746,7 +747,7 @@ function M.read(buf, key, messages, idx, mark)
         return fail(lib)
     end
     M.h = M.h or lib.play_new()
-    local run = { buf = buf, key = key, following = config.voice.follow, i = 1, idx = idx or 0, gen = 0, state = "loading", items = {}, mark = mark }
+    local run = { buf = buf, key = key, following = config.voice.follow, i = 1, idx = idx or 0, gen = 0, state = "loading", items = {}, mark = mark, started = started }
     -- Speech preparation (blocks, chunking) is the slow part of opening a thread with many unread messages: only the messages up to the
     -- first one with something to say are prepared before Play; the rest are appended to the core one per loop turn.
     local later = {}

@@ -32,7 +32,7 @@ local function snapshot()
     local snap = {
         opts = package.loaded["zulip"].opts,
         account = (mod("api") or {}).account,   -- 2026-11-30 reload failed at api.lua:31: the fresh api had no account yet when reopened windows made requests
-        current = conv.current, previous = conv.previous, left = conv.left, nav = mod("nav") and (function() local ok, d = pcall(mod("nav").dump) return ok and d or nil end)(), last = mod("player") and mod("player").last,
+        current = conv.current, previous = conv.previous, left = conv.left, nav = mod("nav") and (function() local ok, d = pcall(mod("nav").dump) return ok and d or nil end)(), last = mod("player") and mod("player").last, reads = mod("reads") and mod("reads").pending,
         handsfree = mod("handsfree").on, autoplay = config.voice.autoplay, follow = config.voice.follow,
         focus = vim.api.nvim_get_current_win(), wins = {}, composes = {},
     }
@@ -131,7 +131,8 @@ local function restore(snap)
     config.voice.autoplay, config.voice.follow = snap.autoplay, snap.follow
     require("zulip.local_tts").warm()
     conv.left = snap.left
-    pcall(require("zulip.nav").restore, snap.nav or require("zulip.nav").from_last(snap.last))   -- a reload from before the core kept positions: its `player.last`
+    pcall(require("zulip.nav").restore, snap.nav or require("zulip.nav").from_last(snap.last))
+    pcall(require("zulip.reads").restore, snap.reads)   -- read here, not yet confirmed by the server: still read, sent again   -- a reload from before the core kept positions: its `player.last`
     conv.reopening = true   -- reopening the windows is not a switch: nothing is announced
     -- 🧑 2026-12-04 "after a reload the windows get equal widths, but the sidebar should be narrow": splits and closes while the windows come back re-equalize them;
     -- that is off meanwhile, and every window gets its size back at the end.

@@ -173,56 +173,8 @@ local function restore_left(buf, key, win)
     end)
 end
 
---- Mark-read is batched: ids wait `READ_BATCH_MS` after the last one, then go in one background call per thread
---- (it used to be one call per cursor move or per message read aloud: a scroll through a thread spent the cap).
-M.READ_BATCH_MS = 1500
-local read_queue = {}   -- buf -> { ids = {}, timer }
-local function flush_read(buf)
-    local q = read_queue[buf]
-    read_queue[buf] = nil
-    if not q or #q.ids == 0 then
-        return
-    end
-    if q.timer then q.timer:stop(); q.timer:close() end
-    local ids, began = q.ids, vim.uv.now()
-    api.request("POST", "/messages/flags", { messages = ids, op = "add", flag = "read" }, function(err)
-        voice.log("conversation: marked %d read in %d ms%s", #ids, vim.uv.now() - began, err and (" (failed: " .. err .. ")") or "")
-        if err then
-            local shown = M.shown[buf]
-            for _, id in ipairs(ids) do   -- not marked: the next move over them asks again
-                if shown then shown.unread[id] = true end
-            end
-            fail(err)
-        end
-    end, nil, "background")
-end
-function M.flush_read(buf)
-    if buf then return flush_read(buf) end
-    for _, b in ipairs(vim.tbl_keys(read_queue)) do flush_read(b) end
-end
-local function queue_read(buf, ids)
-    if #ids == 0 then
-        return
-    end
-    -- the cached messages carry the flags a re-render reads: a heard message stays read there, or the next event (the human's own reply) would show it unread again and it would be read again
-    -- (human log 2026-12-11 16:35:34: message 649455865, heard at 16:33:18, read again right after a reply sent; "marked 12 read" a moment later)
-    local shown = M.shown[buf]
-    if shown then
-        local set = {}
-        for _, id in ipairs(ids) do set[id] = true end
-        for _, m in ipairs(shown.messages) do
-            if set[m.id] and not vim.list_contains(m.flags or {}, "read") then m.flags = vim.list_extend(vim.list_slice(m.flags or {}), { "read" }) end
-        end
-    end
-    local q = read_queue[buf]
-    if not q then
-        q = { ids = {}, timer = vim.uv.new_timer() }
-        read_queue[buf] = q
-    end
-    vim.list_extend(q.ids, ids)
-    q.timer:stop()
-    q.timer:start(M.READ_BATCH_MS, 0, vim.schedule_wrap(function() flush_read(buf) end))
-end
+--- Read flags go out when the voice core says (`reads.lua`, core `read.rs`): one queue, batched, retried; this sends what waits now.
+function M.flush_read() reads.flush() end
 
 -- 🧑 "mark messages as read after cursor go pass it"
 --- Mark read, when `config.mark_read`, each unread message of `buf` whose last row the cursor in `win` has moved below (the core decides: `reads.lua`).
@@ -231,15 +183,11 @@ function M.mark_seen(buf, win)
     if not (config.mark_read and shown) then
         return
     end
-    local row, last, seen = vim.api.nvim_win_get_cursor(win)[1], nil, {}
-    local core_decides = reads.available()
+    local row, last = vim.api.nvim_win_get_cursor(win)[1], nil
     for _, span in ipairs(shown.spans) do
-        if span.last < row and shown.unread[span.id] then
-            last = span.id
-            if not core_decides then shown.unread[span.id] = nil; seen[#seen + 1] = span.id end
-        end
+        if span.last < row and shown.unread[span.id] then last = span.id end
     end
-    if last then queue_read(buf, core_decides and reads.mark("past", buf, shown, last) or seen) end
+    if last then reads.mark("past", buf, shown, last) end
 end
 
 --- Mark read each unread message of `buf` up to `id`, as reading reaches it (forward only).
@@ -248,15 +196,11 @@ local function mark_upto(buf, id)
     if not (config.mark_read and shown) then
         return
     end
-    local last, seen = nil, {}
-    local core_decides = reads.available()
+    local last = nil
     for _, message in ipairs(shown.messages) do
-        if message.id <= id and shown.unread[message.id] then
-            last = message.id
-            if not core_decides then shown.unread[message.id] = nil; seen[#seen + 1] = message.id end
-        end
+        if message.id <= id and shown.unread[message.id] then last = message.id end
     end
-    if last then queue_read(buf, core_decides and reads.mark("heard", buf, shown, last) or seen) end
+    if last then reads.mark("heard", buf, shown, last) end
 end
 
 --- Ask the voice core (`nav.lua`) about the reading of `conversation` (buffer `buf`), its messages told first. `head`: see `nav.ask`.
@@ -266,16 +210,14 @@ local function ask(buf, conversation, head)
 end
 
 --- Carry out the core's answer `o` for `conversation` (buffer `buf`): play its queue, or show a skip's target, or say why nothing plays (`quiet`: say nothing).
---- `forward`: earlier unread messages count as read (reading moves forward; not for a resume or autoplay, whose marks the core lists). Returns whether a reading started.
+--- `forward`: unused since the core reads the earlier unread messages when a chunk starts (`reads.started`). Returns whether a reading started.
 local skip_timer
 local function carry_out(buf, conversation, o, forward, quiet)
     if o.play and skip_timer then skip_timer:stop() end
     local shown = M.shown[buf]
-    if o.hand and #o.hand > 0 and shown then queue_read(buf, reads.available() and reads.mark("hand", buf, shown, math.max(unpack(o.hand))) or o.hand) end
+    if o.hand and #o.hand > 0 and shown then reads.mark("hand", buf, shown, math.max(unpack(o.hand))) end
     if o.heard and #o.heard > 0 and config.mark_read and shown then
-        local ids = {}
-        for _, id in ipairs(o.heard) do vim.list_extend(ids, reads.available() and reads.mark("heard", buf, shown, id) or { id }) end
-        queue_read(buf, ids)
+        for _, id in ipairs(o.heard) do reads.mark("heard", buf, shown, id) end
     end
     if o.play and shown then
         local by_id = {}
@@ -283,9 +225,10 @@ local function carry_out(buf, conversation, o, forward, quiet)
         local messages = {}
         for _, e in ipairs(o.play.queue) do messages[#messages + 1] = by_id[e.id] end
         if #messages == 0 then nav.event(conversation.key, "H") return false end   -- not played: the core must not count it as playing
-        if forward then mark_upto(buf, messages[1].id - 1) end
         voice.log("conversation: reading %s from message %d chunk %d%s (%d message(s))", conversation.key, messages[1].id, o.play.queue[1].idx, o.play.seek > 0 and (" +" .. o.play.seek .. " ms") or "", #messages)
-        player.read(buf, conversation.key, messages, o.play.queue[1].idx, function(done_id) mark_upto(buf, done_id) end)
+        -- a chunk starting reads the earlier unread messages of the thread (the core's `Started`, the web's rule: also for a resume or autoplay)
+        player.read(buf, conversation.key, messages, o.play.queue[1].idx, function(done_id) mark_upto(buf, done_id) end,
+            function(id) if config.mark_read and M.shown[buf] then reads.started(buf, M.shown[buf], id) end end)
         return true
     end
     if o.target then   -- taps in quick succession: the target moves at once, the last one plays when they stop (one timer: a new tap restarts it)
@@ -451,7 +394,6 @@ local function apply_untracked(conversation, buf, messages, entering, quiet)
             end
         end
     end
-    if #reposted > 0 then queue_read(buf, reposted) end
     -- 🧑 "Can't tell where new messages start"
     -- Marking read clears the unread flags, so the marker's message is kept across reloads.
     vim.b[buf].zulip_new_id = unread[1] or vim.b[buf].zulip_new_id
@@ -673,10 +615,8 @@ function M.on_delete(ids)
                 end
                 local gone = {}
                 for _, m in ipairs(shown.messages) do if M.deleted[m.id] and m.sender_id ~= (api.account or {}).user_id then gone[#gone + 1] = m end end
-                local flag = {}
-                for _, m in ipairs(gone) do vim.list_extend(flag, reads.deleted(buf, shown, m.id)) end
+                for _, m in ipairs(gone) do reads.deleted(buf, shown, m.id) end   -- the core flags a replacement already here
                 apply(conversation, buf, kept, nil, #vim.fn.win_findbuf(buf) == 0)
-                if #flag > 0 then queue_read(buf, flag) end
             end
         end
     end

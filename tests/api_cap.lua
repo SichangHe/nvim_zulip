@@ -51,7 +51,7 @@ vim.wait(200, function() return false end, 10)
 ck("cached switch fetches nothing", api.counts.total == before, api.counts.total - before)
 
 -- 4. scrolling through the thread, a row at a time: one mark-read call
-conv.READ_BATCH_MS = 150
+-- the voice core batches the read flags (read.rs, FLAG_BATCH_MS)
 local shown = conv.shown[buf]
 for _, m in ipairs(shown.messages) do shown.unread[m.id] = true end
 local win = vim.api.nvim_get_current_win()
