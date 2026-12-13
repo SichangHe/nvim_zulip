@@ -79,7 +79,8 @@ function M.download(on_done, force)
         end
     end
     local function hash_cmd()
-        return { vim.fn.executable("sha256sum") == 1 and "sha256sum" or "shasum", unpack(vim.fn.executable("sha256sum") == 1 and {} or { "-a", "256" }), part }
+        -- macOS without coreutils: `shasum -a 256` (an `unpack` before the last field kept only "-a", and the hash failed)
+        return vim.fn.executable("sha256sum") == 1 and { "sha256sum", part } or { "shasum", "-a", "256", part }
     end
     local function after_curl(r)
         if r.code ~= 0 then
