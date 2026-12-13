@@ -313,38 +313,35 @@ function M.quote(lines)
     return quoted
 end
 
---- What to play after a switch to `conversation` (buffer `buf`), given its unread messages from others: they play (autoplay);
---- else a reading of this thread cut off earlier continues; else the "nothing" sound. Runs once per open (`resume_on_load`), from the cached
---- messages when the buffer was shown before (the web app does the same), else when the first load arrives; later loads only add new unread.
+--- What to play after a switch to `conversation` (buffer `buf`), given its unread messages from others. The rule is the voice core's (`app.rs` `after_switch`,
+--- 🧑 2026-12-13): a reading of this thread cut off earlier goes on; else the unread play; else "nothing new". Runs once per open (`resume_on_load`),
+--- from the cached messages when the buffer was shown before, else when the first load arrives; later loads only add new unread (`player.autoplay`).
 function M.decide_playback(buf, conversation, unread_others)
-    player.autoplay(buf, conversation.key, unread_others, function(id)
-        mark_upto(buf, id)
-    end, function() M.read_unread(buf, conversation) end)
-    -- 🧑 "When I switched to a previous channel or thread, it did not resume playing": a reading cut off by switching away continues where it stopped
-    -- One rule after a switch with autoplay on: unread messages play (above); else a reading of this thread stopped for any reason continues; else the "nothing" sound.
-    -- 🧑 2026-12-02 "in voice control mode the plugin doesn't say which agent it switched to": as the web app (voicecontrol.mjs announceSwitch, "Now on {name}"),
-    -- spoken when nothing unread starts; it queues in the audio actor, so it never overlaps a message or a sound.
-    local announced = false
-    if #unread_others == 0 and M.announce[conversation.key] and M.resume_on_load[conversation.key] and require("zulip.handsfree").on and M.current and M.current.key == conversation.key
-        and not voice.session and not require("zulip.handsfree").reply then
-        announced = true
-        local name = conversation.topic or conversation.name
-        if not require("zulip.handsfree").announce(name) then voice.say("Now on " .. name) end
-    end
-    if #unread_others == 0 and M.resume_on_load[conversation.key] and config.voice.autoplay and M.current and M.current.key == conversation.key
-        and not voice.session and not require("zulip.handsfree").reply then
-        local run = player.run
-        if run and run.buf == buf then
-            player.continue()
-        -- 🧑 "after I've just switched agent, [I need to know] whether I'm expecting something to play or not": nothing to play -> the end-of-queue sound
-        elseif not run and not M.resume_reading(buf, conversation) and not announced then
-            voice.earcon("nothing")
-            voice.log("conversation: switched to %s: nothing to play", conversation.key)
-            vim.notify("zulip: nothing new to play here")
-        end
+    local hf = require("zulip.handsfree")
+    local here = M.resume_on_load[conversation.key] and M.current and M.current.key == conversation.key
+    if not here then
+        player.autoplay(buf, conversation.key, unread_others, function(id) mark_upto(buf, id) end, function() M.read_unread(buf, conversation) end)
+        M.announce[conversation.key] = nil
+        return
     end
     M.resume_on_load[conversation.key] = nil
+    -- 🧑 2026-12-02 "in voice control mode the plugin doesn't say which agent it switched to": "Now on NAME", queued in the audio actor
+    if M.announce[conversation.key] and hf.on and not voice.session and not hf.reply then
+        local name = conversation.topic or conversation.name
+        if not hf.announce(name) then voice.say("Now on " .. name) end
+    end
     M.announce[conversation.key] = nil
+    local run = player.run
+    local bits = (config.voice.autoplay and 1 or 0) + ((voice.session or hf.reply) and 2 or 0) + ((run and run.buf == buf) and 4 or 0) + (#unread_others > 0 and 8 or 0)
+    local what = require("zulip.core").lib().app_after_switch(bits)
+    -- 2 and 3: a reading cut off here earlier (the core's "C", even in a message already read) goes on first, else the unread (the core's "A")
+    if what == 1 then
+        player.continue()
+    elseif what >= 2 and not M.resume_reading(buf, conversation) and not M.read_unread(buf, conversation) and what == 3 then
+        voice.earcon("nothing")
+        voice.log("conversation: switched to %s: nothing to play", conversation.key)
+        vim.notify("zulip: nothing new to play here")
+    end
 end
 
 --- Render `messages` (oldest first) as the conversation's buffer, playing and placing views as a load does.

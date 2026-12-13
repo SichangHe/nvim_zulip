@@ -5,7 +5,7 @@
 local M = {}
 
 --- Must equal `ABI` in `src/ffi.rs`; the release of this number has the functions declared below.
-local ABI = 4
+local ABI = 5
 local REPO = "SichangHe/agent_manager"
 
 --- The release asset for this machine; the library files live in `dir`.
@@ -130,6 +130,7 @@ function M.lib()
         declared = true
         ffi.cdef([[
             uint32_t vc_abi(void);
+            uint32_t app_after_switch(uint32_t bits);
             double out_a(void);
             uint32_t out_b(void);
             uint32_t conn_new(void);
