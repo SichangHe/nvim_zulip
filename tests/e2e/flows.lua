@@ -573,8 +573,8 @@ function S.urgent_thread_opens_the_agent_thread(e2e)
         return #e2e.events("zulip", "flags", function(e) return e.op == "add" and vim.tbl_contains(e.ids or {}, notice) end) > 0
     end, 5000)
     vim.wait(2000)
-    local said = table.concat(e2e.spoken(), " | ")
-    e2e.ck("the agent's thread is announced, not the urgent one", not said:lower():find("urgent", 1, true), said)
+    local said = table.concat(e2e.spoken(), " | ")   -- the urgent notice itself ("Urgent message from beta") may play: only the announcement is checked
+    e2e.ck("the agent's thread is announced, not the urgent one", said:find("Now on beta", 1, true) ~= nil and not said:lower():find("now on urgent", 1, true), said)
 end
 
 --- Scenarios that fail on the current code, with what is wrong: `all.sh` runs them and reports them without failing, and fails when one starts to pass (remove it here then).
