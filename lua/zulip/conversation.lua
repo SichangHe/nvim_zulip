@@ -326,7 +326,8 @@ function M.decide_playback(buf, conversation, unread_others)
     end
     M.resume_on_load[conversation.key] = nil
     -- 🧑 2026-12-02 "in voice control mode the plugin doesn't say which agent it switched to": "Now on NAME", queued in the audio actor
-    if M.announce[conversation.key] and hf.on and not voice.session and not hf.reply then
+    local announced = #unread_others == 0 and M.announce[conversation.key] and hf.on and not voice.session and not hf.reply
+    if announced then
         local name = conversation.topic or conversation.name
         if not hf.announce(name) then voice.say("Now on " .. name) end
     end
@@ -334,10 +335,15 @@ function M.decide_playback(buf, conversation, unread_others)
     local run = player.run
     local bits = (config.voice.autoplay and 1 or 0) + ((voice.session or hf.reply) and 2 or 0) + ((run and run.buf == buf) and 4 or 0) + (#unread_others > 0 and 8 or 0)
     local what = require("zulip.core").lib().app_after_switch(bits)
-    -- 2 and 3: a reading cut off here earlier (the core's "C", even in a message already read) goes on first, else the unread (the core's "A")
+    -- 2 and 3: a reading cut off here earlier (the core's "C", even in a message already read) goes on first; else the unread through `player.autoplay`,
+    -- which waits for the sound queue (a direct start cut the "Now on NAME" of a switch command: e2e relay_*_local_voice)
     if what == 1 then
         player.continue()
-    elseif what >= 2 and not M.resume_reading(buf, conversation) and not M.read_unread(buf, conversation) and what == 3 then
+    elseif what == 2 then
+        if not M.resume_reading(buf, conversation) then
+            player.autoplay(buf, conversation.key, unread_others, function(id) mark_upto(buf, id) end, function() M.read_unread(buf, conversation) end)
+        end
+    elseif what == 3 and not M.resume_reading(buf, conversation) and not announced then
         voice.earcon("nothing")
         voice.log("conversation: switched to %s: nothing to play", conversation.key)
         vim.notify("zulip: nothing new to play here")
