@@ -158,7 +158,7 @@ do   -- no sounds (and so no timers of theirs) in this step: the same copy, voic
     local text = table.concat(vim.fn.readfile(path), "\n"):gsub("function M.earcon%(kind%)\n", "%0    if true then return end\n"):gsub("function M.say%(text, then_do%)\n", "%0    if true then return end\n")
     vim.fn.writefile(vim.split(text, "\n"), path)
     local ppath = vim.opt.rtp:get()[1] .. "/lua/zulip/player.lua"   -- `read` only notes that the reading was resumed (a real one starts speech and its timers)
-    local ptext = table.concat(vim.fn.readfile(ppath), "\n"):gsub("function M.read%(buf, key, messages, idx, mark%)\n", "%0    vim.g.zulip_resumed = { key, idx }\n    if true then return end\n")
+    local ptext = table.concat(vim.fn.readfile(ppath), "\n"):gsub("function M.read%(buf, key, messages, idx, mark, started%)\n", "%0    vim.g.zulip_resumed = { key, idx }\n    if true then return end\n")
     vim.fn.writefile(vim.split(ptext, "\n"), ppath)
 end
 local status2 = require("zulip.reload").now()
