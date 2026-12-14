@@ -144,7 +144,10 @@ function act.read_from(a)
 end
 function act.pause() if player.run and not player.paused() then player.toggle_pause() end end
 function act.sound(a)
-    local done = function() M.step(TAG.sound_done, "", a.id) end
+    -- 🧑 2026-12-13 "it doesn't play. starting indicator sound some of the times": every sound is logged when the core asks for it and when it ends, so a missing one shows
+    local what = a.waiting and "waiting" or a.earcon and ("earcon " .. a.earcon) or a.urgent and ("urgent " .. a.urgent.topic) or a.announce and ("announce " .. a.announce) or ("say " .. words(a.say))
+    voice.log("sound %d: %s", a.id or 0, what)
+    local done = function() voice.log("sound %d ended", a.id or 0); M.step(TAG.sound_done, "", a.id) end
     if a.waiting then return voice.play_loading(done) end   -- ends at the core's `stop_sound`
     if a.earcon then return voice.play_earcon(EARCON[a.earcon] or "tick", done) end
     if a.urgent then   -- an urgent notice, released by the core only in standby while the human is silent: three high beeps, then the topic when voice control is on
@@ -168,7 +171,7 @@ function act.warm(a) -- the core's `Warm`: "Now on X" of the next and previous t
         if message then voice.warm_chunks(message) end
     end
 end
-function act.stop_sound() require("zulip.audio").cancel() end   -- the sound playing ends and reports its `SoundDone`; what waited was dropped by the core
+function act.stop_sound() voice.log("sound stopped by the core"); require("zulip.audio").cancel() end   -- the sound playing ends and reports its `SoundDone`; what waited was dropped by the core
 function act.capture_from(a) voice.log("voice core: command capture from %d ms (the stream keeps everything said after the command word)", a.ms) end
 --- The reply of the conversation shown now: when the human or a redirect switched agents mid-reply, the old box gets its own text back and a new reply opens in the shown one.
 --- 🧑 "the agent shown always equals the agent a reply is sent to"

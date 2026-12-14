@@ -60,6 +60,10 @@ check("no queued cue played after the control word", vim.tbl_contains(heard, "li
 
 -- a switch by hand is announced through the core, and dropped in a session (the screen shows it)
 check("announce goes to the core", hf.announce("alpha"), true)
+-- 🧑 2026-12-13 "it doesn't play. starting indicator sound some of the times": the log shows every sound the core asked for and its end
+local log = table.concat(voice.log_lines(), "\n")
+check("a sound is logged when the core asks for it", log:find("sound %d+: say The message was updated") ~= nil, true)
+check("its end is logged", log:find("sound %d+ ended") ~= nil, true)
 if failures > 0 then print("FAILED " .. failures); os.exit(1) end
 print("one sound ok")
 os.exit(0)
