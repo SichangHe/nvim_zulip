@@ -688,6 +688,8 @@ function feed(run, tag, a, b)
     local gen, ended, started, before = lib.pl_gen(M.h), lib.pl_ended(), lib.pl_started(), run.state
     run.state = STATES[lib.pl_status(M.h) + 1]
     if M.run == run and run.state ~= "loading" and run.state ~= "error" then report_loading(false) end
+    -- a reading paused while its audio loaded (a prompt played meanwhile, as "Now on NAME" after a switch) and resumed before the audio came is still a wait the human hears
+    if M.run == run and run.state == "loading" and before == "paused" and run.bundle == nil and not M.held() then report_loading(true) end
     if lib.pl_pause_audio() == 1 then
         halt(run)
     end
