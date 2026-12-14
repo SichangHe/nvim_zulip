@@ -186,6 +186,14 @@ local function follow_shown()
     end
     return M.reply
 end
+-- 🧑 2026-12-14 "the preview should be moved to core, and then each app will have different ways to show": what the microphone heard, in the command line, also with no reply open
+function act.heard(a)
+    M.heard = a.text
+    local w = math.max(20, vim.o.columns - 12)
+    local t = a.text:gsub("%s+", " ")
+    if vim.fn.strdisplaywidth(t) > w then t = "…" .. vim.fn.strcharpart(t, vim.fn.strchars(t) - w + 1) end
+    vim.api.nvim_echo({ { "heard: ", "Comment" }, { t, "Comment" } }, false, {})
+end
 function act.draft(a) local reply = follow_shown(); if reply then show(reply, a.text) end end
 function act.send(a)
     local reply = follow_shown()
