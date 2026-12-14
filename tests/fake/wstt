@@ -19,6 +19,7 @@ record)
         printf '\r\033[2K%s' "$text" >&2
         sleep 0.15
     done < "$WSTT_FAKE_SCRIPT"
-    while :; do sleep 0.05; done ;;
+    # exit with the test that started it, so a crashed test leaves no spinning orphan
+    while kill -0 "$PPID" 2>/dev/null; do sleep 0.2; done ;;
 *) exit 2 ;;
 esac
