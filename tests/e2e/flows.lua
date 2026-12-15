@@ -432,7 +432,10 @@ local function relay_down(e2e, mode)
     w.command("switch next")
     e2e.wait("switched to beta", function() return conv.current.topic == "beta" end, 2000)
     e2e.wait("the new thread is announced by local wtts", function() return table.concat(e2e.spoken(n), " "):find("Now on beta", 1, true) ~= nil end, 2000)
-    local told = e2e.events("play", "play_start", function(e) return e.rate == 24000 and e.at > t_cmd end)[1]
+    -- the prompt is spoken (made) before it plays: wait for its play, do not read the timeline the moment it was made (the play starts ~40 ms later)
+    local function told_now() return e2e.events("play", "play_start", function(e) return e.rate == 24000 and e.at > t_cmd end)[1] end
+    e2e.wait("the prompt plays", function() return told_now() ~= nil end, math.max(0, 2000 - (e2e.now() - t_cmd)) + 50)
+    local told = told_now()
     e2e.ck("the prompt plays within 2 s of the command", told and told.at - t_cmd <= 2000, told and (told.at - t_cmd) or "never")
     e2e.ck("tones played", #e2e.events("plugin", "earcon") > 0, "no tone")
     local t_pause = e2e.now()

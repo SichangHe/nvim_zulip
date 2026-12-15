@@ -1,0 +1,3 @@
+#!/bin/sh
+# Stand-in for ioreg's lid state: the lid is open unless E2E_LID_CLOSED is set.
+if [ -n "$E2E_LID_CLOSED" ]; then echo '"AppleClamshellState" = Yes'; else echo '"AppleClamshellState" = No'; fi

@@ -5,7 +5,8 @@ return {
     --- Self-update (lua/zulip/update.lua): fast-forward to origin/main when its CI passed; the new code runs after a restart. `:ZulipUpdate` checks now.
     update = { auto = true, check_minutes = 1 },
     --- Desktop notifications (osascript on macOS, notify-send elsewhere) for new messages from others in these channels.
-    notify = { enabled = true, channels = { "urgent" } },
+    --- `lid_cmd`: prints whether the laptop's lid is closed (`"AppleClamshellState" = Yes`); a closed lid skips the notice. Only run on macOS.
+    notify = { enabled = true, channels = { "urgent" }, lid_cmd = { "ioreg", "-r", "-k", "AppleClamshellState", "-d", "1" } },
     --- Delay in milliseconds before a failed sidebar or conversation load is retried (event reconnects follow the voice core's backoff).
     -- 🧑 "nvim zulip plugin delay is quite big on receiving messages"
     refresh_ms = 2000,

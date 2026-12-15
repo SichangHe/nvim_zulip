@@ -138,6 +138,8 @@ function M.start(opts)
         zuliprc = dir .. "/zuliprc",
         update = { auto = false },
         refresh_ms = 300,
+        -- the host's lid is not the world's: an M1 run with its lid closed (external display) skipped every urgent notice
+        notify = { lid_cmd = { fake .. "/lid" } },
         voice = { autoplay = true, local_tts = { fake .. "/wtts" }, local_stt = { fake .. "/wstt" }, play_cmd = { fake .. "/play" }, long_silence_s = 6, empty_s = 8, via = {}, speed = 1.0 },
     })
     vim.notify = function() end
@@ -170,9 +172,14 @@ function M.finish(name)
     pcall(function() require("zulip.events").stop_all() require("zulip.local_tts").stop() end)
     server:kill(15)
     if failures > 0 then
-        print(("FAILED %s: %d check(s); timeline kept in %s"):format(name, failures, vim.env.E2E_LOG))
+        -- Neovim deletes its tempname() directory on exit, so the timeline is copied out to stay inspectable
+        local kept = ("/tmp/e2e-%s-%d.jsonl"):format(name, vim.uv.os_getpid())
+        vim.uv.fs_copyfile(vim.env.E2E_LOG, kept)
+        pcall(vim.fn.writefile, require("zulip.voice").log_lines(), (kept:gsub("%.jsonl$", ".voice.log")))
+        print(("FAILED %s: %d check(s); timeline kept in %s"):format(name, failures, kept))
         os.exit(1)
     end
+    if vim.env.E2E_KEEP then vim.uv.fs_copyfile(vim.env.E2E_LOG, ("/tmp/e2e-%s-%d-ok.jsonl"):format(name, vim.uv.os_getpid())) end
     print(name .. " ok")
     vim.fn.delete(dir, "rf")
     os.exit(0)

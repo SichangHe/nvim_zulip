@@ -32,7 +32,7 @@ function M.lid_closed(on_done)
     if vim.fn.has("mac") == 0 then
         return on_done(false)
     end
-    vim.system({ "ioreg", "-r", "-k", "AppleClamshellState", "-d", "1" }, { text = true }, vim.schedule_wrap(function(r)
+    vim.system(config.notify.lid_cmd, { text = true }, vim.schedule_wrap(function(r)
         on_done(r.code == 0 and (r.stdout or ""):match('"AppleClamshellState" = Yes') ~= nil)
     end))
 end
