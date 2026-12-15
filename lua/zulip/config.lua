@@ -53,6 +53,13 @@ return {
         --- Microphone: `auto` (macOS: the first real microphone that delivers a signal, skipping BlackHole, Zoom and the like),
         --- else an `avfoundation` device name such as `MacBook Pro Microphone`, an index, or `default`; `:ZulipVoiceDevice` lists and picks.
         device = "auto",
+        --- Keep recent voice (`:ZulipVoiceRecent on|off`, saved): a rolling recording of the microphone while voice control or dictation has it open,
+        --- a few MB (at least 5 minutes, oldest dropped first) in `stdpath("state")/zulip_recent`; `:ZulipVoiceLog` also uploads it, `:ZulipVoiceRecent` replays it
+        --- beside what was heard. Not with `via`. `recent_metered = true` (e.g. on a phone's hotspot) keeps it from being uploaded.
+        recent = false,
+        recent_metered = false,
+        --- ffmpeg input arguments for the recent-voice recorder instead of the microphone (tests).
+        recent_input = nil,
         --- Overrides the recording command, which must write 16 kHz mono 16-bit samples to standard output and stop on `q` on standard input.
         record_cmd = nil,
         --- Hands-free voice control: say `start_word` to pause and open a reply, finish with `end_word` (or

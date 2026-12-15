@@ -69,7 +69,7 @@ def handle(method, path, q, body):
             stream = int(q["to"][0])
             m = make(HUMAN, stream, q.get("topic", [""])[0], q["content"][0])
             if stream == RELAY:
-                log(ev="relay_post", op=m["subject"])   # a request to the voice service (`ping`, `log`, ...)
+                log(ev="relay_post", op=m["subject"], audio=(lambda c: c.get("audio") if isinstance(c, dict) else None)(json.loads(m["content"]) if m["content"].startswith("{") else None))   # a request to the voice service (`ping`, `log`, ...)
             else:
                 log(ev="post", id=m["id"], stream=STREAMS[stream], topic=m["subject"], content=m["content"])
             return {"result": "success", "id": m["id"]}
@@ -136,7 +136,13 @@ class Handler(BaseHTTPRequestHandler):
     def reply(self):
         url = urlparse(self.path)
         q = parse_qs(url.query)
-        body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
+        raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        if url.path.endswith("/user_uploads"):   # multipart: the recent voice's tar (binary); the test sees its size and member names
+            log(ev="upload", bytes=len(raw), names=[n.decode() for n in __import__("re").findall(rb"(\d{6}\.\d{3}Z\.m4a|timeline\.txt)\0", raw)])
+            out = json.dumps({"result": "success", "uri": "/user_uploads/1/ab/recent.tar"}).encode()
+            self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(out))); self.end_headers(); self.wfile.write(out)
+            return
+        body = raw.decode(errors="replace")
         if self.headers.get("Content-Type", "").startswith("application/x-www-form-urlencoded"):
             q.update(parse_qs(body))
         if relay_mode[0] != "up" and concerns_relay(self.command, url.path.removeprefix("/api/v1"), q):

@@ -39,13 +39,17 @@ end
 
 local LOG_LINES = 2000
 local log_ring = {}
+local log_t = {}   -- epoch ms of each line of `log_ring`: the recent-voice timeline matches lines to the audio
 local log
 
 --- Remember a line of debugging text in memory; `:ZulipVoiceLog` ships them to the service.
 function log(format, ...)
     log_ring[#log_ring + 1] = os.date("%H:%M:%S ") .. format:format(...)
+    local s, us = vim.uv.gettimeofday()
+    log_t[#log_ring] = s * 1000 + math.floor(us / 1000)
     if #log_ring > LOG_LINES then
         table.remove(log_ring, 1)
+        table.remove(log_t, 1)
     end
 end
 
@@ -479,6 +483,38 @@ end
 M.log = log
 --- The log lines so far (tests).
 function M.log_lines() return log_ring end
+--- The log lines with their times: `{ t = epoch ms, text }`.
+function M.log_entries()
+    local out = {}
+    for i, text in ipairs(log_ring) do out[i] = { t = log_t[i] or 0, text = text } end
+    return out
+end
+
+--- After a log: the recent voice (`recent.lua`) goes too when the core says so (`rc_upload`), as one tar upload the relay keeps beside `client.log`.
+function M.send_recent(on_done)
+    on_done = on_done or function() end
+    local recent = require("zulip.recent")
+    local why = recent.decide()
+    if why ~= 0 then
+        if why ~= 1 then log("recent voice not uploaded: %s", recent.WHY[why]) end
+        return on_done(recent.WHY[why])
+    end
+    recent.bundle(function(err, tar, n)
+        if err then log("recent voice not uploaded: %s", err) return on_done(err) end
+        with_relay(on_done, function()
+            api.request("POST", "/user_uploads", { file = { file = tar } }, function(up_err, reply)
+                os.remove(tar)
+                if up_err then log("recent voice upload failed: %s", up_err) return on_done(up_err) end
+                local first = recent.segments()[1]
+                call("log", { label = "nvim_zulip recent voice", text = ("%d segments from %s"):format(n, first and os.date("!%Y-%m-%dT%H:%M:%SZ", math.floor(first.start / 1000)) or "?"), audio = reply.uri }, function(log_err)
+                    log("recent voice %s (%d segments)", log_err and ("NOT sent: " .. tostring(log_err)) or "sent", n)
+                    if not log_err then vim.notify(("zulip voice: recent voice sent (%d segments)"):format(n)) end
+                    on_done(log_err)
+                end)
+            end, 120)
+        end)
+    end)
+end
 
 --- Send the remembered debugging lines to the service's `client.log`, in parts of at most 9000 characters.
 function M.send_log()
@@ -493,6 +529,7 @@ function M.send_log()
     end
     parts[#parts + 1] = table.concat(part, "\n")
     local n_sent, failed = 0, nil
+    M.send_recent()   -- the recent voice goes beside it (its own upload and request), when the core says so
     with_relay(fail, function()
         for i, text in ipairs(parts) do
             call("log", { label = ("nvim_zulip %d/%d"):format(i, #parts), text = text }, function(err)

@@ -596,6 +596,34 @@ function S.log_previous_message_after_the_end(e2e)
     e2e.wait("previous message reads the message heard last", function() return playing() == id end, 6000)
 end
 
+--- 🧑 2026-12-15 "record recent voice ... if the user sends a log": with recent voice on, the microphone's last minutes are recorded in segments while voice control is on,
+--- and `:ZulipVoiceLog` uploads them (one tar: the segments and timeline.txt) with a log request naming the upload. On a metered network only the log goes.
+function S.recent_voice_goes_with_a_log(e2e)
+    e2e.start({ seed = function(w) w.post("alpha", report("alpha", 1), { unread = false }) end })
+    local config, recent = require("zulip.config"), require("zulip.recent")
+    local core_lib = require("zulip.core").lib()
+    if not pcall(function() return core_lib.rc_new end) then print("skipped: this voice core library has no rc_* (released before recent voice)") return end
+    config.voice.recent = true
+    config.voice.recent_input = { "-re", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=16000" }
+    recent.SEGMENT_S = 1
+    recent.watch()   -- as `:ZulipVoiceRecent on` starts it
+    e2e.open("alpha")
+    e2e.voice_on()
+    e2e.wait("segments recorded", function() return #recent.segments() >= 2 end, 10000)
+    require("zulip.voice").log("heard: a marker line")
+    vim.wait(300)
+    require("zulip.voice").send_log()
+    e2e.wait("the recent voice is uploaded", function() return #e2e.events("zulip", "upload") > 0 end, 10000)
+    e2e.wait("a log names the upload", function() return #e2e.events("zulip", "relay_post", function(e) return e.op == "log" and type(e.audio) == "string" end) > 0 end, 10000)
+    local up = e2e.events("zulip", "upload")[1]
+    e2e.ck("the tar holds segments and the timeline", vim.tbl_contains(up.names, "timeline.txt") and #up.names >= 3, up.names)
+    config.voice.recent_metered = true
+    require("zulip.voice").send_log()
+    e2e.wait("the log goes again", function() return #e2e.events("zulip", "relay_post", function(e) return e.op == "log" and type(e.audio) ~= "string" end) >= 2 end, 10000)
+    vim.wait(1500)
+    e2e.ck("no audio on a metered network", #e2e.events("zulip", "upload") == 1 and e2e.log_has("not uploaded: metered"), #e2e.events("zulip", "upload"))
+end
+
 --- Scenarios that fail on the current code, with what is wrong: `all.sh` runs them and reports them without failing, and fails when one starts to pass (remove it here then).
 S.known_failing = {
 }

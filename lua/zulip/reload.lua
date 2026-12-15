@@ -85,6 +85,7 @@ local function teardown(snap)
     call("update", "stop")
     call("watchdog", "stop")
     call("reads", "stop")
+    call("recent", "shutdown")
     -- 🧑 2026-12-04 "voice control is dead after the live reload": the old `wstt record` still held the microphone when the new one started (the wait was cut to 500 ms,
     -- and the old process had only been asked to stop), so the new stream heard nothing. Wait until the old process is gone; kill it hard after a second.
     local v = mod("voice")

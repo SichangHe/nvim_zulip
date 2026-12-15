@@ -161,6 +161,14 @@ function M.lib()
             uint32_t pl_status(uint32_t h);
             double pl_index(uint32_t h);
             double pl_gen(uint32_t h);
+            uint32_t rc_new(double max_bytes, double min_ms);
+            uint32_t rc_add(uint32_t h, double start, double end, double bytes);
+            double rc_oldest(uint32_t h);
+            double rc_locate(uint32_t h, double t);
+            uint32_t rc_count(uint32_t h);
+            double rc_bytes(uint32_t h);
+            void rc_clear(uint32_t h);
+            uint32_t rc_upload(uint32_t enabled, uint32_t segments, uint32_t net);
             uint32_t nav_new(void);
             const uint8_t *nav_out(void);
             uint32_t nav_step(uint32_t h, const uint8_t *p, uint32_t len, double now);
