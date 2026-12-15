@@ -183,7 +183,10 @@ function M.sort(list)
     table.sort(list, M.precedes)
 end
 
+--- Whether the last refresh could not reach the server (true at the start: the first answer sends what waited from an earlier run).
+M.server_down = true
 local function fail(err)
+    M.server_down = true
     vim.notify("zulip: " .. err, vim.log.levels.ERROR)
 end
 
@@ -284,9 +287,12 @@ function M.refresh()
             refresh_priorities()
             refresh_muted(M.refresh)
             local conv = require("zulip.conversation")
-            if conv.outbox_count() > 0 then   -- the server answered: send what waited offline
+            -- the server answers again after an outage: send what waited offline. Only then: every refresh telling the core "the connection is back"
+            -- turned a failed send back to sending at once, so it never showed as failed with its retry (the web had the same bug, 2026-12-15)
+            if M.server_down and conv.outbox_count() > 0 then
                 conv.outbox_flush()
             end
+            M.server_down = false
             require("zulip.conversation").reload_changed(conversations)
             local took = vim.uv.now() - began
             local events = require("zulip.events")
