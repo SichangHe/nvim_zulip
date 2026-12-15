@@ -172,12 +172,19 @@ await("queue still polling", function() return #polls > 0 end)
 newest = 6
 event("message", { type = "stream", stream_id = 7, subject = "Topic" })
 await("hidden sidebar: open conversation updates", function() return vim.b[buf].zulip_newest_id == 6 end)
+-- the conversation sits in the only window left: show another buffer there (closing the last window is impossible, and a conversation
+-- still in a window keeps the queue, so the hides below would release nothing and pass or fail only by the timing of unrelated DELETEs)
 for _, w in ipairs(vim.fn.win_findbuf(buf)) do
-    if #vim.api.nvim_tabpage_list_wins(0) > 1 then vim.api.nvim_win_close(w, true) end
+    vim.api.nvim_win_call(w, function() vim.cmd("enew") end)
 end
-sidebar.toggle() -- shown again, then hidden with no conversation in a window: the queue is released
+check("no conversation in a window", sidebar.conversation_open(), false)
+polls = {}
+sidebar.toggle() -- shown again (its restart releases the queue kept for the conversation), then hidden with no conversation in a window: the queue is released
+await("restart released the kept queue", function() return deleted == deleted_before_hide + 1 end)
+await("shown again: polling", function() return #polls > 0 end)
+local deleted_shown = deleted
 sidebar.toggle()
-await("queue released on hide", function() return deleted > deleted_before_hide end)
+await("queue released on hide", function() return deleted > deleted_shown end)
 polls = {}
 hold_register = true
 sidebar.toggle()

@@ -14,30 +14,38 @@ local generation = 0
 --- Channels the account muted (stream_id -> true), read from its subscriptions every 5 minutes.
 M.muted = {}
 local muted_at = 0
+-- declared before `refresh_muted`, which fills them: declared after it, its assignment went to globals and never reached the cache
+local subs_cache, subs_at = nil, 0
+local function apply_muted(reply, on_change)
+    local fresh = {}
+    for _, sub in ipairs(reply.subscriptions) do
+        if sub.is_muted then
+            fresh[sub.stream_id] = true
+        end
+    end
+    if vim.inspect(fresh) ~= vim.inspect(M.muted) then
+        M.muted = fresh
+        vim.schedule(on_change)
+    end
+end
 local function refresh_muted(on_change)
     if vim.uv.now() - muted_at < 300000 and muted_at > 0 then
         return
     end
     muted_at = vim.uv.now()
+    -- the refresh that calls this has just read the subscriptions (or its cache is fresh): no second request racing the first
+    if subs_cache and muted_at - subs_at < 300000 then
+        return apply_muted(subs_cache, on_change)
+    end
     api.request("GET", "/users/me/subscriptions", {}, function(err, reply)
         if err or type(reply.subscriptions) ~= "table" then
             return
         end
         subs_cache, subs_at = reply, vim.uv.now()
-        local fresh = {}
-        for _, sub in ipairs(reply.subscriptions) do
-            if sub.is_muted then
-                fresh[sub.stream_id] = true
-            end
-        end
-        if vim.inspect(fresh) ~= vim.inspect(M.muted) then
-            M.muted = fresh
-            on_change()
-        end
+        apply_muted(reply, on_change)
     end, nil, "background")
 end
 local retry_timer
-local subs_cache, subs_at = nil, 0
 local function log(...) require("zulip.voice").log(...) end
 
 --- The subscriptions, from the last fetch when it is under 5 minutes old (mutes change rarely; `refresh_muted` rereads them):
