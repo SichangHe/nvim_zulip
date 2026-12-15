@@ -301,6 +301,15 @@ function M.boundary()
     M.step(TAG.chunk_started)
 end
 
+--- Tells the core the thread now shown, once per change (polled by `watch`, and first thing before a sound that belongs to the new thread).
+local function sync_thread()
+    local cur = require("zulip.conversation").current
+    if cur and cur.key ~= last_key then
+        if last_key then push_threads(); M.step(TAG.thread, cur.name or "", (cur.n_unread or 0) > 0 and 1 or 0) end
+        last_key = cur.key
+    end
+end
+
 local function watch()
     sync_dictating()
     local run = player.run
@@ -311,11 +320,7 @@ local function watch()
     if run and player.held() then   -- 🧑 2026-12-04 "switching agents makes playback pause": the core releases a hold whose reason is gone for 2 s
         player.watch_holds(require("zulip.audio").current() ~= nil or M.sound_busy(), voice.session ~= nil or M.reply ~= nil)
     end
-    local cur = require("zulip.conversation").current
-    if cur and cur.key ~= last_key then
-        if last_key then push_threads(); M.step(TAG.thread, cur.name or "", (cur.n_unread or 0) > 0 and 1 or 0) end
-        last_key = cur.key
-    end
+    sync_thread()
 end
 
 function M.push_config()
@@ -372,7 +377,8 @@ function M.deleted(id, sender, idx) if not owns("vs_replaces") then return false
 --- `own`: the human wrote it: the core counts it as nothing to read (2 in `a`; a core from before this ignores it, which is as good). 🧑 2026-12-12 "still reads your last reply every time after I reply".
 function M.arrived(id, sender, here, own) if not owns("vs_replaces") then return false end M.step(TAG.message, "", here and (own and 2 or 1) or 0, id, sender) return true end
 function M.cue(kind) if not owns_sounds() then return false end M.step(TAG.cue, kind) return true end
-function M.announce(name) if not owns_sounds() then return false end M.step(TAG.announce, name) return true end
+-- The thread change goes first: told after the announce (by the next `watch` poll), it interrupted every sound and dropped the announce (e2e urgent_thread_opens_the_agent_thread, 2026-12-15)
+function M.announce(name) if not owns_sounds() then return false end sync_thread() M.step(TAG.announce, name) return true end
 --- Facts the core turns into sounds (ABI 3, DESIGN.md "Redesign: one owner per state"): the shell reports, the core decides what is heard.
 --- `loading(on)`: the reading's audio is loading or retrying; the core plays its waiting sound after 150 ms (its timer 8), never offline, in a session or while dictating.
 function M.loading(on) if owns_sounds() then M.step(TAG.loading, "", on and 1 or 0) end end

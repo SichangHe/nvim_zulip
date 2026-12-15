@@ -179,7 +179,11 @@ function M.finish(name)
         print(("FAILED %s: %d check(s); timeline kept in %s"):format(name, failures, kept))
         os.exit(1)
     end
-    if vim.env.E2E_KEEP then vim.uv.fs_copyfile(vim.env.E2E_LOG, ("/tmp/e2e-%s-%d-ok.jsonl"):format(name, vim.uv.os_getpid())) end
+    if vim.env.E2E_KEEP then   -- a passing run's timeline and voice log, to compare with a failing one
+        local kept = ("/tmp/e2e-%s-%d-ok.jsonl"):format(name, vim.uv.os_getpid())
+        vim.uv.fs_copyfile(vim.env.E2E_LOG, kept)
+        pcall(vim.fn.writefile, require("zulip.voice").log_lines(), (kept:gsub("%.jsonl$", ".voice.log")))
+    end
     print(name .. " ok")
     vim.fn.delete(dir, "rf")
     os.exit(0)
