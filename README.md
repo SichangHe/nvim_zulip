@@ -76,6 +76,10 @@ Local speech is the default when `wstt` / `wtts` are on the PATH (and `via` is e
 
 If Neovim runs on a remote machine without audio, set `voice.via = { "ssh", "-p", "2222", "localhost" }` with `RemoteForward 2222 localhost:22` in the laptop's SSH config, so the audio commands run on the laptop.
 
+## Troubleshooting
+
+When something goes wrong, point your coding agent at the voice-doctor guide, [`zulip-voice/skills/voice-doctor/SKILL.md`](https://github.com/SichangHe/agent_manager/blob/main/zulip-voice/skills/voice-doctor/SKILL.md): where the logs and audio land, how to replay a failure, and how to turn it into a test and a fix.
+
 ## Limits
 
 - The sidebar lists only conversations among the newest `n_recent` messages, and a conversation shows only its newest `n_shown` messages.
