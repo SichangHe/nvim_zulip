@@ -134,8 +134,11 @@ function act.play()
         local conv = require("zulip.conversation")
         local cur = conv.current
         local buf = cur and conv.bufs[cur.key]
-        -- 🧑 "it doesn't play even after I said resume. I see there are something to play": else the unread messages of this thread
-        if buf and not conv.resume_reading(buf, cur) and not conv.read_unread(buf, cur) then voice.log("voice core: Play, but nothing to read in %s", cur.key) end
+        -- 🧑 "it doesn't play even after I said resume. I see there are something to play": the autoplay rule (the core's "A", as the web's `navAsk('A')` and an arrival):
+        -- a reading cut off in an unread message goes on there, else the unread messages of this thread.
+        -- 🧑 2026-12-17 "still reads your last reply every time after I reply. Again.": never the core's "C", which also resumes a cut in a message already read
+        -- (a reading stopped by hand at once in chunk 0): the Play after a reply read the agent's read last message again from its start
+        if buf and not conv.read_unread(buf, cur) then voice.log("voice core: Play, but nothing to read in %s", cur.key) end
     end
 end
 function act.read_from(a)

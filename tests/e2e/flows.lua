@@ -76,6 +76,74 @@ function S.reply_after_heard_reads_nothing(e2e)
     e2e.ck("nothing is read after the reply", #speech_starts(e2e) == heard, { spoken = e2e.spoken(), log = require("zulip.voice").log_lines() })
 end
 
+--- 🧑 2026-12-17 "still reads your last reply every time after I reply. Again." (log oak_dw_mgr_1002): the agent's message is cut mid-way by the start word, a second agent
+--- message arrives during the dictation, the reply is sent. The reading goes on from the chunk cut off: the cut message is never read again from its start, nothing is spoken twice.
+function S.reply_cut_then_arrival_continues(e2e)
+    local w = e2e.start({ ms_per_char = 25, seed = function(w) w.post("alpha", report("alpha one", 4)) end })
+    e2e.open("alpha")
+    e2e.voice_on()
+    e2e.wait("the second chunk is read", function() return table.concat(e2e.spoken(), "\n"):find("Paragraph 1 of the alpha one", 1, true) ~= nil end, 15000)
+    vim.wait(300)
+    w.mic("kws", "ATTENTION")
+    e2e.wait("the reply opens", function() return require("zulip.handsfree").reply ~= nil end)
+    vim.wait(300)
+    w.say("attention please go on")
+    w.post("alpha", report("alpha two", 1))
+    vim.wait(1500)
+    w.say("tomato")
+    w.mic("kws", "TOMATO")
+    vim.wait(500)
+    w.commit(0, "please go on tomato")
+    e2e.wait("the reply is posted", function() return #posts(e2e) > 0 end)
+    local sent = posts(e2e)[1]
+    e2e.wait("the reading goes on to the end", function() return require("zulip.player").run == nil and e2e.now() > sent.at + 2000 end, 30000)
+    vim.wait(1000)
+    local spoken = e2e.spoken()
+    local seen, twice = {}, {}
+    for _, t in ipairs(spoken) do
+        if t:find("Paragraph", 1, true) or t:find("Report", 1, true) then
+            if seen[t] then twice[#twice + 1] = t end
+            seen[t] = true
+        end
+    end
+    local all = table.concat(spoken, "\n")
+    e2e.ck("nothing is spoken twice", #twice == 0, { twice = twice, spoken = spoken, log = require("zulip.voice").log_lines() })
+    e2e.ck("the cut message goes on to its end", all:find("Paragraph 4 of the alpha one", 1, true) ~= nil, spoken)
+    e2e.ck("the arrived message is read", all:find("alpha two", 1, true) ~= nil, spoken)
+end
+
+--- 🧑 2026-12-17 "still reads your last reply every time after I reply. Again." (log oak_dw_mgr_1002, 23:13): the agent's last message was already read; a reading of it was
+--- started and cut at once in chunk 0; then the thread got something new to read that nothing played yet (here: autoplay off), so the reply's start word counts a reading
+--- to come back. The core's Play after the send must not resume that cut: nvim asked the core "C" (a cut goes on even in a read message) and read the read message
+--- again from its start; the Play is the autoplay rule "A" (the web's `navAsk('A')`, nvim's own arrival autoplay): a cut goes on only in an unread message.
+function S.reply_after_stopped_read_reads_new_only(e2e)
+    local ids = {}
+    local w = e2e.start({ ms_per_char = 25, seed = function(w) ids.one = w.post("alpha", report("alpha one", 3), { unread = false }) end })
+    e2e.open("alpha")
+    e2e.voice_on()
+    local config, hf = require("zulip.config"), require("zulip.handsfree")
+    config.voice.autoplay = false
+    hf.push_config()
+    vim.wait(2000)
+    local conv, voice = require("zulip.conversation"), require("zulip.voice")
+    local before = #speech_starts(e2e)
+    conv.read_message_from(conv.current, ids.one, 0)
+    e2e.wait("the read message is started by hand", function() return #speech_starts(e2e) > before end)
+    vim.wait(150)
+    require("zulip.player").stop()   -- cut in chunk 0 of a read message (the core keeps the cut)
+    local stopped_at = #voice.log_lines()
+    vim.wait(500)
+    ids.two = w.post("alpha", report("alpha two", 1))
+    vim.wait(1500)
+    w.reply("please go on")
+    e2e.wait("the reply is posted", function() return #posts(e2e) > 0 end)
+    vim.wait(4000)
+    local reads = vim.tbl_filter(function(l) return l:find("conversation: reading ", 1, true) end, voice.log_lines())
+    local again = vim.tbl_filter(function(l) return l:find("from message " .. ids.one, 1, true) ~= nil end, vim.list_slice(voice.log_lines(), stopped_at + 1))
+    e2e.ck("the read message cut by hand is never read again", #again == 0, { again = again, reads = reads })
+    e2e.ck("the new message is read after the reply", vim.iter(reads):any(function(l) return l:find("from message " .. ids.two, 1, true) ~= nil end), reads)
+end
+
 --- The agent replaces the message being read (delete, then post) right around the human's reply: the reply is posted once, the new text is read from the chunk reached,
 --- and the reply never counts as the replacement.
 function S.reply_around_replace(e2e)
