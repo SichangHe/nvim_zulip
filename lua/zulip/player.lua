@@ -550,8 +550,14 @@ local function load(run, gen)
     timeout:start(M.LOAD_TIMEOUT_MS, 0, vim.schedule_wrap(function()
         report("no speech after " .. M.LOAD_TIMEOUT_MS / 1000 .. " s")
     end))
-    -- the first chunk of this play goes first: look-ahead of an earlier reading is stale
-    require("zulip.local_tts").supersede()
+    -- a jump to a chunk nothing makes yet: the look-ahead (made for where the reading was) is stale and this chunk goes first. A chunk the
+    -- look-ahead already made or is making keeps it, and the jobs after it (🧑 2026-12-17 "a lot of loading sound when it should instead play":
+    -- every chunk load superseded the look-ahead of that very chunk, which was then made again behind the dropped one, 2-5 s per chunk).
+    -- A new reading's stale look-ahead is superseded by `drop_run`.
+    local covered = item.waiting[run.idx] or vim.iter(item.local_bundles):any(function(b) return run.idx >= b.firstIdx and run.idx < b.firstIdx + #b.texts end)
+    if not covered then
+        require("zulip.local_tts").supersede()
+    end
     get_bundle(item, run.idx, function(err, bundle)
         report(err and "could not get speech for the message: " .. tostring(err), bundle)
     end, true)
