@@ -23,7 +23,7 @@ local STATE = { session = 1, command = 2, suspended = 4, choice = 8, held = 16, 
 local EARCON = { ready = "ready", command = "command", done = "done", cancel = "cancel", empty = "empty", tick = "tick", pulse_input = "pulseInput", pulse_command = "pulseCommand", error = "error", nothing = "nothing",
     updated = "updated", interrupted = "interrupted", disconnected = "disconnected", limited = "limited", notice = "notice", reload = "reload", ["end"] = "end" }
 local timers, rows_by_name = {}, {}
-local seen_utt, dictating, last_key, was_playing, had_content = 0, false, nil, false, false
+local seen_utt, dictating, last_key, was_playing, had_content, was_run = 0, false, nil, false, false, nil
 local poll
 
 local function state() return lib and lib.vs_state(h) or 0 end
@@ -318,6 +318,10 @@ local function watch()
     local run = player.run
     local playing = run ~= nil and not player.held() and not player.paused() and (run.state == "playing" or run.state == "loading")
     local content = run ~= nil
+    -- a new reading that replaced the one playing between two polls (a switch back resumes the thread's reading at once) is a new start: the core took the switch
+    -- as the end of the old one, and a reading it does not know of plays on over its prompts and through "pause" (command_flow: "nothing is read while paused")
+    if playing and was_playing and run ~= was_run then M.step(TAG.chunk_ended, "", 1) was_playing = false end
+    was_run = run
     if playing and not was_playing then M.step(TAG.chunk_started) elseif (not playing and was_playing) or (not playing and content ~= had_content) then M.step(TAG.chunk_ended, "", content and 1 or 0) end   -- also when reading appears or goes while nothing plays (held): the core resumes it after a session
     was_playing, had_content = playing, content
     if run and player.held() then   -- 🧑 2026-12-04 "switching agents makes playback pause": the core releases a hold whose reason is gone for 2 s

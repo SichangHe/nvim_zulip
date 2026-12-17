@@ -169,13 +169,26 @@ end
 
 --- Ends the run: kills the fake server, prints the verdict and quits with its exit code.
 function M.finish(name)
-    pcall(function() require("zulip.events").stop_all() require("zulip.local_tts").stop() end)
+    -- Every child (player, recorder, speech engine, curl, the fake server) ends before Neovim does: a write still pending to a child's stdin at the exit is
+    -- flushed by `os_exit` -> `loop_close` after Neovim gave SIGPIPE back its default action, and a run whose checks all passed exited 141 (SIGPIPE)
+    -- ("mic_loss_and_recovery ok", exit 141). What runs is stopped first (a stopped engine is started again by a sound still asked for), then the children are ended.
+    for _, stop in ipairs({ function() require("zulip.handsfree").shutdown() end, function() require("zulip.player").stop() end, function() require("zulip.voice").shutdown() end,
+        function() require("zulip.events").stop_all() end, function() require("zulip.local_tts").stop() end }) do pcall(stop) end
     server:kill(15)
+    local me = vim.fn.getpid()
+    local function ended()
+        local left = vim.api.nvim_get_proc_children(me)
+        for _, pid in ipairs(left) do pcall(vim.uv.kill, pid, 15) end
+        return #left == 0
+    end
+    if not vim.wait(5000, ended, 50) then
+        M.ck("every child process ends at the end of the run", false, vim.tbl_map(function(pid) return vim.fn.system({ "ps", "-o", "pid,stat,command", "-p", tostring(pid) }) end, vim.api.nvim_get_proc_children(me)))
+    end
     if failures > 0 then
         -- Neovim deletes its tempname() directory on exit, so the timeline is copied out to stay inspectable
         local kept = ("/tmp/e2e-%s-%d.jsonl"):format(name, vim.uv.os_getpid())
         vim.uv.fs_copyfile(vim.env.E2E_LOG, kept)
-        pcall(vim.fn.writefile, require("zulip.voice").log_lines(), (kept:gsub("%.jsonl$", ".voice.log")))
+        pcall(vim.fn.writefile, vim.list_extend(vim.list_extend(vim.list_slice(M.log_before_reload or {}), M.log_before_reload and { "--- live reload ---" } or {}), require("zulip.voice").log_lines()), (kept:gsub("%.jsonl$", ".voice.log")))
         print(("FAILED %s: %d check(s); timeline kept in %s"):format(name, failures, kept))
         os.exit(1)
     end

@@ -81,4 +81,12 @@ do -- quick load: no sound
     player.stop()
 end
 
+-- every child (the killed players) ends before Neovim does: a write still pending to a player's stdin is flushed during the exit, after Neovim gave SIGPIPE back
+-- its default action, and the run died of it (exit 141, all checks passed; tests/all.sh under load, 2026-12-17)
+local me = vim.fn.getpid()
+vim.wait(5000, function()
+    local left = vim.api.nvim_get_proc_children(me)
+    for _, pid in ipairs(left) do pcall(vim.uv.kill, pid, 15) end
+    return #left == 0
+end, 20)
 os.exit(failures == 0 and 0 or 1)

@@ -349,7 +349,12 @@ function S.edited_while_read(e2e)
     local shown = w.shown()
     e2e.ck("the new text is shown once and the old one is gone", select(2, shown:gsub("%[alpha edited%]", "")) == 1 and not shown:find("alpha one", 1, true), shown)
     e2e.ck("the other message is untouched", select(2, shown:gsub("%[alpha two%]", "")) == 1)
-    e2e.wait("reading is not left silent", function() return e2e.events("play", "play_start", function(e) return e.rate == 24000 and e.at > t_edit end)[1] ~= nil end, 6000)
+    -- not silent: a reading play starts after the edit, or one is still going on a second after it (a play can hold several chunks, 9 s here, when their speech was made in time)
+    e2e.wait("reading is not left silent", function()
+        local plays = e2e.events("play", nil, function(e) return e.rate == 24000 end)
+        local last = plays[#plays]
+        return vim.iter(plays):any(function(e) return e.ev == "play_start" and e.at > t_edit end) or (last and last.ev == "play_start" and e2e.now() - t_edit >= 1000)
+    end, 6000)
     e2e.ck("an edit marks nothing read at once", #flagged(e2e, t_edit, t_edit + 800) == 0)
 end
 
@@ -397,8 +402,10 @@ local function reload_midway(e2e, newer_core, mid_dictation)
         e2e.wait("the reply opens", function() return require("zulip.handsfree").reply ~= nil end)
         vim.wait(300)
         w.say("attention please")
-        vim.wait(700)
+        -- `"open"`: the reload comes while the utterance is still going on (its words are in the reply, the recorder has not yet repeated them to end it)
+        vim.wait(mid_dictation == "open" and 200 or 700)
     end
+    e2e.log_before_reload = require("zulip.voice").log_lines()   -- the new modules log afresh: a failure keeps this too
     local old_path = require("zulip.core").loaded_path
     if newer_core then   -- what `update.core_refresh` leaves for the reload: the same library under another name, loaded beside the running one
         local dir = vim.fs.dirname(old_path)
@@ -448,6 +455,7 @@ function S.live_reload_mid_reading(e2e) reload_midway(e2e, false, false) end
 function S.live_reload_onto_newer_core(e2e) reload_midway(e2e, true, false) end
 function S.live_reload_mid_dictation(e2e) reload_midway(e2e, false, true) end
 function S.live_reload_onto_newer_core_mid_dictation(e2e) reload_midway(e2e, true, true) end
+function S.live_reload_mid_utterance(e2e) reload_midway(e2e, false, "open") end
 
 --- "After the end word, the end/start/end sounds loop" (old report): after the end word exactly one end tone (`done`) plays, and no start (`ready`) or end tone follows it.
 --- `how`: the end word is heard by the spotter and the transcript (`both`), by the spotter only until the final comes (`kws`), by the transcript final only (`stt`); `twice`: the same final arrives again.

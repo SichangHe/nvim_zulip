@@ -1528,6 +1528,13 @@ function M.detach_listener()
     l.timer:close()
     l.stopped = true
     M.listener = nil
+    -- an open reply holds (and the reload carries) the words of the utterance going on: end it here, so the reopened reply gets only what is said after
+    -- (else the new reply takes the whole utterance again when it ends: "please" + "please fix the build" was posted as "please please fix the build")
+    local hf = package.loaded["zulip.handsfree"]
+    if hf and hf.reply and not hf.reply.command then
+        local stream = require("zulip.stream")
+        stream.step(l.tracker, "done", "", stream.id(l.tracker), vim.uv.now())
+    end
     local noop = function() end
     local h = l.recorder.handlers
     h.on_partial, h.on_kws, h.on_ready, h.on_output, h.on_segment, h.on_clip_end = noop, noop, noop, noop, noop, noop
