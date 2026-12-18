@@ -127,7 +127,10 @@ local function switch_row(row)
 end
 
 local act = {}
+-- every ask for a reading (play, read from, navigate) is answered at the next poll, also when the player already plays: the core waits for that start
+-- (else its wait ran out while the reading went on, and the reading played on unknown to it: voice core sim `fuzz_polling_shell`, 2026-12-18)
 function act.play()
+    was_playing = false
     if player.run then
         player.continue()
     else   -- nothing loaded (e.g. after a switch): continue this conversation's reading where it stopped
@@ -142,6 +145,7 @@ function act.play()
     end
 end
 function act.read_from(a)
+    was_playing = false
     local conv = require("zulip.conversation")
     if conv.current then conv.read_message_from(conv.current, a.id, a.chunk) end
 end
@@ -226,6 +230,7 @@ function act.switch_next(a)
     if row then switch_row(row) else voice.earcon("no_other"); vim.notify("zulip voice: no other conversation") end
 end
 function act.navigate(a)
+    was_playing = false
     local nav, ctx = a.nav, M.context_now()
     if not ctx then return end
     if player.run and player.paused() then player.toggle_pause() end
