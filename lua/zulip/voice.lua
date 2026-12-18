@@ -549,7 +549,7 @@ function M.spawn(cmd, opts, on_exit)
     if #via > 0 then
         cmd = vim.list_extend(vim.deepcopy(via), { table.concat(vim.tbl_map(vim.fn.shellescape, cmd), " ") })
     end
-    return vim.system(cmd, opts, vim.schedule_wrap(on_exit))
+    return vim.system(require("zulip.guard").wrap(cmd), opts, vim.schedule_wrap(on_exit))   -- never outlives this Neovim
 end
 local spawn = M.spawn
 

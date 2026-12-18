@@ -172,8 +172,24 @@ end
 
 --- Render one line of text on the laptop; `on_done(err, wav)`.
 local jobs = 0
+--- 🧑 2026-12-17 "the Mac is warm": the engine keeps its model loaded (and some CPU) while idle; with voice control off it is stopped after
+--- `M.IDLE_MS` without a request (the next one starts it again). With voice control on it stays, so reading never waits for a model load.
+M.IDLE_MS = 10 * 60 * 1000
+local idle
+local function arm_idle()
+    idle = idle or vim.uv.new_timer()
+    idle:stop()
+    idle:start(M.IDLE_MS, 0, vim.schedule_wrap(function()
+        local e = engine
+        if not e then return end
+        if #e.pending > 0 or e.inflight or require("zulip.handsfree").on then return arm_idle() end
+        log("local tts: engine idle for %d s with voice control off, stopping it", M.IDLE_MS / 1000)
+        M.stop()
+    end))
+end
 local function render(text, on_done, traced, front)
     local e = start()
+    arm_idle()
     jobs = jobs + 1
     local job
     local timer = vim.uv.new_timer()
@@ -309,6 +325,7 @@ end
 
 --- Stop the engine (it is restarted on the next request).
 function M.stop()
+    if idle then idle:stop() end
     local e = engine
     engine = nil
     if e and e.proc then

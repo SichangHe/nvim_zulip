@@ -103,12 +103,14 @@ function M.cmd(prefix, list)
         "-segment_list", list, "-segment_list_type", "csv", "-reset_timestamps", "1", prefix .. "-%05d.m4a" })
 end
 
+local reaped
 local function start()
     vim.fn.mkdir(M.dir(), "p")
+    if not reaped then reaped = true pcall(require("zulip.guard").reap_recent, M.dir()) end   -- recorders and segments of Neovims that died
     local t0 = now_ms()
     local prefix = "run" .. t0
     local r = { t0 = t0, list = vim.fs.joinpath(M.dir(), prefix .. ".csv"), seen = 0 }
-    local ok, proc = pcall(vim.system, M.cmd(vim.fs.joinpath(M.dir(), prefix), r.list), { stdin = false, text = true }, vim.schedule_wrap(function(result)
+    local ok, proc = pcall(vim.system, require("zulip.guard").wrap(M.cmd(vim.fs.joinpath(M.dir(), prefix), r.list)), { stdin = false, text = true }, vim.schedule_wrap(function(result)
         collect(r)
         os.remove(r.list)
         for _, f in ipairs(vim.fn.glob(vim.fs.joinpath(M.dir(), prefix .. "-*.m4a"), false, true)) do os.remove(f) end   -- an unfinished piece
@@ -235,7 +237,7 @@ function M.play(s)
     local path = vim.fs.joinpath(M.dir(), s.name)
     local cmd = vim.fn.executable("afplay") == 1 and { "afplay", path } or { "ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", path }
     if M.player then pcall(function() M.player:kill(15) end) end
-    M.player = vim.system(cmd)
+    M.player = vim.system(require("zulip.guard").wrap(cmd))
 end
 
 --- `:ZulipVoiceRecent on|off` (saved), or without an argument the retrace buffer.
