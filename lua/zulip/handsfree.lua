@@ -145,7 +145,9 @@ function act.read_from(a)
     local conv = require("zulip.conversation")
     if conv.current then conv.read_message_from(conv.current, a.id, a.chunk) end
 end
-function act.pause() if player.run and not player.paused() then player.toggle_pause() end end
+-- the core now believes nothing plays: the next poll that sees the reading play reports it as a start (else a chunk the core paused and played again between
+-- two polls looked unchanged, the core's `Play` was never answered and the reading went on unknown to it: voice core sim `fuzz_polling_shell`, 2026-12-18)
+function act.pause() was_playing = false if player.run and not player.paused() then player.toggle_pause() end end
 function act.sound(a)
     -- 🧑 2026-12-13 "it doesn't play. starting indicator sound some of the times": every sound is logged when the core asks for it and when it ends, so a missing one shows
     local what = a.waiting and "waiting" or a.earcon and ("earcon " .. a.earcon) or a.urgent and ("urgent " .. a.urgent.topic) or a.announce and ("announce " .. a.announce) or ("say " .. words(a.say))
@@ -320,10 +322,12 @@ local function watch()
     local content = run ~= nil
     -- a new reading that replaced the one playing between two polls (a switch back resumes the thread's reading at once) is a new start: the core took the switch
     -- as the end of the old one, and a reading it does not know of plays on over its prompts and through "pause" (command_flow: "nothing is read while paused")
-    if playing and was_playing and run ~= was_run then M.step(TAG.chunk_ended, "", 1) was_playing = false end
-    was_run = run
-    if playing and not was_playing then M.step(TAG.chunk_started) elseif (not playing and was_playing) or (not playing and content ~= had_content) then M.step(TAG.chunk_ended, "", content and 1 or 0) end   -- also when reading appears or goes while nothing plays (held): the core resumes it after a session
+    -- what the core is told now is what it knows after this poll, unless its answer pauses the reading (`act.pause` makes it unknown again)
+    local was, had = was_playing, had_content
     was_playing, had_content = playing, content
+    if playing and was and run ~= was_run then M.step(TAG.chunk_ended, "", 1) was = false end
+    was_run = run
+    if playing and not was then M.step(TAG.chunk_started) elseif (not playing and was) or (not playing and content ~= had) then M.step(TAG.chunk_ended, "", content and 1 or 0) end   -- also when reading appears or goes while nothing plays (held): the core resumes it after a session
     if run and player.held() then   -- 🧑 2026-12-04 "switching agents makes playback pause": the core releases a hold whose reason is gone for 2 s
         player.watch_holds(require("zulip.audio").current() ~= nil or M.sound_busy(), voice.session ~= nil or M.reply ~= nil)
     end
@@ -379,7 +383,7 @@ end
 local function owns_sounds() return owns("vs_owns_sounds") end
 --- 🧑 "Playback cuts off mid-message while reading an agent's reply.": the shell stopped the speech of message `id` (sent by `sender`) at chunk `idx` because it was deleted;
 --- the core decides whether to wait for a replacement, and answers `read_from` or `play`. False when the core library is older (the reading just stays stopped).
-function M.deleted(id, sender, idx) if not owns("vs_replaces") then return false end M.step(TAG.deleted, "", id, sender, idx) return true end
+function M.deleted(id, sender, idx) if not owns("vs_replaces") then return false end was_playing = false M.step(TAG.deleted, "", id, sender, idx) return true end
 --- A message arrived in the conversation shown (`here`); the core knows by its ids whether it replaces a deleted one.
 --- `own`: the human wrote it: the core counts it as nothing to read (2 in `a`; a core from before this ignores it, which is as good). 🧑 2026-12-12 "still reads your last reply every time after I reply".
 function M.arrived(id, sender, here, own) if not owns("vs_replaces") then return false end M.step(TAG.message, "", here and (own and 2 or 1) or 0, id, sender) return true end
