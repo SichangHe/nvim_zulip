@@ -107,11 +107,11 @@ assert(server:listen(32, function(err)
     end))
 end))
 api.account = { email = "test", key = "test", user_id = 1, site = "http://127.0.0.1:" .. server:getsockname().port }
-local function event(kind, message)
+local function event(kind, message, extra)
     event_id = event_id + 1
     local peer = table.remove(polls, 1)
     assert(peer, "no pending poll")
-    respond(peer, { result = "success", events = { { id = event_id, type = kind, message = message } } })
+    respond(peer, { result = "success", events = { vim.tbl_extend("force", { id = event_id, type = kind, message = message }, extra or {}) } })
     await("next long poll", function() return #polls > 0 end)
 end
 sidebar.toggle()
@@ -144,8 +144,11 @@ newest = 2
 event("message")
 await("message reaches conversation", function() return vim.b[buf].zulip_newest_id == 2 end)
 check("cursor preserved", vim.api.nvim_win_get_cursor(win), cursor)
+-- the refresh the message event above started must be over before the flags change: one that was requested while the messages were still
+-- unread would otherwise land after the flags event and put the unread count back
+await("sidebar refresh settled", function() return not sidebar.refreshing and not sidebar.pending end)
 read = true
-event("update_message_flags")
+event("update_message_flags", nil, { flag = "read", op = "add", messages = { 1, 2 } })
 await("read flags update sidebar", function() return sidebar.rows[1].n_unread == 0 end)
 hold_snapshot = true
 sidebar.refresh()
