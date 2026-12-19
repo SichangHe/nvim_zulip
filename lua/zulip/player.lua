@@ -437,8 +437,13 @@ local function finish(run)
     return on_idle and on_idle()
 end
 
---- The request in flight that makes chunk `idx` of `item`, if any.
+--- The request in flight that makes chunk `idx` of `item`, if any. A request older than the load budget is forgotten (its relay or engine may never answer:
+--- `with_relay` waits for the event queue without a deadline), so a timed-out load's retry asks anew instead of joining it forever.
 local function flight_of(item, idx)
+    local now = vim.uv.now()
+    for i = #item.flying, 1, -1 do
+        if now - item.flying[i].at > load_timeout_ms() then table.remove(item.flying, i) end
+    end
     return vim.iter(item.flying):find(function(f) return idx >= f.from and idx <= f.to end)
 end
 
@@ -465,7 +470,7 @@ end
 
 --- One speech request for chunks `from` .. `from + n - 1` of `item`; `callbacks` get `(err, bundle)` once its audio is here.
 local function request(item, from, n, callbacks, now)
-    local flight = { from = from, to = from + n - 1, callbacks = callbacks }
+    local flight = { from = from, to = from + n - 1, callbacks = callbacks, at = vim.uv.now() }
     table.insert(item.flying, flight)
     voice.tts(vim.list_slice(item.chunks, from + 1, from + n), from, function(err, rendered)
         for i, f in ipairs(item.flying) do
@@ -591,7 +596,7 @@ local function load(run, gen)
     end, true)
 end
 
---- While a chunk plays, what follows is made ready, as the web does: the core's `AHEAD` chunks after it are asked for, and the bundles the core picks
+--- While a chunk plays, what follows is made ready, as the web does: the chunks the core picks (`pace_ahead`) are asked for, and the bundles the core picks
 --- (`pace_warm`: the next `WARM_AHEAD` distinct ones that exist) are downloaded, so a hand-over waits for nothing.
 local function prepare_ahead(run)
     local lib = core.lib()
@@ -603,9 +608,6 @@ local function prepare_ahead(run)
             list[#list + 1] = { item, idx }
         end
     end
-    for k = 2, math.min(#list, 1 + lib.pace_const(0)) do
-        get_bundle(list[k][1], list[k][2], function() end)
-    end
     local ids, keys, bundles = {}, {}, {}
     for k, at in ipairs(list) do
         local _, bundle = source_of(at[1], at[2])
@@ -613,7 +615,13 @@ local function prepare_ahead(run)
         keys[k] = bundle and ids[bundle] or 0
     end
     local line = table.concat(keys, " ")
-    local n = lib.pace_warm(line, #line)
+    -- asked for: the core's `pace_ahead`, the first AHEAD chunks after the playing bundle (so a 12-chunk bundle's successor is made while it plays)
+    local n = lib.pace_ahead(line, #line)
+    for pos in (n > 0 and require("ffi").string(lib.pace_out(), n) or ""):gmatch("%d+") do
+        local at = list[tonumber(pos) + 1]
+        get_bundle(at[1], at[2], function() end)
+    end
+    n = lib.pace_warm(line, #line)
     for pos in (n > 0 and require("ffi").string(lib.pace_out(), n) or ""):gmatch("%d+") do
         local bundle = bundles[keys[tonumber(pos) + 1]]
         if bundle and not bundle.bytes then voice.fetch(bundle, function() end) end

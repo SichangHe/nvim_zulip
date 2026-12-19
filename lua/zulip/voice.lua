@@ -385,6 +385,18 @@ function M.fetch(bundle, on_done)
     if bundle.bytes then
         return on_done()
     end
+    -- one download per bundle: a load and the look-ahead asking for the same bundle share it
+    if bundle.fetching then
+        table.insert(bundle.fetching, on_done)
+        return
+    end
+    bundle.fetching = { on_done }
+    local outer = on_done
+    on_done = function(err)
+        local waiting = bundle.fetching or { outer }
+        bundle.fetching = nil
+        for _, f in ipairs(waiting) do f(err) end
+    end
     local function download(url)
         url = url:match("^/") and api.account.site .. url or url
         vim.system({ "curl", "-sSf", "--max-time", "60", url }, { text = false }, vim.schedule_wrap(function(result)
