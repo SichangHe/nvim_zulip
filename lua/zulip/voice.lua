@@ -1116,7 +1116,6 @@ function M.warm_say(texts)
 end
 
 M.warmed = {} -- message id -> bundle of its first chunks, made ahead by `warm_chunks`
-M.WARM_CHUNKS, M.WARM_KEEP = 2, 6
 
 --- Makes the first chunks of `message` ahead (local speech or the service, behind everything asked for), kept in memory for the player.
 function M.warm_chunks(message)
@@ -1124,12 +1123,12 @@ function M.warm_chunks(message)
     M.warmed[message.id] = false
     local chunks = M.message(message.content).chunks
     if #chunks == 0 then return end
-    M.tts(vim.list_slice(chunks, 1, M.WARM_CHUNKS), 0, function(err, bundle)
+    M.tts(vim.list_slice(chunks, 1, require("zulip.core").lib().pace_const(1)), 0, function(err, bundle)
         if err or not bundle or not bundle.bytes then M.warmed[message.id] = nil; return end
         M.warmed[message.id] = bundle
         M.warmed_order = M.warmed_order or {}
         table.insert(M.warmed_order, message.id)
-        while #M.warmed_order > M.WARM_KEEP do M.warmed[table.remove(M.warmed_order, 1)] = nil end
+        while #M.warmed_order > require("zulip.core").lib().pace_const(2) do M.warmed[table.remove(M.warmed_order, 1)] = nil end
         log("warm: first %d chunk(s) of message %s made ahead", #bundle.texts, tostring(message.id))
     end)
 end

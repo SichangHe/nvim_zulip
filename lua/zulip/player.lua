@@ -78,8 +78,10 @@ local function report_loading(on)
     pcall(function() require("zulip.handsfree").loading(on) end)
 end
 
---- Loading audio longer than this counts as a failed load, which the core retries after a backoff.
-M.LOAD_TIMEOUT_MS = 30000
+--- A load (speech made and downloaded) not done after the core's `LOAD_TIMEOUT_MS` (`pace_const(4)`, 30 s, the web's too) counts as failed, which the core retries after a backoff.
+--- Tests may set `M.LOAD_TIMEOUT_MS` to shorten it.
+M.LOAD_TIMEOUT_MS = nil
+local function load_timeout_ms() return M.LOAD_TIMEOUT_MS or core.lib().pace_const(4) end
 
 --- The status line text: dictation, offline, reading state and autoplay.
 function M.status_line()
@@ -167,7 +169,7 @@ local RELOAD_MOVE_MS = 200
 
 local function item_of(message)
     local parsed = voice.message(message.content)   -- the core's chunking, the same as the web app's
-    local item = { message = message, blocks = parsed.blocks, chunks = parsed.chunks, local_bundles = {}, waiting = {}, block_of = parsed.block_of }
+    local item = { message = message, blocks = parsed.blocks, chunks = parsed.chunks, local_bundles = {}, flying = {}, block_of = parsed.block_of }
     item.n = #item.chunks
     return item
 end
@@ -435,48 +437,45 @@ local function finish(run)
     return on_idle and on_idle()
 end
 
---- The bundle with chunk `idx` of `item`, rendering one when the service did not; `on_done(err, bundle)`.
---- `now`: it is played at once, so with local speech only that chunk is made first.
-local function get_bundle(item, idx, on_done, now)
-    local function has(bundle)
-        return idx >= bundle.firstIdx and idx < bundle.firstIdx + #bundle.texts
+--- The request in flight that makes chunk `idx` of `item`, if any.
+local function flight_of(item, idx)
+    return vim.iter(item.flying):find(function(f) return idx >= f.from and idx <= f.to end)
+end
+
+--- Where chunk `idx` of `item` gets its audio: the core's choice (`pace_source`, the web's too): 0 service, 1 local, 2 join the request in flight, 3 request it; and the bundle.
+local function source_of(item, idx)
+    local function fits(b)
+        return type(b) == "table" and idx >= b.firstIdx and idx < b.firstIdx + #b.texts and b.texts[idx - b.firstIdx + 1] == item.chunks[idx + 1]
     end
-    -- with local speech, the service's pre-rendered audio is skipped: downloading it is the latency local speech avoids
-    local bundle = (not require("zulip.local_tts").enabled() and voice.bundle_for(item.message.id, idx)) or vim.iter(item.local_bundles):find(has)
-    if not bundle then   -- made ahead by the core's Warm (the texts must still be the chunks)
+    local svc = voice.bundle_for(item.message.id, idx)
+    local loc = vim.iter(item.local_bundles):find(fits)
+    if not loc then   -- made ahead by the core's Warm (its texts must still be the chunks)
         local warmed = voice.warmed[item.message.id]
-        if warmed and idx >= warmed.firstIdx and idx < warmed.firstIdx + #warmed.texts then
+        if fits(warmed) then
             local same = true
             for i, text in ipairs(warmed.texts) do same = same and text == item.chunks[warmed.firstIdx + i] end
-            if same then table.insert(item.local_bundles, warmed); bundle = warmed end
+            if same then table.insert(item.local_bundles, warmed); loc = warmed end
         end
     end
-    if bundle then
-        return voice.fetch(bundle, function(err)
-            on_done(err, bundle)
-        end)
-    end
-    if item.waiting[idx] then
-        table.insert(item.waiting[idx], on_done)
-        return
-    end
-    item.waiting[idx] = { on_done }
-    -- how many chunks go into the request is the core's (`pace_batch`, DESIGN step 6): the service up to 12 chunks and 900 characters; local speech 3, and only
-    -- the chunk waited for when it plays at once (a bundle plays only once all of it is made)
-    local lens = {}
-    for i = idx + 1, #item.chunks do lens[#lens + 1] = #item.chunks[i] end
-    local mode = require("zulip.local_tts").enabled() and (now and 3 or 2) or 0
-    local line = table.concat(lens, " ")
-    local n = math.max(1, require("zulip.core").lib().pace_batch(line, #line, mode))
-    local texts = vim.list_slice(item.chunks, idx + 1, idx + n)
-    voice.tts(texts, idx, function(err, rendered)
-        local callbacks = item.waiting[idx]
-        item.waiting[idx] = nil
+    local bits = (fits(svc) and 1 or 0) + (svc and svc.bytes and 2 or 0) + (loc and 4 or 0) + (loc and loc.bytes and 8 or 0)
+        + (require("zulip.local_tts").enabled() and 16 or 0) + (flight_of(item, idx) and 32 or 0)
+    local src = core.lib().pace_source(bits)
+    return src, src == 0 and svc or src == 1 and loc or nil
+end
+
+--- One speech request for chunks `from` .. `from + n - 1` of `item`; `callbacks` get `(err, bundle)` once its audio is here.
+local function request(item, from, n, callbacks, now)
+    local flight = { from = from, to = from + n - 1, callbacks = callbacks }
+    table.insert(item.flying, flight)
+    voice.tts(vim.list_slice(item.chunks, from + 1, from + n), from, function(err, rendered)
+        for i, f in ipairs(item.flying) do
+            if f == flight then table.remove(item.flying, i) break end
+        end
         if rendered then
             table.insert(item.local_bundles, rendered)
         end
         local function done(fetch_err)
-            for _, callback in ipairs(callbacks) do
+            for _, callback in ipairs(flight.callbacks) do
                 callback(err or fetch_err, rendered)
             end
         end
@@ -485,6 +484,36 @@ local function get_bundle(item, idx, on_done, now)
         end
         voice.fetch(rendered, done)
     end, { trace = now })
+end
+
+--- The bundle with chunk `idx` of `item`, rendering one when nothing has it; `on_done(err, bundle)`.
+--- `now`: the human waits for it (a load), so the core may split the chunk off into a request of its own (`pace_first`).
+local function get_bundle(item, idx, on_done, now)
+    local src, bundle = source_of(item, idx)
+    if bundle then
+        return voice.fetch(bundle, function(err)
+            on_done(err, bundle)
+        end)
+    end
+    if src == 2 then   -- a request in flight makes it: no request of its own
+        table.insert(flight_of(item, idx).callbacks, on_done)
+        return
+    end
+    -- the chunks from here on that nothing makes; how many go into the request and whether the first goes alone is the core's (`pace_batch`, `pace_first`,
+    -- the web's rule): the service up to 12 chunks and 900 characters, local speech 3; a cold start asks for the waited-for chunk alone and the rest right behind
+    local lens = {}
+    for i = idx, #item.chunks - 1 do
+        if i > idx and source_of(item, i) ~= 3 then break end
+        lens[#lens + 1] = #item.chunks[i + 1]
+    end
+    local mode = require("zulip.local_tts").enabled() and 2 or 0
+    local line = table.concat(lens, " ")
+    local n = math.max(1, core.lib().pace_batch(line, #line, mode))
+    local first = math.max(1, core.lib().pace_first(n, now and 1 or 0))
+    request(item, idx, first, { on_done }, now)
+    if first < n then
+        request(item, idx + first, n - first, {}, false)
+    end
 end
 
 --- Event tags of the core's `play_step` (`src/ffi.rs`); the core's items are the chunks of all messages of the run in a row.
@@ -546,20 +575,49 @@ local function load(run, gen)
             log("player: speech for chunk %d made but not played: %s", run.idx, M.run ~= run and "the reading was replaced or stopped" or "a newer request (generation) replaced this load")
         end
     end
-    timeout:start(M.LOAD_TIMEOUT_MS, 0, vim.schedule_wrap(function()
-        report("no speech after " .. M.LOAD_TIMEOUT_MS / 1000 .. " s")
+    local timeout_ms = load_timeout_ms()
+    timeout:start(timeout_ms, 0, vim.schedule_wrap(function()
+        report("no speech after " .. timeout_ms / 1000 .. " s")
     end))
     -- a jump to a chunk nothing makes yet: the look-ahead (made for where the reading was) is stale and this chunk goes first. A chunk the
     -- look-ahead already made or is making keeps it, and the jobs after it (🧑 2026-12-17 "a lot of loading sound when it should instead play":
     -- every chunk load superseded the look-ahead of that very chunk, which was then made again behind the dropped one, 2-5 s per chunk).
     -- A new reading's stale look-ahead is superseded by `drop_run`.
-    local covered = item.waiting[run.idx] or vim.iter(item.local_bundles):any(function(b) return run.idx >= b.firstIdx and run.idx < b.firstIdx + #b.texts end)
-    if not covered then
+    if source_of(item, run.idx) == 3 then
         require("zulip.local_tts").supersede()
     end
     get_bundle(item, run.idx, function(err, bundle)
         report(err and "could not get speech for the message: " .. tostring(err), bundle)
     end, true)
+end
+
+--- While a chunk plays, what follows is made ready, as the web does: the core's `AHEAD` chunks after it are asked for, and the bundles the core picks
+--- (`pace_warm`: the next `WARM_AHEAD` distinct ones that exist) are downloaded, so a hand-over waits for nothing.
+local function prepare_ahead(run)
+    local lib = core.lib()
+    local list = {}   -- {item, idx} from the playing chunk on (a bounded look: the core warms only a few bundles ahead)
+    for i = run.i, #run.items do
+        local item = run.items[i]
+        for idx = (i == run.i and run.idx or 0), item.n - 1 do
+            if #list >= 64 then break end
+            list[#list + 1] = { item, idx }
+        end
+    end
+    for k = 2, math.min(#list, 1 + lib.pace_const(0)) do
+        get_bundle(list[k][1], list[k][2], function() end)
+    end
+    local ids, keys, bundles = {}, {}, {}
+    for k, at in ipairs(list) do
+        local _, bundle = source_of(at[1], at[2])
+        if bundle and not ids[bundle] then ids[bundle] = #bundles + 1; bundles[#bundles + 1] = bundle end
+        keys[k] = bundle and ids[bundle] or 0
+    end
+    local line = table.concat(keys, " ")
+    local n = lib.pace_warm(line, #line)
+    for pos in (n > 0 and require("ffi").string(lib.pace_out(), n) or ""):gmatch("%d+") do
+        local bundle = bundles[keys[tonumber(pos) + 1]]
+        if bundle and not bundle.bytes then voice.fetch(bundle, function() end) end
+    end
 end
 
 --- Play `run.bundle` from the current chunk on, then report it started under the core's generation `gen`.
@@ -646,12 +704,7 @@ local function start_process(run, gen)
     trace.mark("spawned", "player spawned", cmd[1])
     M.procs[proc_key] = run.proc
     run.play = { item = item, bundle = bundle, offset_ms = offset_ms, started_ms = started_ms + lead_ms, speed = speed }
-    local next_idx = bundle.firstIdx + #bundle.texts
-    if next_idx < item.n then
-        get_bundle(item, next_idx, function() end)
-    elseif run.items[run.i + 1] then
-        get_bundle(run.items[run.i + 1], 0, function() end)
-    end
+    prepare_ahead(run)
     feed(run, STARTED, gen, 0)
     -- the position is this process's from now on: a pause before the first tick must not save the previous chunk's (🧑 2026-12-11 log 16:39:04: "+14692 ms, 44 bytes", an empty replay)
     if M.run == run then nav.event(run.key, ("P %d"):format(seek_ms)) end

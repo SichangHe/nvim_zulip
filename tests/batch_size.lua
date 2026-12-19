@@ -1,5 +1,6 @@
 -- How many chunks go into one speech request (DESIGN migration step 6, item 2): the voice core's (`pace_batch`, `pace.rs`), the web's numbers: the service takes up to
 -- 12 chunks and 900 characters, local speech 3, and 1 for the chunk played at once. nvim had its own 6 for the service (no character cap) and 3/1 for local speech.
+-- 2026-12-19: the cold-start split is the core's too (`pace_first`, the web's rule): the chunk the human waits for goes alone, the rest of the batch right behind.
 -- `nvim --headless -u NONE -l tests/batch_size.lua`
 vim.env.XDG_STATE_HOME = vim.fn.tempname()
 vim.opt.rtp:prepend(vim.fn.getcwd())
@@ -23,7 +24,7 @@ local function first_request(content)
     player.read(buf, "k" .. vim.uv.hrtime(), { { id = math.random(1, 1e9), sender_id = 2, sender_full_name = "P2", timestamp = 0, content = content, flags = { "read" } } }, 0, function() end)
     vim.wait(500, function() return #asked > 0 end, 10)
     player.stop()
-    return asked[1]
+    return asked[1], asked[2]
 end
 local function paragraphs(n, words)
     local out = {}
@@ -32,13 +33,15 @@ local function paragraphs(n, words)
 end
 
 config.voice.local_tts = nil
-local r = first_request(paragraphs(20, 1))
-check("service, short chunks: 12 per request", r and r.n, 12)
-r = first_request(paragraphs(20, 60))
-check("service, long chunks: at most 900 characters (at least one chunk)", r ~= nil and r.n >= 1 and r.n < 6 and (r.n == 1 or r.chars <= 900 + 4 * r.n), true)
+local r, rest = first_request(paragraphs(20, 1))
+check("service, cold start: the waited-for chunk alone", r and { r.n, r.idx }, { 1, 0 })
+check("service, short chunks: the rest of 12 right behind", rest and { rest.n, rest.idx }, { 11, 1 })
+r, rest = first_request(paragraphs(20, 60))
+check("service, long chunks: at most 900 characters (at least one chunk)", rest ~= nil and rest.n >= 1 and rest.n < 6 and rest.chars <= 900, true)
 
 config.voice.local_tts = { vim.fn.getcwd() .. "/tests/fake/wtts" }
-r = first_request(paragraphs(20, 1))
+r, rest = first_request(paragraphs(20, 1))
 check("local speech: the chunk played at once alone", r and r.n, 1)
+check("local speech: the rest of its 3 right behind", rest and { rest.n, rest.idx }, { 2, 1 })
 
 os.exit(failures == 0 and 0 or 1)

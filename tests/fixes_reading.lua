@@ -86,9 +86,11 @@ do -- 🧑 "move to the end of each chunk as soon as that chunk has played": the
     check("local speech: the first bundle is one chunk", vim.wait(15000, function()
         return vim.iter(voice.log_lines()):any(function(l) return l:find("player: start sleep at chunk 0", 1, true) ~= nil end)
     end, 20), true)
-    local starts = vim.tbl_filter(function(l) return l:find("tts: %d chunk%(s%) from local speech") end, voice.log_lines())
-    check("local speech: one chunk first, then the next ones ahead", { starts[#starts - 1] and starts[#starts - 1]:match("tts: (%d) chunk"), starts[#starts]:match("tts: (%d) chunk") }, { "1", "2" })
-    player.stop()
+    -- the requests of this reading (from chunk 0); the rest goes right behind the first (the core's `pace_first`), before a prompt rendered later
+    local lines, from = voice.log_lines(), 1
+    for i, l in ipairs(lines) do if l:find("from chunk 0", 1, true) then from = i end end
+    local starts = vim.tbl_filter(function(l) return l:find("tts: %d chunk%(s%) from local speech") end, vim.list_slice(lines, from))
+    check("local speech: one chunk first, then the next ones ahead", { starts[1] and starts[1]:match("tts: (%d) chunk"), starts[2] and starts[2]:match("tts: (%d) chunk") }, { "1", "2" })
 end
 
 do -- 🧑 2026-12-01 "It got stuck after switching to an urgent thread that redirects back. It could not resume the playback, even after I said resume"

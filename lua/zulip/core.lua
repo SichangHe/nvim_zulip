@@ -135,6 +135,11 @@ function M.lib()
             uint32_t tap_new(void);
             uint32_t tap_step(uint32_t h, uint32_t tag, uint32_t status, uint32_t bits, double now);
             uint32_t pace_batch(const uint8_t *p, uint32_t len, uint32_t mode);
+            uint32_t pace_first(uint32_t total, uint32_t cold);
+            uint32_t pace_source(uint32_t bits);
+            uint32_t pace_warm(const uint8_t *p, uint32_t len);
+            const uint8_t *pace_out(void);
+            double pace_const(uint32_t which);
             const uint8_t *msg_out(void);
             uint32_t msg_chunks(const uint8_t *p, uint32_t len, uint32_t flags);
             uint32_t msg_speech(const uint8_t *p, uint32_t len);
