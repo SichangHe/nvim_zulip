@@ -73,6 +73,7 @@ function M.connect(zuliprc, on_done)
             return on_done(err)
         end
         account.user_id = me.user_id
+        account.role = me.role   -- 600: a guest (gets no agent keywords)
         M.account = account
         on_done()
     end)

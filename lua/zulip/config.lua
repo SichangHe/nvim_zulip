@@ -2,6 +2,10 @@
 return {
     --- File with the account's `email`, `key` and `site`, as downloaded from Zulip.
     zuliprc = "~/.zuliprc",
+    --- Interface language of `:ZulipKeywords`: "en" or "zh"; `nil` follows `$LANG`.
+    lang = nil,
+    --- The amh program that lists the agent-control keywords (`amh keywords --json`); missing on this machine, `:ZulipKeywords` says so.
+    amh_cmd = "amh",
     --- Self-update (lua/zulip/update.lua): fast-forward to origin/main when its CI passed; the new code runs after a restart. `:ZulipUpdate` checks now.
     update = { auto = true, check_minutes = 1 },
     --- Desktop notifications (osascript on macOS, notify-send elsewhere) for new messages from others in these channels.

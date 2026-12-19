@@ -76,6 +76,10 @@ Local speech is the default when `wstt` / `wtts` are on the PATH (and `via` is e
 
 If Neovim runs on a remote machine without audio, set `voice.via = { "ssh", "-p", "2222", "localhost" }` with `RemoteForward 2222 localhost:22` in the laptop's SSH config, so the audio commands run on the laptop.
 
+## Agent keywords
+
+`:ZulipKeywords` (`:ZulipKeywords zh` in Chinese; `lang = "zh"` makes it the default) lists the words that control a task's agent when they start your message in its conversation: interrupt, status, replace, terminate, and for the manager. The list and what each does come from `amh keywords --json` on this machine, so they are always current; without `amh` on the `PATH` (`amh_cmd`) it says so, and a guest account sees nothing. `<CR>` on one opens the compose buffer of the open conversation with the keyword on the first line (replace asks for an optional `TOOL MODEL EFFORT`: `replace this agent with codex gpt-5 high`, in Chinese `替换此智能体 用 ...`); write the rest on the next lines and send as usual.
+
 ## Troubleshooting
 
 When something goes wrong, point your coding agent at the voice-doctor guide, [`zulip-voice/skills/voice-doctor/SKILL.md`](https://github.com/SichangHe/agent_manager/blob/main/zulip-voice/skills/voice-doctor/SKILL.md): where the logs and audio land, how to replay a failure, and how to turn it into a test and a fix.
