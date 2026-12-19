@@ -57,5 +57,13 @@ vim.wait(1500, function() return #opened > 0 end, 20)
 vim.uv.now = real_now
 check("switch next goes to the thread the core named", opened, { "alpha" })
 hf.shutdown()
+-- every child (the fake speech engine) ends before Neovim does: a write still pending to its stdin is flushed during the exit, after Neovim gave SIGPIPE back
+-- its default action, and the run died of it (exit 141 after "ok warm_order"; tests/all.sh under load, 2026-12-18), as in tests/loading_sound.lua
+local me = vim.fn.getpid()
+vim.wait(5000, function()
+    local left = vim.api.nvim_get_proc_children(me)
+    for _, pid in ipairs(left) do pcall(vim.uv.kill, pid, 15) end
+    return #left == 0
+end, 20)
 print(failures == 0 and "ok warm_order" or ("FAILED " .. failures))
 os.exit(failures == 0 and 0 or 1)

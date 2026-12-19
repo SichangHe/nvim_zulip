@@ -19,7 +19,9 @@ local ends, tones = 0, {}
 local real_step = hf.step
 hf.step = function(tag, ...) if tag == 29 then ends = ends + 1 end return real_step(tag, ...) end
 voice.play_earcon = function(kind, then_do) tones[#tones + 1] = kind; if then_do then vim.schedule(then_do) end end
-voice.play_loading = function() end
+-- the waiting sound ends at the core's `stop_sound` (audio.cancel) and reports its end, like the real one: a stub that never ended held every later sound,
+-- so the end tone waited forever whenever the reading's audio loaded for over 150 ms (a loaded machine; 1 run in 6)
+voice.play_loading = function(done) require("zulip.audio").play({ max_ms = 100000 }, function(fin) return function() fin(); if done then done() end end end) end
 local function message(id) return { id = id, sender_id = 2, sender_full_name = "P2", timestamp = 0, content = "Hello there.", flags = { "read" } } end
 local function read(key)
     local buf = vim.api.nvim_create_buf(false, true)
