@@ -17,7 +17,7 @@ local M = {
 }
 
 local lib, h
-local TAG = { config = 0, topics = 1, voice_on = 2, dictating = 3, keyword = 4, onset = 5, partial = 6, final = 7, failed = 8, chunk_started = 9, chunk_ended = 10, message = 11, thread = 12, log_done = 19, cue = 20, announce = 22, loading = 27, conn = 28, queue_end = 29, tap = 13, timer = 14, sound_done = 15, urgent = 16, segment = 17, threads = 18, deleted = 26 }
+local TAG = { config = 0, topics = 1, voice_on = 2, dictating = 3, keyword = 4, onset = 5, partial = 6, final = 7, failed = 8, chunk_started = 9, chunk_ended = 10, message = 11, thread = 12, log_done = 19, cue = 20, announce = 22, loading = 27, conn = 28, queue_end = 29, tap = 13, timer = 14, sound_done = 15, urgent = 16, segment = 17, threads = 18, deleted = 26, here = 30 }
 local KW = { ATTENTION = 0, POTATO = 1, TORNADO = 2, TOMATO = 3 }
 local STATE = { session = 1, command = 2, suspended = 4, choice = 8, held = 16, sound = 32 }
 local EARCON = { ready = "ready", command = "command", done = "done", cancel = "cancel", empty = "empty", tick = "tick", pulse_input = "pulseInput", pulse_command = "pulseCommand", error = "error", nothing = "nothing",
@@ -115,7 +115,8 @@ local function open_reply(command)
         if vim.tbl_contains(vim.tbl_values(require("zulip.conversation").composes), vim.api.nvim_win_get_buf(w)) then had_compose = true end
     end
     local ctx = M.context_now()
-    local reply = { ctx = ctx, buf = ctx.compose(), base = "", from_win = from_win, had_compose = had_compose }
+    local cur = require("zulip.conversation").current
+    local reply = { ctx = ctx, buf = ctx.compose(), base = "", from_win = from_win, had_compose = had_compose, thread = cur and cur.name or nil }
     if vim.api.nvim_buf_is_valid(reply.buf) then
         reply.base = vim.trim(table.concat(vim.api.nvim_buf_get_lines(reply.buf, 0, -1, false), "\n"))
     end
@@ -205,7 +206,8 @@ function act.heard(a)
 end
 function act.draft(a) local reply = follow_shown(); if reply then show(reply, a.text) end end
 function act.send(a)
-    local reply = follow_shown()
+    -- 🧑 2026-12-19 "things get sent to the wrong thread": the core names the thread the end word was heard in; a reply dictated there goes there, not to a thread opened since
+    local reply = (M.reply and a.thread and a.thread ~= "" and M.reply.thread == a.thread) and M.reply or follow_shown()
     if not reply or not reply.buf then return end
     show(reply, a.text)
     if reply.buf and vim.api.nvim_buf_is_valid(reply.buf) then
@@ -277,6 +279,7 @@ function M.step(tag, text, a, b, c, d)
         local a_ = { id = tonumber(f[2]), text = f[2], ms = tonumber(f[2]) }
         if kind == "sound" then a_ = { id = tonumber(f[2]), earcon = f[3] == "earcon" and f[4] or nil, say = f[3] == "say" and prompt(f[4]) or nil, announce = f[3] == "announce" and f[4] or nil, urgent = f[3] == "urgent" and { topic = f[4], speak = f[5] == "1" } or nil, waiting = f[3] == "waiting" or nil }
         elseif kind == "navigate" then a_ = { nav = { dir = tonumber(f[2]), count = tonumber(f[3]), whole = f[4] == "1", unread = f[5] == "1", restart = f[6] == "1", end_ = f[7] == "1" } }
+        elseif kind == "send" then a_ = { text = f[2], thread = f[3] }
         elseif kind == "notify" then a_ = { prompt = prompt(f[2]) }
         elseif kind == "warm" then a_ = { names = { unpack(f, 2) } }
         elseif kind == "read_from" then a_ = { id = tonumber(f[2]), chunk = tonumber(f[3]) }
@@ -315,7 +318,8 @@ end
 local function sync_thread()
     local cur = require("zulip.conversation").current
     if cur and cur.key ~= last_key then
-        if last_key then push_threads(); M.step(TAG.thread, cur.name or "", (cur.n_unread or 0) > 0 and 1 or 0) end
+        if last_key then push_threads(); M.step(TAG.thread, cur.name or "", (cur.n_unread or 0) > 0 and 1 or 0)
+        else M.step(TAG.here, cur.name or "") end   -- the thread shown at start: a reply's end word binds the reply to it (core `Act::Send`)
         last_key = cur.key
     end
 end
