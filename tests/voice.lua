@@ -14,19 +14,19 @@ local function check(name, got, want)
     end
 end
 
-local blocks = voice.blocks("[task] Title\nFirst **bold** `code` see [a link](http://x.y).\n\n```\nskipped\n```\n- item_one here\n[switch: other]")
-check("blocks skip title, switch lines and code", vim.tbl_map(function(b) return { b.speech, b.first, b.last } end, blocks), { { "First bold code see a link.", 2, 2 }, { "item one here", 7, 7 } })
+-- Chunking is the core's (`core/src/chunk.rs`, tested in `core/tests/chunk.rs`); this is the plugin's reading of the core's answer.
+local mark = "\u{2029}"
+local function said(content) return vim.tbl_map(function(c) return (c:gsub(mark, "")) end, voice.message(content).chunks) end
+local m = voice.message("[task] Title\nFirst **bold** `code` see [a link](http://x.y).\n\n```\nskipped\n```\n- item_one here\n[switch: other]")
+check("blocks skip title and switch lines; code is a block that is not spoken", vim.tbl_map(function(b) return { b.kind, b.first, b.last } end, m.blocks), { { "p", 2, 2 }, { "code", 4, 6 }, { "li", 7, 7 } })
+check("chunks are the speech of the spoken blocks; block_of points into blocks", { said("[task] Title\nFirst **bold** `code` see [a link](http://x.y).\n\n```\nskipped\n```\n- item_one here"), m.block_of }, { { "First bold code see a link.", "item one here" }, { 1, 3 } })
 local with_footer = "Done the work.\n\npending item created:\n- Fix the thing\n- Another thing\n\nSee you."
-check("pending-item footers are not read", vim.tbl_map(function(b) return b.speech end, voice.blocks(with_footer)), { "Done the work.", "See you." })
-check("footer headings", { voice.is_footer_heading("pending items resolved:"), voice.is_footer_heading("Pending item deleted:"), voice.is_footer_heading("pending thing") }, { true, true, false })
-check("long paragraph splits", #voice.chunks(voice.blocks(("Word word word. "):rep(40))), 3)
+check("pending-item footers are not read", said(with_footer), { "Done the work.", "See you." })
+check("footer ranges", { voice.message(with_footer).footers, voice.footer_ranges({ "a", "pending items resolved:", "- x", "b", "Pending item deleted:", "pending thing" }) }, { { { first = 3, last = 5 } }, { { first = 2, last = 3 }, { first = 5, last = 5 } } })
+check("long paragraph splits", #voice.message(("Word word word. "):rep(40)).chunks, 3)
 do -- 🧑 "give me some room to think after each question": a paragraph or bullet's last chunk ends with U+2029, the wtts and service pause marker
-    local blocks = voice.blocks("Intro line.\n\n- first bullet?\n- " .. ("Word word word. "):rep(40))
-    local chunks, block_of = voice.chunks(blocks), {}
-    for b, bl in ipairs(blocks) do for _ = 1, #voice.chunks({ bl }) do table.insert(block_of, b) end end
-    local mark = "\u{2029}"
-    check("paragraph ends", voice.with_paragraph_ends(chunks, block_of, 0, #chunks), { chunks[1] .. mark, chunks[2] .. mark, chunks[3], chunks[4], chunks[5] .. mark })
-    check("paragraph ends of a later slice", voice.with_paragraph_ends(chunks, block_of, 3, 2), { chunks[4], chunks[5] .. mark })
+    local chunks = voice.message("Intro line.\n\n- first bullet?\n- " .. ("Word word word. "):rep(40)).chunks
+    check("paragraph ends", vim.tbl_map(function(c) return c:sub(-3) == mark end, chunks), { true, true, false, false, true })
 end
 if not vim.env.ZULIPRC then
     os.exit(failures == 0 and 0 or 1)

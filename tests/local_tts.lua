@@ -48,25 +48,23 @@ local fell = vim.iter(voice.log_lines()):any(function(l) return l:find("falling 
 check("fallback is logged", fell)
 -- "63.7 vs 68.4 FPS" was read "seven verses four": a sentence pattern dropped the text before each "." that no space follows
 local text = "Got 63.7 vs. 68.4 FPS on v2.0 at 0.12.1. Is it ok? Yes."
-check("decimals and versions stay in the chunk", vim.deep_equal(voice.chunks(voice.blocks(text)), { text }), vim.inspect(voice.chunks(voice.blocks(text))))
+check("decimals and versions stay in the chunk", vim.deep_equal(voice.message(text).chunks, { text .. "\u{2029}" }), vim.inspect(voice.message(text).chunks))
 local line = "It ran 63.7 vs. 68.4 FPS here. "
-check("long text splits at sentence ends only", vim.deep_equal(voice.chunks(voice.blocks(line:rep(10))), { line:rep(7):sub(1, -2), line:rep(3):sub(1, -2) }), vim.inspect(voice.chunks(voice.blocks(line:rep(10)))))
-check("block quote is read quote ... unquote", voice.blocks("> Be careful here.")[1].speech == "quote: Be careful here. unquote", vim.inspect(voice.blocks("> Be careful here.")))
--- the first chunk of a play is short with local speech: its first sentence(s) up to ~80 characters
+-- (local speech is on here: the first chunk of seven sentences is split short, after two, by the core)
+check("long text splits at sentence ends only", vim.deep_equal(voice.message(line:rep(10)).chunks, { line:rep(2):sub(1, -2), line:rep(5):sub(1, -2), line:rep(3):sub(1, -2) .. "\u{2029}" }), vim.inspect(voice.message(line:rep(10)).chunks))
+check("block quote is read quote ... unquote", voice.message("> Be careful here.").chunks[1] == "quote: Be careful here. unquote\u{2029}", vim.inspect(voice.message("> Be careful here.")))
+-- the first chunk of a play is short with local speech: its first sentence(s) up to ~80 characters (the core's `FIRST_SHORT`)
 local long = "First one is short. Second one is a bit longer than the first. Third sentence goes past eighty characters for sure. Fourth."
-local head, rest = voice.split_first(long)
-check("first chunk: sentences up to 80 chars", head == "First one is short. Second one is a bit longer than the first." and rest:sub(1, 5) == "Third", vim.inspect({ head, rest }))
-local only = "A single sentence that is quite long but has no boundary inside it at all, so it stays whole as one"
-check("no boundary, no split", voice.split_first(only) == nil)
-check("short chunk is not split", voice.split_first("Short one. Two.") == nil)
-local one_long = "This first sentence is much longer than eighty characters, so it is the only thing said first, alone. Then more."
-local h2 = voice.split_first(one_long)
-check("a long first sentence is alone", h2 == "This first sentence is much longer than eighty characters, so it is the only thing said first, alone.", tostring(h2))
 config.voice.local_tts = { vim.fn.getcwd() .. "/tests/fake/wtts" }
-local pc, bo = voice.play_chunks(voice.blocks(long))
-check("play_chunks splits the first chunk of local speech", #pc == 2 and #bo == 2 and bo[1] == bo[2], vim.inspect({ pc, bo }))
+local pc = voice.message(long)
+check("local speech splits the first chunk: sentences up to 80 chars", #pc.chunks == 2 and #pc.block_of == 2 and pc.block_of[1] == pc.block_of[2] and pc.chunks[1] == "First one is short. Second one is a bit longer than the first." and pc.chunks[2]:sub(1, 5) == "Third", vim.inspect(pc))
+local only = "A single sentence that is quite long but has no boundary inside it at all, so it stays whole as one"
+check("no boundary, no split", #voice.message(only).chunks == 1)
+check("short chunk is not split", #voice.message("Short one. Two.").chunks == 1)
+local one_long = "This first sentence is much longer than eighty characters, so it is the only thing said first, alone. Then more."
+check("a long first sentence is alone", voice.message(one_long).chunks[1] == "This first sentence is much longer than eighty characters, so it is the only thing said first, alone.", vim.inspect(voice.message(one_long).chunks))
 config.voice.local_tts = {}
-check("play_chunks leaves service chunks alone", #(voice.play_chunks(voice.blocks(long))) == 1)
+check("service chunks are left alone", #voice.message(long).chunks == 1)
 config.voice.local_tts = { vim.fn.getcwd() .. "/tests/fake/wtts" }
 local f = vim.fn.tempname()
 vim.fn.writefile({ "abc" }, f, "b")

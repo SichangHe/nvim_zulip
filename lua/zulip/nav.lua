@@ -50,7 +50,7 @@ local function chunks(message)
     local c = counts[message.id]
     if c and c.content == message.content then return c.n end
     local voice = require("zulip.voice")
-    local n = #(voice.play_chunks(voice.blocks(message.content or "")))
+    local n = #voice.message(message.content or "").chunks
     counts[message.id] = { content = message.content, n = n }
     return n
 end

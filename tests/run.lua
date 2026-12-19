@@ -30,9 +30,8 @@ end
 do -- 🧑 "the web app is able to highlight only the sentence being spoken": the sentence's columns inside its block, across Markdown and a line break
     local p, v = require("zulip.player"), require("zulip.voice")
     local c = "Body.\n\nFirst sentence here is long enough to be a chunk of its own, really it is. Second sentence has **bold** words and 6.0% of things\nin it, which is more text. Third one ends it all."
-    local blocks = v.blocks(c)
-    local it = { blocks = blocks, chunks = v.chunks(blocks), block_of = {} }
-    for b, bl in ipairs(blocks) do for _ = 1, #v.chunks({ bl }) do table.insert(it.block_of, b) end end
+    local it = v.message(c)
+    local blocks = it.blocks
     local lines = vim.list_slice(vim.split(c, "\n"), blocks[2].first, blocks[2].last)
     check("sentence ranges", { p.chunk_range(lines, it, 1, 1), p.chunk_range(lines, it, 1, 2), p.chunk_range(lines, it, 1, 3) }, { { 0, 0, 0, 74 }, { 0, 75, 1, 26 }, { 1, 27, 1, 49 } })
     check("sentence from elapsed share", { p.sentence_at(it.chunks[2], 0.1), p.sentence_at(it.chunks[2], 0.6), p.sentence_at(it.chunks[2], 0.95) }, { 1, 2, 3 })

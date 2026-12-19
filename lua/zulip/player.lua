@@ -166,9 +166,8 @@ end
 local RELOAD_MOVE_MS = 200
 
 local function item_of(message)
-    local blocks = voice.blocks(message.content)
-    local chunks, block_of = voice.play_chunks(blocks)
-    local item = { message = message, blocks = blocks, chunks = chunks, local_bundles = {}, waiting = {}, block_of = block_of }
+    local parsed = voice.message(message.content)   -- the core's chunking, the same as the web app's
+    local item = { message = message, blocks = parsed.blocks, chunks = parsed.chunks, local_bundles = {}, waiting = {}, block_of = parsed.block_of }
     item.n = #item.chunks
     return item
 end
@@ -448,7 +447,7 @@ local function get_bundle(item, idx, on_done, now)
         local warmed = voice.warmed[item.message.id]
         if warmed and idx >= warmed.firstIdx and idx < warmed.firstIdx + #warmed.texts then
             local same = true
-            for i, text in ipairs(warmed.texts) do same = same and text == voice.with_paragraph_ends(item.chunks, item.block_of, warmed.firstIdx + i - 1, 1)[1] end
+            for i, text in ipairs(warmed.texts) do same = same and text == item.chunks[warmed.firstIdx + i] end
             if same then table.insert(item.local_bundles, warmed); bundle = warmed end
         end
     end
@@ -469,7 +468,7 @@ local function get_bundle(item, idx, on_done, now)
     local mode = require("zulip.local_tts").enabled() and (now and 3 or 2) or 0
     local line = table.concat(lens, " ")
     local n = math.max(1, require("zulip.core").lib().pace_batch(line, #line, mode))
-    local texts = voice.with_paragraph_ends(item.chunks, item.block_of, idx, n)
+    local texts = vim.list_slice(item.chunks, idx + 1, idx + n)
     voice.tts(texts, idx, function(err, rendered)
         local callbacks = item.waiting[idx]
         item.waiting[idx] = nil

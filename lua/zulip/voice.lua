@@ -2,6 +2,7 @@
 --- Requests go to the private channel `config.voice.channel` as the account; results and the service's
 --- pre-rendered speech bundles arrive as bot messages through one event queue.
 --- Audio is recorded by a command that may run on another machine (`config.voice.via`).
+local ffi = require("ffi")
 local api = require("zulip.api")
 local config = require("zulip.config")
 local events = require("zulip.events")
@@ -27,8 +28,6 @@ local M = {
 }
 local n_requests = 0
 local waiters, ready = {}, nil
-local MAX_CHUNK_CHARS = 240
-local MAX_TTS_CHARS = 1800
 local PREPARED_TTL_MS = 6 * 3600 * 1000
 local URL_TTL_MS = 50000
 local FALLBACK_MS = 3000
@@ -53,278 +52,64 @@ function log(format, ...)
     end
 end
 
---- Seconds-per-unit words for "%/hour" style rates.
-local UNIT_WORDS = { hr = "hour", h = "hour", mo = "month", yr = "year", min = "minute", sec = "second", s = "second" }
-local UNITS = { "hour", "hr", "h", "day", "week", "month", "mo", "year", "yr", "minute", "min", "second", "sec", "s" }
-
---- Spoken form of numbers next to symbols; the same rules, in the same order, as `speakNumbers` in the service's `text.mjs`
---- (the speech engine drops or garbles "~2%/hour", "≈6.0%", "6.0–8.0%", "3%→8%"; the strings must match the pre-rendered audio's).
-local function speak_numbers(t)
-    -- Each rule runs only when its trigger text is present: the gsubs below are slow on long messages that have none (100 messages took ~0.7 s).
-    local function has(plain)
-        return t:find(plain, 1, true) ~= nil
-    end
-    local SIGN = "[%+%-]?"
-    for _, mark in ipairs({ "~", "≈", "∼" }) do   -- a Lua class `[≈∼]` would match single bytes of multibyte characters, so one pattern per mark
-        if has(mark) then
-            t = t:gsub(mark .. "%s?(" .. SIGN .. "%$?%d)", "about %1"):gsub(mark .. "%s?(−%$?%d)", "about %1")
-        end
-    end
-    if has("→") then t = t:gsub("%s?→%s?", " to ") end
-    if has("⇒") then t = t:gsub("%s?⇒%s?", " to ") end
-    if has("->") then t = t:gsub("%s?%->%s?", " to ") end
-    if has("<") then
-        t = t:gsub("^<%s?(%$?%d)", "less than %1"):gsub("([%s(])<%s?(%$?%d)", "%1less than %2")
-    end
-    if has(">") then
-        t = t:gsub("^>%s?(%$?%d)", "more than %1"):gsub("([%s(])>%s?(%$?%d)", "%1more than %2")
-    end
-    for _, dash in ipairs({ "–", "—" }) do
-        if has(dash) then
-            for _ = 1, 2 do   -- a match ends on the digit the next one starts with: chains ("1–2–3") need a second pass
-                t = t:gsub("(%d)%s?" .. dash .. "%s?(" .. SIGN .. "%$?%d)", "%1 to %2")
-            end
-        end
-    end
-    if has("-") and has("%") then
-        t = t:gsub("%f[%d](%d+%.?%d*)%s?%-%s?(%d+%.?%d*%s?%%)", "%1 to %2")
-    end
-    if has("%") then
-        for _ = 1, 2 do
-            t = t:gsub("(%d)%.0+(%s?%%)", "%1%2"):gsub("(%d)%.0+(%s+to%s+" .. SIGN .. "%d)", "%1%2")
-        end
-    end
-    if t:find("[kK]") then
-        t = t:gsub("%f[%d](%d%.?%d*)%s?[kK]([^%w%-])", "%1 thousand%2"):gsub("%f[%d](%d%.?%d*)%s?[kK]$", "%1 thousand")
-    end
-    if has("M") then
-        t = t:gsub("%f[%d](%d%.?%d*)M([^%w%-])", "%1 million%2"):gsub("%f[%d](%d%.?%d*)M$", "%1 million")
-    end
-    if has(":") then
-        t = t:gsub("(%f[%d]%d%d?%d?):(%d)(%f[^%d:])", "%1 to %2%3"):gsub("(%f[%d]%d%d?%d?):(%d)$", "%1 to %2")
-    end
-    if has("%") then
-        for _, unit in ipairs(UNITS) do
-            t = t:gsub("%%%s?/%s?(" .. unit .. ")(%f[^%w])", function(u, rest)
-                return " percent per " .. (UNIT_WORDS[u:lower()] or u:lower()) .. rest
-            end):gsub("%%%s?/%s?(" .. unit .. ")$", function(u)
-                return " percent per " .. (UNIT_WORDS[u:lower()] or u:lower())
-            end)
-        end
-    end
-    return t
-end
-
---- What a speech engine should say for Markdown `text` (same cleaning as the service's `text.mjs`).
-local function speech_text(text)
-    text = text:gsub("!?%[([^%]]*)%]%([^)]*%)", "%1"):gsub("https?://%S+", "link"):gsub("`([^`]*)`", "%1")
-    text = text:gsub("%*%*", ""):gsub("__", ""):gsub("~~", ""):gsub("%*", "")
-    for _ = 1, 2 do
-        text = text:gsub("(%w)_(%w)", "%1 %2")
-    end
-    text = speak_numbers(text:gsub("^>%s?(.*)$", "quote: %1 unquote"))
-    return vim.trim(text:gsub("%s+", " "))
-end
-
---- For tests: the speech string of Markdown `text`.
+--- What a speech engine should say for Markdown `text`: the core's (`msg_speech`; the web app and the relay use the same code).
 function M._speech_text(text)
-    return speech_text(text)
+    local lib = require("zulip.core").lib()
+    local n = lib.msg_speech(text, #text)   -- first: the answer's buffer moves with every call
+    return ffi.string(lib.msg_out(), n)
 end
 
---- The sentences of `text`, each with its trailing spaces. A `.`, `!` or `?` ends one only before whitespace,
---- so "63.7", "v2.0" and "0.12.1" stay whole (a `[^.!?]+` pattern drops everything up to such a `.`: "63.7 vs 68.4 FPS" was read "7 vs 4 FPS"), and "vs. " is no end.
-local function sentences(text)
-    local out, pos = {}, 1
-    while pos <= #text do
-        local _, stop = text:find("[.!?]+%s+", pos)
-        while stop and text:sub(pos, stop):find("%f[%w]vs%.%s+$") do
-            _, stop = text:find("[.!?]+%s+", stop + 1)
-        end
-        stop = stop or #text
-        out[#out + 1] = text:sub(pos, stop)
-        pos = stop + 1
-    end
-    return out
+--- The core's chunking of a message (`msg_chunks`, `core/src/chunk.rs`): one implementation for this plugin, the web app and the relay's pre-render.
+--- `content` is the message's Markdown (its `[task]` title line and `[switch: ...]` lines are not text); local speech splits the first chunk short.
+--- Returns `{ blocks, chunks, block_of, footers }`: `blocks`, each `{ kind = "p"|"li"|"h"|"code"|"table"|"att", text, first, last, quote }` with its 1-based line range in `content`;
+--- `chunks`, the strings to say in order (a chunk that ends a paragraph, bullet or heading ends with U+2029: the speech engine adds a pause there);
+--- `block_of`, the index in `blocks` of each chunk; `footers`, `{ first, last }` line ranges of the pending-item footers (never spoken).
+--- The result is cached by content (a render reads every shown message) and read-only for callers.
+local FLAG_CONTENT, FLAG_FIRST_SHORT, FLAG_FOOTERS = 1, 2, 4
+local messages_cache, messages_count = {}, 0
+local function ask(text, flags)
+    local lib = require("zulip.core").lib()
+    local n = lib.msg_chunks(text, #text, flags)   -- first: the answer's buffer moves with every call
+    return ffi.string(lib.msg_out(), n)
 end
-
---- Sentence groups of at most `MAX_CHUNK_CHARS` characters (one speech chunk each) in `text`.
-local groups_cache, groups_count = {}, 0
-local groups_of
-local function groups(text)
-    local cached = groups_cache[text]
+function M.message(content)
+    local flags = FLAG_CONTENT + (require("zulip.local_tts").enabled() and FLAG_FIRST_SHORT or 0)
+    local key = flags .. content
+    local cached = messages_cache[key]
     if cached then
         return cached
     end
-    if groups_count >= 2000 then
-        groups_cache, groups_count = {}, 0
+    if messages_count >= 1000 then
+        messages_cache, messages_count = {}, 0
     end
-    local out = groups_of(text)
-    groups_cache[text], groups_count = out, groups_count + 1
-    return out
+    local message = { blocks = {}, chunks = {}, block_of = {}, footers = {} }
+    for record in vim.gsplit(ask(content, flags), "\30", { plain = true }) do
+        local f = vim.split(record, "\31", { plain = true })
+        if f[1] == "B" then
+            message.blocks[#message.blocks + 1] = { kind = f[2], text = f[3], quote = tonumber(f[4]), first = tonumber(f[5]), last = tonumber(f[6]) }
+        elseif f[1] == "C" then
+            if tonumber(f[3]) >= 0 then
+                message.chunks[#message.chunks + 1] = f[8]
+                message.block_of[#message.block_of + 1] = tonumber(f[2]) + 1
+            end
+        elseif f[1] == "F" then
+            message.footers[#message.footers + 1] = { first = tonumber(f[2]), last = tonumber(f[3]) }
+        end
+    end
+    messages_cache[key], messages_count = message, messages_count + 1
+    return message
 end
 
-function groups_of(text)
-    local out, group = {}, ""
-    for _, sentence in ipairs(sentences(text .. " ")) do
-        if group ~= "" and #group + #sentence > MAX_CHUNK_CHARS then
-            out[#out + 1] = group
-            group = ""
-        end
-        group = group .. sentence
-    end
-    out[#out + 1] = group
-    return vim.tbl_map(function(chunk)
-        return vim.trim(chunk):sub(1, MAX_TTS_CHARS)
-    end, out)
-end
-
---- Whether `line` heads a pending-item footer such as `pending item created:`; it and the bullets after it are not spoken.
-function M.is_footer_heading(line)
-    return vim.trim(line):lower():match("^pending items?%s+%w.*:$") ~= nil
-end
-
---- The speakable blocks of a message's Markdown `content`, each `{ speech, first, last }` with
---- its 1-based line range in `content`. The `[task]` title line, `[switch: ...]` lines and code are skipped.
-local blocks_cache, blocks_count = {}, 0
-function M.blocks(content)
-    -- Cached by content: a render reads every shown message (100 long ones took ~0.9 s cold), and a reload sees the same texts again.
-    -- The cached tables are read-only for callers.
-    local cached = blocks_cache[content]
-    if cached then
-        return cached
-    end
-    if blocks_count >= 1000 then
-        blocks_cache, blocks_count = {}, 0
-    end
-    local blocks = M._blocks(content)
-    blocks_cache[content], blocks_count = blocks, blocks_count + 1
-    return blocks
-end
-
-function M._blocks(content)
-    local blocks, from, last, in_code, parts = {}, nil, 0, false, {}
-    local quoted, quote_id = false, 0 -- the current line is inside a block quote (numbered `quote_id`); its `>` markers are stripped before parsing
-    local function flush()
-        if from and table.concat(parts, " "):match("%w") then
-            blocks[#blocks + 1] = { speech = speech_text(table.concat(parts, " ")), first = from, last = last, quote = quoted and quote_id or nil }
-        end
-        from, parts = nil, {}
-    end
-    local footer = false
-    for n, line in ipairs(vim.split(content, "\n")) do
-        local rest, is_quoted = line:match("^%s*>(.*)$"), false
-        while rest do
-            line, is_quoted = rest:gsub("^ ", ""), true
-            rest = line:match("^%s*>(.*)$")
-        end
-        if is_quoted ~= quoted and not in_code then
-            flush()
-        end
-        if is_quoted and not quoted then
-            quote_id = quote_id + 1
-        end
-        quoted = is_quoted
-        if footer and vim.trim(line) ~= "" and not line:match("^%s*[-*]%s+") and not M.is_footer_heading(line) then
-            footer = false
-        end
-        if M.is_footer_heading(line) then
-            flush()
-            footer = true
-        elseif footer and line:match("^%s*[-*]%s+") then
-            flush()
-        elseif line:match("^%s*```") then
-            footer = false
-            flush()
-            in_code = not in_code
-        elseif in_code or line:match("^%[switch: .+%]$") or (n == 1 and line:match("^%[[^%]]+%]")) then
-            flush()
-        elseif vim.trim(line) == "" then
-            flush()
-        elseif line:match("^%s*[-*+]%s") or line:match("^%s*%d+[.)]%s") or line:match("^#+%s") then
-            flush()
-            from, last = n, n
-            parts = { (line:gsub("^%s*[-*+]%s+", ""):gsub("^%s*%d+[.)]%s+", ""):gsub("^#+%s+", "")) }
-            flush()
-        else
-            from, last = from or n, n
-            parts[#parts + 1] = vim.trim(line)
+--- The footer blocks (`pending item created:` and its bullets) in `lines`, as `{ first, last }` 1-based line ranges.
+function M.footer_ranges(lines)
+    local ranges = {}
+    for record in vim.gsplit(ask(table.concat(lines, "\n"), FLAG_FOOTERS), "\30", { plain = true }) do
+        local f = vim.split(record, "\31", { plain = true })
+        if f[1] == "F" then
+            ranges[#ranges + 1] = { first = tonumber(f[2]), last = tonumber(f[3]) }
         end
     end
-    flush()
-    -- a whole block quote is spoken "quote: " once at its start and " unquote" once at its end
-    for i, block in ipairs(blocks) do
-        local q = block.quote
-        if q and (not blocks[i - 1] or blocks[i - 1].quote ~= q) then
-            block.speech = "quote: " .. block.speech
-        end
-        if q and (not blocks[i + 1] or blocks[i + 1].quote ~= q) then
-            block.speech = block.speech .. " unquote"
-        end
-    end
-    return blocks
-end
-
---- U+2029, put at the end of a chunk that ends a paragraph or bullet: wtts and the voice service add a pause there.
-M.PARAGRAPH_END = "\226\128\169"
-
---- With local speech, the first chunk of a message is kept short so a play starts after one short render: `chunk` split into
---- its first sentence(s) (as many as fit in `FIRST_CHUNK_CHARS`, at least one) and the rest; nil when it is short already
---- or has no sentence boundary inside it.
-M.FIRST_CHUNK_CHARS = 80
-function M.split_first(chunk)
-    local list = sentences(chunk .. " ")
-    local head, n = "", 0
-    for _, sentence in ipairs(list) do
-        if n > 0 and #vim.trim(head .. sentence) > M.FIRST_CHUNK_CHARS then
-            break
-        end
-        head, n = head .. sentence, n + 1
-    end
-    if n == 0 or n >= #list then
-        return nil
-    end
-    return vim.trim(head), vim.trim(table.concat(list, "", n + 1))
-end
-
---- The chunks of `blocks` as played: `M.chunks`, with the first split short when speech is local.
---- Returns the chunks and the index of the block each belongs to.
-function M.play_chunks(blocks)
-    local chunks, block_of = M.chunks(blocks), {}
-    for b, block in ipairs(blocks) do
-        for _ = 1, #groups(block.speech) do
-            block_of[#block_of + 1] = b
-        end
-    end
-    if chunks[1] and require("zulip.local_tts").enabled() then
-        local head, rest = M.split_first(chunks[1])
-        if head then
-            chunks[1] = head
-            table.insert(chunks, 2, rest)
-            table.insert(block_of, 1, block_of[1])
-        end
-    end
-    return chunks, block_of
-end
-
---- The strings to say for `blocks`, in order.
-function M.chunks(blocks)
-    local chunks = {}
-    for _, block in ipairs(blocks) do
-        vim.list_extend(chunks, groups(block.speech))
-    end
-    return chunks
-end
-
---- The `n` chunks of `chunks` after the first `idx`, each ending a paragraph or bullet (the next chunk is in another block of `block_of`, or none follows)
---- ending with `PARAGRAPH_END`: the speech engine adds its `[pauses] paragraph_ms` silence there.
-function M.with_paragraph_ends(chunks, block_of, idx, n)
-    local texts = vim.list_slice(chunks, idx + 1, idx + n)
-    for i = 1, #texts do
-        if block_of[idx + i] ~= block_of[idx + i + 1] then
-            texts[i] = texts[i] .. M.PARAGRAPH_END
-        end
-    end
-    return texts
+    return ranges
 end
 
 --- A bundle in `bundles` with the chunk `idx` of message `message_id`, or `nil`.
@@ -1337,9 +1122,9 @@ M.WARM_CHUNKS, M.WARM_KEEP = 2, 6
 function M.warm_chunks(message)
     if M.warmed[message.id] ~= nil then return end
     M.warmed[message.id] = false
-    local chunks, block_of = M.play_chunks(M.blocks(message.content))
+    local chunks = M.message(message.content).chunks
     if #chunks == 0 then return end
-    M.tts(M.with_paragraph_ends(chunks, block_of, 0, M.WARM_CHUNKS), 0, function(err, bundle)
+    M.tts(vim.list_slice(chunks, 1, M.WARM_CHUNKS), 0, function(err, bundle)
         if err or not bundle or not bundle.bytes then M.warmed[message.id] = nil; return end
         M.warmed[message.id] = bundle
         M.warmed_order = M.warmed_order or {}

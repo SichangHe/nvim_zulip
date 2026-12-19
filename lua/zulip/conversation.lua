@@ -61,16 +61,12 @@ function M.dim_footers(buf, lines, offset)
         vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
     end
     offset = offset or 0
-    local footer = false
-    for row, line in ipairs(lines) do
-        row = row + offset
-        if voice.is_footer_heading(line) then
-            footer = true
-        elseif footer and vim.trim(line) ~= "" and not line:match("^%s*[-*]%s+") then
-            footer = false
-        end
-        if footer and vim.trim(line) ~= "" then
-            vim.api.nvim_buf_set_extmark(buf, ns, row - 1, 0, { end_row = row, hl_group = "Comment", hl_eol = true })
+    -- which lines are footers is the core's rule (`core/src/chunk.rs`), the same as what the web app folds and never speaks
+    for _, range in ipairs(voice.footer_ranges(lines)) do
+        for row = range.first, range.last do
+            if vim.trim(lines[row] or "") ~= "" then
+                vim.api.nvim_buf_set_extmark(buf, ns, row + offset - 1, 0, { end_row = row + offset, hl_group = "Comment", hl_eol = true })
+            end
         end
     end
 end

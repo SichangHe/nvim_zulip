@@ -5,7 +5,7 @@
 local M = {}
 
 --- Must equal `ABI` in `src/ffi.rs`; the release of this number has the functions declared below.
-local ABI = 6
+local ABI = 7
 local REPO = "SichangHe/agent_manager"
 
 --- The release asset for this machine; the library files live in `dir`.
@@ -135,6 +135,9 @@ function M.lib()
             uint32_t tap_new(void);
             uint32_t tap_step(uint32_t h, uint32_t tag, uint32_t status, uint32_t bits, double now);
             uint32_t pace_batch(const uint8_t *p, uint32_t len, uint32_t mode);
+            const uint8_t *msg_out(void);
+            uint32_t msg_chunks(const uint8_t *p, uint32_t len, uint32_t flags);
+            uint32_t msg_speech(const uint8_t *p, uint32_t len);
             double out_a(void);
             uint32_t out_b(void);
             uint32_t conn_new(void);
