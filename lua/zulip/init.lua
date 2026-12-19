@@ -7,6 +7,13 @@ local M = {}
 --- The options `setup` got, which a reload passes again.
 M.opts = nil
 
+--- On exit: save the layout and end every child process first (nvim's own teardown of a child it still writes to dies of SIGPIPE, exit 141).
+function M.leave()
+    pcall(require("zulip.sidebar").save_layout)
+    require("zulip.events").stop_all()
+    require("zulip.local_tts").stop()
+end
+
 function M.setup(opts)
     M.opts = opts or {}
     require("zulip.reload")   -- loaded now, so it matches the code running
@@ -19,11 +26,7 @@ function M.setup(opts)
     -- the group is cleared here so that setting up again (a reload) leaves one of each
     vim.api.nvim_create_autocmd("VimLeavePre", {
         group = vim.api.nvim_create_augroup("zulip", { clear = true }),
-        callback = function()
-            pcall(require("zulip.sidebar").save_layout)
-            require("zulip.events").stop_all()
-            require("zulip.local_tts").stop()
-        end,
+        callback = M.leave,
     })
     vim.api.nvim_create_autocmd("SessionLoadPost", {
         group = "zulip",
