@@ -6,7 +6,7 @@
 --- (not on a metered network), are the voice core's (`recent.rs`, `rc_*`), the same rules as the web app's.
 local config = require("zulip.config")
 local core = require("zulip.core")
-local M = { SEGMENT_S = 20, max_bytes = nil }   -- max_bytes: the core's budget (nil: its default, 4 MiB); tests make it tiny
+local M = { SEGMENT_S = 20, WRAP = 60, max_bytes = nil }   -- WRAP: ffmpeg reuses its segment names after this many, so even a recorder nobody rotates (its Neovim gone) keeps at most WRAP segments (~20 min, ~5 MB)   -- max_bytes: the core's budget (nil: its default, 4 MiB); tests make it tiny
 
 local h, job, run, segs = nil, nil, nil, {}   -- segs: { start, stop, name, bytes } oldest first, as the core keeps them
 local flushing = {}
@@ -100,13 +100,12 @@ function M.cmd(prefix, list)
     end
     return vim.list_extend(vim.list_extend({ "ffmpeg", "-nostdin", "-loglevel", "error" }, input), {
         "-ac", "1", "-c:a", "aac", "-b:a", "32k", "-f", "segment", "-segment_time", tostring(M.SEGMENT_S), "-segment_format", "mp4",
-        "-segment_list", list, "-segment_list_type", "csv", "-reset_timestamps", "1", prefix .. "-%05d.m4a" })
+        "-segment_wrap", tostring(M.WRAP), "-segment_list", list, "-segment_list_type", "csv", "-reset_timestamps", "1", prefix .. "-%05d.m4a" })
 end
 
-local reaped
 local function start()
     vim.fn.mkdir(M.dir(), "p")
-    if not reaped then reaped = true pcall(require("zulip.guard").reap_recent, M.dir()) end   -- recorders and segments of Neovims that died
+    pcall(require("zulip.guard").reap_recent, M.dir())   -- recorders and segments of Neovims that died: at every start, not once per Neovim (🧑 2026-12-19: 3.8 GB were left)
     local t0 = now_ms()
     local prefix = "run" .. t0
     local r = { t0 = t0, list = vim.fs.joinpath(M.dir(), prefix .. ".csv"), seen = 0 }
