@@ -23,6 +23,7 @@ local STATE = { session = 1, command = 2, suspended = 4, choice = 8, held = 16, 
 local EARCON = { ready = "ready", command = "command", done = "done", cancel = "cancel", empty = "empty", tick = "tick", pulse_input = "pulseInput", pulse_command = "pulseCommand", error = "error", nothing = "nothing",
     updated = "updated", interrupted = "interrupted", disconnected = "disconnected", limited = "limited", notice = "notice", reload = "reload", ["end"] = "end" }
 local timers, rows_by_name = {}, {}
+local after_session   -- the core's answer, at a session's start, to what follows it (`decide_after_session`)
 local seen_utt, dictating, last_key, was_playing, had_content, was_run = 0, false, nil, false, false, nil
 local poll
 
@@ -128,10 +129,25 @@ local function switch_row(row)
 end
 
 local act = {}
+local AUTOPLAY = 2   -- `dict_send_now`: 1 resume reading, 2 autoplay
+--- At a session's start: what the core says follows it, from whether a reading plays now (read by the next `act.play`; any other reading act drops it).
+local function decide_after_session()
+    local run = player.run
+    -- a hold (command mode, a switch) is not the human's stop: such a reading counts as playing and comes back ("randomly paused", 2026-12-04)
+    local playing = run ~= nil and not player.paused() and (player.held() or run.state == "playing" or run.state == "loading")
+    local ok, f = pcall(function() return lib.dict_send_now end)
+    after_session = ok and f(1, playing and 1 or 0) or nil
+end
 -- every ask for a reading (play, read from, navigate) is answered at the next poll, also when the player already plays: the core waits for that start
 -- (else its wait ran out while the reading went on, and the reading played on unknown to it: voice core sim `fuzz_polling_shell`, 2026-12-18)
 function act.play()
     was_playing = false
+    local after = after_session
+    after_session = nil
+    -- what follows a reply or command session is the core's (`app.rs` `after_dictation`, as the web's `dict_send_now`/`dict_finish`): the reading comes back only when
+    -- it was playing as the session opened, else autoplay. 🧑 2026-12-17 "still reads your last reply every time after I reply. Again.": the core's Play after a session
+    -- (asked because a run was loaded) continued a run the human had paused, or one held in a message already read, and the agent's last reply played again
+    if player.run and after == AUTOPLAY then player.stop() end
     if player.run then
         player.continue()
     else   -- nothing loaded (e.g. after a switch): continue this conversation's reading where it stopped
@@ -139,14 +155,12 @@ function act.play()
         local cur = conv.current
         local buf = cur and conv.bufs[cur.key]
         -- 🧑 "it doesn't play even after I said resume. I see there are something to play": the autoplay rule (the core's "A", as the web's `navAsk('A')` and an arrival):
-        -- a reading cut off in an unread message goes on there, else the unread messages of this thread.
-        -- 🧑 2026-12-17 "still reads your last reply every time after I reply. Again.": never the core's "C", which also resumes a cut in a message already read
-        -- (a reading stopped by hand at once in chunk 0): the Play after a reply read the agent's read last message again from its start
+        -- a reading cut off in an unread message goes on there, else the unread messages of this thread; never the core's "C", which also resumes a cut in a message already read
         if buf and not conv.read_unread(buf, cur) then voice.log("voice core: Play, but nothing to read in %s", cur.key) end
     end
 end
 function act.read_from(a)
-    was_playing = false
+    was_playing, after_session = false, nil
     local conv = require("zulip.conversation")
     if conv.current then conv.read_message_from(conv.current, a.id, a.chunk) end
 end
@@ -232,7 +246,7 @@ function act.switch_next(a)
     if row then switch_row(row) else voice.earcon("no_other"); vim.notify("zulip voice: no other conversation") end
 end
 function act.navigate(a)
-    was_playing = false
+    was_playing, after_session = false, nil
     local nav, ctx = a.nav, M.context_now()
     if not ctx then return end
     if player.run and player.paused() then player.toggle_pause() end
@@ -272,7 +286,7 @@ function M.step(tag, text, a, b, c, d)
     local n = lib.vs_step(h, tag, text, #text, a or 0, b or 0, c or 0, d or 0, core.now())
     local out = n > 0 and ffi.string(lib.vs_out(), n) or ""
     local after = state()
-    if bit.band(after, STATE.session) ~= 0 and bit.band(before, STATE.session) == 0 then open_reply(bit.band(after, STATE.command) ~= 0) end
+    if bit.band(after, STATE.session) ~= 0 and bit.band(before, STATE.session) == 0 then decide_after_session() open_reply(bit.band(after, STATE.command) ~= 0) end
     for _, rec in ipairs(n > 0 and vim.split(out, "\30", { plain = true }) or {}) do
         local f = vim.split(rec, "\31", { plain = true })
         local kind = f[1]
