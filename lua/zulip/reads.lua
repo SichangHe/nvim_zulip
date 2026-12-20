@@ -6,7 +6,7 @@ local core = require("zulip.core")
 local api = require("zulip.api")
 local M = {}
 
-local TAG = { known = 0, arrived = 1, deleted = 2, heard = 3, past = 4, hand = 5, sent = 6, remote = 7, unmarked = 8, own = 9, catch_up = 10, started = 11, tick = 12, flush = 13, answered = 14, forget = 15, restore = 16 }
+local TAG = { known = 0, arrived = 1, deleted = 2, heard = 3, past = 4, hand = 5, sent = 6, remote = 7, unmarked = 8, own = 9, catch_up = 10, started = 11, tick = 12, flush = 13, answered = 14, forget = 15, restore = 16, vanished = 17 }
 local handle, timer
 local known = {} -- message id -> read, as the core knows it
 --- Every id read here that the server has not confirmed (the core's `persist`).
@@ -99,6 +99,23 @@ function M.arrived_new(buf, message)
     local ids = step(TAG.arrived, message.id, buf, false, now_ms(), message.content)
     known[message.id] = vim.list_contains(ids, message.id)
     return known[message.id]
+end
+
+--- An agent message gone from the server's history whose deletion was never heard (call before it leaves `shown`): its replacement, here or later, may count read.
+function M.vanished(buf, shown, id)
+    sync(buf, shown)
+    known[id] = nil
+    return step(TAG.vanished, id)
+end
+
+--- What a reload of a thread's history means, the core's (`reads::reload`, the web's too): `prev` the ids shown before (nil: the first view: nothing is new),
+--- `got` the ids now, `from` the oldest id the fetch covers (nil: only newer messages were fetched). Returns the vanished ids and the arrived ids.
+function M.reload(prev, got, from)
+    local text = (prev and table.concat(prev, " ") or "-") .. "\n" .. table.concat(got, " ") .. "\n" .. (from and tostring(from) or "-")
+    local lib = core.lib()
+    local n = lib.rs_reload(text, #text)
+    local lines = vim.split(n > 0 and ffi.string(lib.rs_out(), n) or "\n", "\n", { plain = true })
+    return nums(lines[1]), nums(lines[2])
 end
 
 --- Send what waits now (the editor quits, a test).

@@ -142,6 +142,9 @@ function M.lib()
             uint32_t pace_ahead(const uint8_t *p, uint32_t len);
             const uint8_t *pace_out(void);
             double pace_const(uint32_t which);
+            uint32_t pace_boundary(double pos, double end_, double next_start);
+            double pace_warm_wait(uint32_t bits);
+            uint32_t rs_reload(const uint8_t *p, uint32_t len);
             const uint8_t *msg_out(void);
             uint32_t msg_chunks(const uint8_t *p, uint32_t len, uint32_t flags);
             uint32_t msg_speech(const uint8_t *p, uint32_t len);
@@ -227,7 +230,7 @@ function M.lib()
     M.loaded_path = path
     -- a library of the same ABI from before the audio actor (`au_new`) or voice control (`vs_new`) lacks it: fetch the current release in the background,
     -- kept as a new file, loaded by the next update check or start
-    if not pcall(function() return loaded.au_new and loaded.vs_new and loaded.hold_new and loaded.st_new and loaded.snd_new and loaded.rs_new and loaded.nav_new end) and not M.refreshing then
+    if not pcall(function() return loaded.au_new and loaded.vs_new and loaded.hold_new and loaded.st_new and loaded.snd_new and loaded.rs_new and loaded.nav_new and loaded.pace_boundary and loaded.pace_warm_wait and loaded.rs_reload end) and not M.refreshing then
         M.refreshing = true
         vim.schedule(function() M.download(function() end, true) end)
     end

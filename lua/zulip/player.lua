@@ -723,15 +723,13 @@ end
 local function tick(run)
     local p = run.play
     if p then
-        local position_ms, at = p.offset_ms + (vim.uv.now() - p.started_ms) * p.speed, 0
-        for j, start_ms in ipairs(p.bundle.offsetsMs) do
-            if start_ms <= position_ms then
-                at = j - 1
-            end
-        end
-        if p.bundle.firstIdx + at > run.idx then
-            -- the process plays the bundle's chunks one after another, so the next chunk's audio always follows
-            return feed(run, BOUNDARY, 1)
+        local position_ms = p.offset_ms + (vim.uv.now() - p.started_ms) * p.speed
+        -- when the chunk's end is crossed is the core's (`pace_boundary`, the web's too); the process plays the bundle's chunks one after another,
+        -- so the next chunk starts where this one ends, in the same audio (the bundle's last chunk ends with the process)
+        local end_ms = p.bundle.offsetsMs[run.idx - p.bundle.firstIdx + 2]
+        local crossed = end_ms and core.lib().pace_boundary(position_ms, end_ms, end_ms) or 0
+        if crossed ~= 0 then
+            return feed(run, BOUNDARY, crossed == 1 and 1 or 0)
         end
         -- the sentence inside the chunk, estimated from the elapsed share of the chunk's audio by characters
         local from_ms = p.bundle.offsetsMs[run.idx - p.bundle.firstIdx + 1] or 0
@@ -868,6 +866,14 @@ function M.read(buf, key, messages, idx, mark, started)
             halt(run)
         end
     end
+end
+
+--- Whether a speech request the reading waits for or asked ahead is in flight (chunks warmed ahead yield to it: the core's `pace_warm_wait`).
+function M.requests_in_flight()
+    for _, item in ipairs(M.run and M.run.items or {}) do
+        if #item.flying > 0 then return true end
+    end
+    return false
 end
 
 --- When `config.voice.autoplay` and the unread `messages` of `buf` hold one nobody has queued yet: they join the running queue of that buffer,

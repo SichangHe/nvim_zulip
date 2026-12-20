@@ -12,6 +12,7 @@ api.account = { user_id = 1, site = "https://x.y" }
 local served = {}
 local function msg(i, text) return { id = i, sender_id = 2, sender_full_name = "P", timestamp = 0, content = text or ("text " .. i), flags = { "read" } } end
 for i = 1, 40 do served[i] = msg(i) end
+served[25].content = "Distinctive words about vanished deletions here"   -- section 5: no other deleted message is like it
 api.request = function(method, path, params, cb)
     if method == "GET" and path == "/messages" then
         vim.schedule(function() cb(nil, { messages = vim.deepcopy(served) }) end)   -- the server still lists everything: a load must filter the deleted
@@ -90,6 +91,14 @@ ck("a move to another topic removes it from this one", conv.on_update({ message_
 conv.on_delete({ 12345 })
 conv.on_update({ message_id = 12345, content = "elsewhere" })
 ck("events for unknown messages do nothing", #conv.shown[buf].messages == 34, #conv.shown[buf].messages)
+-- 5. a deletion missed while the event queue was lost (the web's `replacedDuringDropIsNotReplayed`): a reload finds the read message gone (the core's `reads::reload`)
+-- and its repost counts read, so it is not read again
+served = vim.tbl_filter(function(m) return m.id ~= 25 end, served)
+local repost = msg(43, "Distinctive words about vanished deletions here") repost.flags = {}
+served[#served + 1] = repost
+conv.load(A) vim.wait(500, function() return vim.iter(conv.shown[buf].messages):find(function(m) return m.id == 43 end) ~= nil end, 5)
+ck("a message gone from the server leaves the buffer", not vim.iter(conv.shown[buf].messages):find(function(m) return m.id == 25 end))
+ck("its repost is shown read", vim.iter(conv.shown[buf].messages):find(function(m) return m.id == 43 end) and not conv.shown[buf].unread[43], vim.inspect(conv.shown[buf].unread))
 -- the event types are subscribed
 local src = table.concat(vim.fn.readfile("lua/zulip/events.lua"), "\n")
 ck("queue subscribes to delete_message and update_message", src:find("delete_message", 1, true) and src:find('"update_message"', 1, true))

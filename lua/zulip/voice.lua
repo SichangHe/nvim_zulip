@@ -1072,12 +1072,15 @@ end
 
 --- Say a short confirmation such as "back three", then call `then_do(ok)` (also when speech fails, at once, so a command never waits on it).
 --- `ok` is false when nothing was spoken (no speech, or none within 4 s): the caller can play a tone instead, so a sound never silently disappears.
+M.saying = 0 -- prompts being made or spoken (`say`)
 function M.say(text, then_do)
     then_do = then_do or function() end
     local done = false
+    M.saying = M.saying + 1
     local function finish(ok)
         if not done then
             done = true
+            M.saying = M.saying - 1
             then_do(ok == true)
         end
     end
@@ -1130,8 +1133,16 @@ end
 M.warmed = {} -- message id -> bundle of its first chunks, made ahead by `warm_chunks`
 
 --- Makes the first chunks of `message` ahead (local speech or the service, behind everything asked for), kept in memory for the player.
+local warm_waiting = {}
 function M.warm_chunks(message)
-    if M.warmed[message.id] ~= nil then return end
+    if M.warmed[message.id] ~= nil or warm_waiting[message.id] then return end
+    -- it yields to what the human waits for: the core's rule (`pace_warm_wait`, the web's too)
+    local bits = (require("zulip.player").requests_in_flight() and 1 or 0) + (M.saying > 0 and 2 or 0) + (require("zulip.handsfree").sound_busy() and 4 or 0) + ((M.offline and not require("zulip.local_tts").enabled()) and 8 or 0)
+    local wait = require("zulip.core").lib().pace_warm_wait(bits)
+    if wait > 0 then
+        warm_waiting[message.id] = true
+        return vim.defer_fn(function() warm_waiting[message.id] = nil; M.warm_chunks(message) end, wait)
+    end
     M.warmed[message.id] = false
     local chunks = M.message(message.content).chunks
     if #chunks == 0 then return end

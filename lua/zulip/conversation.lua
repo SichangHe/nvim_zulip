@@ -378,13 +378,18 @@ local function apply_untracked(conversation, buf, messages, entering, quiet)
         end
     end
     local unread, unread_set = {}, {}
-    local was_shown, reposted = {}, {}
-    for _, message in ipairs(before and before.messages or {}) do was_shown[message.id] = true end
+    -- which messages are new since the last view is the core's (`reads::reload`): none on a first view
+    local reposted, new = {}, {}
+    do
+        local function ids(list) return vim.tbl_map(function(m) return m.id end, list) end
+        local _, arrived = reads.reload(before and ids(before.messages) or nil, ids(messages), nil)
+        for _, id in ipairs(arrived) do new[id] = true end
+    end
     -- 🧑 "Don't show messages I sent as unread"
     for _, message in ipairs(messages) do
         if not vim.list_contains(message.flags, "read") and not (api.account and message.sender_id == api.account.user_id) then
             -- 🧑 2026-12-10 "the agent's message that previously played gets played again": a new message the core counts as the repost of a heard one is read already
-            if before and not was_shown[message.id] and reads.arrived_new(buf, message) then
+            if new[message.id] and reads.arrived_new(buf, message) then
                 reposted[#reposted + 1] = message.id
                 message.flags = vim.list_extend(vim.list_slice(message.flags or {}), { "read" })
             else
@@ -582,6 +587,17 @@ function M.load(conversation)
         if not valid(buf) then
             return
         end
+        -- 🧑 2026-12-19 "replay the previous message ... when the connection is unstable": a message deleted while the event queue was lost is gone from the history;
+        -- which shown ones are gone is the core's (`reads::reload`, the web's rule), and its replacement then counts read
+        local shown = M.shown[buf]
+        if shown and #reply.messages > 0 then
+            local function ids(list) return vim.tbl_map(function(m) return m.id end, list) end
+            local vanished = reads.reload(ids(without_deleted(shown.messages)), ids(reply.messages), reply.found_oldest and 0 or reply.messages[1].id)
+            if #vanished > 0 then
+                voice.log("conversation: %d message(s) of %s gone from the server (deletion missed)", #vanished, conversation.key)
+                M.on_delete(vanished, true)
+            end
+        end
         apply(conversation, buf, without_deleted(reply.messages), entering)
         if pending[buf] then
             pending[buf] = nil
@@ -592,7 +608,8 @@ end
 
 --- Take the messages `ids` out of every cached conversation and buffer (views are kept by message, as `apply` does), stopping a reading that is on one of them.
 --- Returns the keys of the conversations that held any.
-function M.on_delete(ids)
+--- `vanished`: found gone on a reload, the deletion event missed (the core matches the replacement whenever it came).
+function M.on_delete(ids, vanished)
     local touched = {}
     for _, id in ipairs(ids) do M.deleted[id] = true end
     for key, buf in pairs(M.bufs) do
@@ -614,7 +631,7 @@ function M.on_delete(ids)
                 end
                 local gone = {}
                 for _, m in ipairs(shown.messages) do if M.deleted[m.id] and m.sender_id ~= (api.account or {}).user_id then gone[#gone + 1] = m end end
-                for _, m in ipairs(gone) do reads.deleted(buf, shown, m.id) end   -- the core flags a replacement already here
+                for _, m in ipairs(gone) do (vanished and reads.vanished or reads.deleted)(buf, shown, m.id) end   -- the core flags a replacement already here
                 apply(conversation, buf, kept, nil, #vim.fn.win_findbuf(buf) == 0)
             end
         end
