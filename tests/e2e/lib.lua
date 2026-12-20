@@ -173,7 +173,7 @@ function M.finish(name)
     -- flushed by `os_exit` -> `loop_close` after Neovim gave SIGPIPE back its default action, and a run whose checks all passed exited 141 (SIGPIPE)
     -- ("mic_loss_and_recovery ok", exit 141). What runs is stopped first (a stopped engine is started again by a sound still asked for), then the children are ended.
     for _, stop in ipairs({ function() require("zulip.handsfree").shutdown() end, function() require("zulip.player").stop() end, function() require("zulip.voice").shutdown() end,
-        function() require("zulip.events").stop_all() end, function() require("zulip.local_tts").stop() end }) do pcall(stop) end
+        function() require("zulip.events").stop_all() end, function() require("zulip.local_tts").stop() end, function() require("zulip.recent").shutdown() end }) do pcall(stop) end
     server:kill(15)
     local me = vim.fn.getpid()
     local function ended()
