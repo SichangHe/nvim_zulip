@@ -291,7 +291,8 @@ function M.send_recent(on_done)
                 os.remove(tar)
                 if up_err then log("recent voice upload failed: %s", up_err) return on_done(up_err) end
                 local first = recent.segments()[1]
-                call("log", { label = "nvim_zulip recent voice", text = ("%d segments from %s"):format(n, first and os.date("!%Y-%m-%dT%H:%M:%SZ", math.floor(first.start / 1000)) or "?"), audio = reply.uri }, function(log_err)
+                -- `attachment`: Zulip lets the service fetch only an upload a message links (every upload got HTTP 403 without it)
+                call("log", { label = "nvim_zulip recent voice", text = ("%d segments from %s"):format(n, first and os.date("!%Y-%m-%dT%H:%M:%SZ", math.floor(first.start / 1000)) or "?"), audio = reply.uri, attachment = ("[voice](%s)"):format(reply.uri) }, function(log_err)
                     log("recent voice %s (%d segments)", log_err and ("NOT sent: " .. tostring(log_err)) or "sent", n)
                     if not log_err then vim.notify(("zulip voice: recent voice sent (%d segments)"):format(n)) end
                     on_done(log_err)
