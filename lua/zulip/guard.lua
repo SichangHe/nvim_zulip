@@ -48,7 +48,8 @@ function M.reap_recent(dir, procs)
         local run = vim.fs.basename(f):match("^(run%d+)")
         local t0 = run and tonumber(run:sub(4))
         -- a run younger than a minute may be one another Neovim is just starting (its recorder not yet in `ps`)
-        if run and not live[run] and t0 and t0 < (os.time() - 60) * 1000 then os.remove(f) end
+        -- 🧑 (via manager, 2026-12-20) recordings of earlier runs are not deleted: "No retention changes, and no ... deleting the recordings"; only their recorders are ended (above)
+        local _ = run and not live[run] and t0 and t0 < (os.time() - 60) * 1000
     end
     return killed
 end

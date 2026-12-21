@@ -88,7 +88,7 @@ local n = guard.reap_recent(dir, {
 vim.uv.kill = real_kill
 orphan:kill(9)
 ck("only the orphaned recorder here is stopped", n == 1 and vim.deep_equal(killed, { 111 }), killed)
-ck("the dead run's files are removed", vim.fn.filereadable(dir .. "/" .. names[1]) == 0 and vim.fn.filereadable(dir .. "/" .. names[2]) == 0)
+ck("the dead run's recordings are kept (no deleting recordings, 2026-12-20)", vim.fn.filereadable(dir .. "/" .. names[1]) == 1 and vim.fn.filereadable(dir .. "/" .. names[2]) == 1)
 ck("a live run's files stay", vim.fn.filereadable(dir .. "/" .. names[3]) == 1)
 ck("a fresh run's files stay", vim.fn.filereadable(dir .. "/" .. names[4]) == 1)
 
