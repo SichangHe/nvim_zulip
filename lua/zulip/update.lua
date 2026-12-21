@@ -37,13 +37,14 @@ end
 --- Refresh the voice core library: download it when the release asset changed (kept under its content's name), load it beside the running one and
 --- hand it to the reload (`reload.new_core`). `done(core_err, changed)`; `core_err` set means a restart is needed to use the new core.
 -- 🧑 2026-12-02 the core's code changes on almost every release while its ABI number stays: any change in the library's content is taken in place.
-function M.core_refresh(done)
+function M.core_refresh(done, no_download)
     local fresh, load_err = loadfile(M.root() .. "/lua/zulip/core.lua")
     if not fresh then
         return done(tostring(load_err), false)
     end
     local new = fresh()
-    new.download(function(err)
+    local download = no_download and function(cb) cb(nil) end or new.download
+    download(function(err)
         if err then
             return done(err, false)
         end

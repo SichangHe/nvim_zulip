@@ -20,9 +20,20 @@ local function files()
     return asset, vim.fs.joinpath(dir, ("abi%d-%s"):format(ABI, asset)), dir
 end
 
---- The newest downloaded library file: the one `.current` names, else the unversioned file of older installs.
+--- The library file to use: the one picked with `:ZulipVoiceCore` (`.pinned`), else the newest downloaded (`.current`), else the
+--- unversioned file of older installs.
+-- 🧑 2026-12-20 "we need some way for the user to. Switch back to an earlier version of the core ... it needs to be very easy too. Like perhaps, like a picker."
 local function current_path()
     local asset, legacy, dir = files()
+    local p = io.open(legacy .. ".pinned")
+    if p then
+        local name = vim.trim(p:read("*a"))
+        p:close()
+        local path = vim.fs.joinpath(dir, name)
+        if name ~= "" and vim.uv.fs_stat(path) then
+            return path
+        end
+    end
     local f = io.open(legacy .. ".current")
     if f then
         local name = vim.trim(f:read("*a"))
@@ -113,6 +124,30 @@ end
 
 --- The newest library file on disk (nil when none).
 M.current_path = current_path
+
+--- Every kept library file for this ABI, newest first: `{ path, mtime, pinned, newest }` (`newest`: the one `.current` names).
+function M.versions()
+    local asset, legacy, dir = files()
+    local read = function(f) local h = io.open(f); if not h then return nil end local s = vim.trim(h:read("*a")); h:close(); return s end
+    local cur, pin = read(legacy .. ".current"), read(legacy .. ".pinned")
+    local out = {}
+    for name, kind in vim.fs.dir(dir) do
+        if kind == "file" and name:match(("^abi%d%%-%%x+%%-"):format(ABI)) and name:sub(-#asset) == asset then
+            local path = vim.fs.joinpath(dir, name)
+            out[#out + 1] = { path = path, mtime = vim.uv.fs_stat(path).mtime.sec, pinned = name == pin, newest = name == cur }
+        end
+    end
+    table.sort(out, function(a, b) return a.mtime > b.mtime end)
+    return out
+end
+--- Use the library file `path` from now on, never a newer download (`nil`: follow the newest again).
+function M.pin(path)
+    local _, legacy = files()
+    if not path then return os.remove(legacy .. ".pinned") end
+    local f = assert(io.open(legacy .. ".pinned", "w"))
+    f:write(vim.fs.basename(path), "\n")
+    f:close()
+end
 
 --- Whether a newer library file than the loaded one is on disk.
 function M.changed()

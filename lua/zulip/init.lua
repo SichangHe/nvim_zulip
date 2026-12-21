@@ -61,6 +61,27 @@ function M.setup(opts)
     end, { nargs = "?", complete = function() return { "en", "zh" } end, desc = "Agent-control keywords (amh keywords --json)" })
     vim.api.nvim_create_user_command("ZulipVoiceCheck", voice.check, {})
     vim.api.nvim_create_user_command("ZulipVoiceLog", voice.send_log, {})
+    -- 🧑 2026-12-20 "some way for the user to. Switch back to an earlier version of the core ... very easy too. Like perhaps, like a picker."
+    vim.api.nvim_create_user_command("ZulipVoiceCore", function()
+        local core = require("zulip.core")
+        local items = { { label = "newest (follow updates)" } }
+        for _, v in ipairs(core.versions()) do
+            items[#items + 1] = { path = v.path, label = os.date("%Y-%m-%d %H:%M", v.mtime) .. "  " .. vim.fs.basename(v.path):match("^abi%d+%-(%x+)")
+                .. (v.newest and "  (newest)" or "") .. (v.pinned and "  (pinned)" or "") .. (v.path == core.loaded_path and "  (running)" or "") }
+        end
+        vim.ui.select(items, { prompt = "Voice core version", format_item = function(i) return i.label end }, function(choice)
+            if not choice then return end
+            core.pin(choice.path)
+            require("zulip.update").core_refresh(function(err, changed)
+                if err then return vim.notify("zulip voice: core not usable (" .. err .. ")", vim.log.levels.WARN) end
+                if not changed then return vim.notify("zulip voice: core " .. choice.label .. " (already running)") end
+                vim.notify("zulip voice: core " .. choice.label .. ", reloading now")
+                require("zulip.reload").at_once(function(rerr)
+                    if rerr then vim.notify("zulip voice: reload failed (" .. rerr .. "); restart Neovim to use it", vim.log.levels.WARN) end
+                end)
+            end, true)
+        end)
+    end, {})
     vim.api.nvim_create_user_command("ZulipVoiceLanguage", function(command)
         local l = command.args
         if l == "" then return vim.notify("zulip voice: language " .. config.voice.language) end
