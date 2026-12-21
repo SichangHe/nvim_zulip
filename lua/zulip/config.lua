@@ -49,8 +49,11 @@ return {
         stream = true,
         --- Act on the keywords `wstt record` spots on the microphone (`kws: WORD` lines) at once, before their transcript arrives.
         kws = true,
-        --- `--language` of the hands-free `record` session, fixed for the whole session such as `"en"`; `false` detects (the
-        --- reply may be Chinese). Dictation always detects.
+        --- 🧑 2026-12-20 "Neovim would have English as the default because. Terminal users usually know English."
+        --- What you speak: `"en"` (every transcript English: keywords, replies, dictation), `"zh"`, or `"auto"` (detected per piece,
+        --- so a reply may be Chinese). `:ZulipVoiceLanguage` changes it for this Neovim.
+        language = "en",
+        --- Overrides `language` for the hands-free `record` session only (such as `"en"`); `false` follows `language`.
         stream_language = false,
         --- Plays the audio on its standard input; must accept `-ss SECONDS` right after the program name.
         play_cmd = { "ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", "-i", "-" },

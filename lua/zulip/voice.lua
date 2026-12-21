@@ -301,6 +301,12 @@ function M.send_recent(on_done)
     end)
 end
 
+--- The language every transcript is forced to (`"en"`, `"zh"`), or nil to detect (`config.voice.language = "auto"`).
+function M.language()
+    local l = config.voice.language
+    return (l == "en" or l == "zh") and l or nil
+end
+
 --- Send the remembered debugging lines to the service's `client.log`, in parts of at most 9000 characters.
 function M.send_log()
     local parts, part = {}, {}
@@ -445,7 +451,7 @@ function M.stt(path, on_done, prompt)
         local program = table.concat(vim.tbl_map(vim.fn.shellescape, local_stt), " ")
         -- hands-free standby listens only for the English control words: wstt's language detection heard "attention" as Chinese
         -- ("我听懂。") or nothing, so force English there; an open reply keeps detection (it may be Chinese)
-        local lang = (prompt and not require("zulip.handsfree").reply) and " --language en" or ""
+        local lang = M.language() and (" --language " .. M.language()) or ((prompt and not require("zulip.handsfree").reply) and " --language en" or "")
         local script = ('d="$(mktemp -d)"; f="$d/piece.%s"; cat > "$f"; %s transcribe "$f" --no-clipboard%s; s=$?; rm -rf "$d"; exit $s'):format(ext, program, lang)
         local started = vim.uv.now()
         return M.spawn({ "sh", "-c", script }, { stdin = bytes, text = true }, function(result)
@@ -462,7 +468,7 @@ function M.stt(path, on_done, prompt)
                 return on_done(err)
             end
             local uri = upload.uri or upload.url
-            call("stt", { uri = uri, attachment = ("[audio](%s)"):format(uri), prompt = prompt }, function(call_err, result)
+            call("stt", { uri = uri, attachment = ("[audio](%s)"):format(uri), prompt = prompt, lang = M.language() }, function(call_err, result)
                 on_done(call_err, result and result.text)
             end)
         end)
@@ -1284,7 +1290,7 @@ function M.listen_stream(on_text, on_done, on_kws)
         for k, v in pairs(handlers) do adopted.recorder.handlers[k] = v end
         listener.recorder = adopted.recorder
     else
-        listener.recorder = stream.start(config.voice.stream_language or nil, handlers)
+        listener.recorder = stream.start(config.voice.stream_language or M.language(), handlers)
         listener.recorder.handlers = handlers
     end
     on_done()

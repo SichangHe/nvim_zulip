@@ -61,6 +61,13 @@ function M.setup(opts)
     end, { nargs = "?", complete = function() return { "en", "zh" } end, desc = "Agent-control keywords (amh keywords --json)" })
     vim.api.nvim_create_user_command("ZulipVoiceCheck", voice.check, {})
     vim.api.nvim_create_user_command("ZulipVoiceLog", voice.send_log, {})
+    vim.api.nvim_create_user_command("ZulipVoiceLanguage", function(command)
+        local l = command.args
+        if l == "" then return vim.notify("zulip voice: language " .. config.voice.language) end
+        if l ~= "en" and l ~= "zh" and l ~= "auto" then return vim.notify("zulip voice: language is en, zh or auto", vim.log.levels.WARN) end
+        config.voice.language = l
+        vim.notify("zulip voice: language " .. l .. " (hands-free uses it from its next start)")
+    end, { nargs = "?", complete = function() return { "en", "zh", "auto" } end })
     vim.api.nvim_create_user_command("ZulipVoiceRecent", function(command)
         require("zulip.recent").command(command.args)
     end, { nargs = "?", complete = function() return { "on", "off" } end })
