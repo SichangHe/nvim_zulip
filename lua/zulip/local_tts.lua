@@ -256,6 +256,17 @@ local function render(text, on_done, traced, front)
         end
     end
     table.insert(e.pending, at, job)
+    -- 🧑 2026-12-20 "playing the waiting or loading sound while nothing is really loading" (log 18:49:15: a jump waited 3.2 s behind speech for the old spot):
+    -- the engine cannot cancel the job it is rendering, so when the one it renders is stale and a job is waited for, a fresh engine (ready in ~0.2 s) takes the queue
+    if job.front and e.inflight and e.inflight.dead then
+        log("local tts: job %d is waited for behind a stale job: restarting the engine", job.n)
+        local old = e
+        engine, old.inflight = nil, nil
+        pcall(function() old.proc:kill(15) end)
+        e = start()
+        e.pending = old.pending
+        at = 1
+    end
     local depth = #e.pending - 1 + (e.inflight and 1 or 0)
     log("local tts: job %d (%d chars, engine %s, %d ahead%s)", job.n, #text, e.ready and "ready" or "loading", at - 1 + (e.inflight and 1 or 0), job.front and ", front" or "")
     if traced then

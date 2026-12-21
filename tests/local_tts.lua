@@ -70,6 +70,26 @@ local f = vim.fn.tempname()
 vim.fn.writefile({ "abc" }, f, "b")
 check("read_file reads and removes", require("zulip.local_tts").read_file(f) == "abc" and vim.uv.fs_stat(f) == nil)
 check("read_file of a missing file", require("zulip.local_tts").read_file(f) == nil)
+-- 🧑 2026-12-20 waiting sound with nothing loading: a jump waits behind look-ahead speech for the old spot; the stale job is dropped with its engine
+do
+    local lt = require("zulip.local_tts")
+    lt.stop(); lt.TIMEOUT_MS = 8000
+    local slow = vim.fn.tempname()   -- 3 s per line, then the fake's file
+    vim.fn.writefile({ "#!/bin/sh", 'mkdir -p "$2"; echo ready; n=0', 'while IFS= read -r line; do sleep 3; ffmpeg -loglevel quiet -y -f lavfi -i sine=duration=0.1 -ar 24000 -ac 1 -c:a pcm_s16le "$2/$n.wav"; echo "$2/$n.wav"; n=$((n+1)); done' }, slow)
+    vim.fn.setfperm(slow, "rwxr-xr-x")
+    config.voice.local_tts = { slow }
+    local stale
+    lt.tts({ "look ahead for the old spot" }, 0, function(err) stale = err end)
+    vim.wait(300)
+    lt.supersede()
+    local t0, got = vim.uv.now(), nil
+    config.voice.local_tts = { vim.fn.getcwd() .. "/tests/fake/wtts" }   -- the fresh engine
+    lt.tts({ "the new spot" }, 0, function(err, b) got = err or b end, { front = true })
+    vim.wait(5000, function() return got ~= nil end, 20)
+    check("a waited-for job does not wait behind a stale one", type(got) == "table" and vim.uv.now() - t0 < 2000, { got = got, ms = vim.uv.now() - t0 })
+    check("the stale job was told", stale == lt.SUPERSEDED, stale)
+    config.voice.local_tts = { vim.fn.getcwd() .. "/tests/fake/wtts" }
+end
 require("zulip.local_tts").stop()
 print(failures == 0 and "local_tts ok" or ("%d failures"):format(failures))
 os.exit(failures == 0 and 0 or 1)
