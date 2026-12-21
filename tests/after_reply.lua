@@ -37,6 +37,7 @@ player.continue = function() continued = continued + 1 paused = false if player.
 player.stop = function() stopped = stopped + 1 player.run = nil end
 player.watch_holds = function() end
 
+print("DIAG", require("zulip.core").lib().dict_send_now(1, 0), require("zulip.core").lib().dict_send_now(1, 1))
 hf.toggle(hf.ctx)
 vim.wait(8000, function() return hf.on and voice.listener ~= nil and voice.listener.partial ~= nil end, 20)
 local L = voice.listener
