@@ -470,7 +470,7 @@ end
 
 --- One speech request for chunks `from` .. `from + n - 1` of `item`; `callbacks` get `(err, bundle)` once its audio is here.
 local function request(item, from, n, callbacks, now)
-    local flight = { from = from, to = from + n - 1, callbacks = callbacks, at = vim.uv.now() }
+    local flight = { from = from, to = from + n - 1, callbacks = callbacks, at = vim.uv.now(), ahead = not now }
     table.insert(item.flying, flight)
     voice.tts(vim.list_slice(item.chunks, from + 1, from + n), from, function(err, rendered)
         for i, f in ipairs(item.flying) do
@@ -503,7 +503,24 @@ local function get_bundle(item, idx, on_done, now)
         end)
     end
     if src == 2 then   -- a request in flight makes it: no request of its own
-        table.insert(flight_of(item, idx).callbacks, on_done)
+        local flight = flight_of(item, idx)
+        -- 🧑 2026-12-19 "Sometimes the web app takes forever to. Play a play playback." (web reports 2026-12-22 19:01, 19:26): the chunk waited for sat in a look-ahead
+        -- request, which answers only when all its chunks are made. It is asked for alone as well (once), the relay renders it first, and the first answer plays.
+        -- Local speech has one engine and no priorities: its jobs of at most 3 chunks go on as they are.
+        if now and flight.ahead and flight.to > flight.from and not require("zulip.local_tts").enabled() then
+            local answered, failed = false, 0
+            local function once(err, got)
+                if err then failed = failed + 1 end
+                if answered or (err and failed < 2) then return end
+                answered = true
+                on_done(err, got)
+            end
+            table.insert(flight.callbacks, once)
+            voice.log("player: chunk %d is waited for inside a look-ahead request: asked for alone", idx)
+            request(item, idx, 1, { once }, true)
+            return
+        end
+        table.insert(flight.callbacks, on_done)
         return
     end
     -- the chunks from here on that nothing makes; how many go into the request and whether the first goes alone is the core's (`pace_batch`, `pace_first`,

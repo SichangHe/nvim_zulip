@@ -41,6 +41,24 @@ check("the chunk waited for is no look-ahead; the rest is", { r and r.ahead or f
 r, rest = first_request(paragraphs(20, 60))
 check("service, long chunks: at most 900 characters (at least one chunk)", rest ~= nil and rest.n >= 1 and rest.n < 6 and rest.chars <= 900, true)
 
+-- 🧑 2026-12-19 "takes forever to. Play a play playback": the reading reaches a chunk that the look-ahead request holds: it is asked for alone, not waited for with the rest
+do
+    asked = {}
+    local answers = {}
+    local tts, fetch = voice.tts, voice.fetch
+    voice.tts = function(texts, idx, cb, opts) tts(texts, idx, cb, opts); answers[#answers + 1] = { cb = cb, idx = idx, texts = texts } end
+    voice.fetch = function(b, cb) b.bytes = "x"; cb() end
+    local buf = vim.api.nvim_create_buf(false, true)
+    player.read(buf, "join", { { id = 77, sender_id = 2, sender_full_name = "P2", timestamp = 0, content = paragraphs(6, 1), flags = { "read" } } }, 0, function() end)
+    vim.wait(500, function() return #asked >= 2 end, 10)
+    config.voice.play_cmd = { "true" }   -- the first chunk is over at once
+    answers[1].cb(nil, { id = "b0", firstIdx = 0, texts = answers[1].texts, offsetsMs = { 0 }, durationMs = 50 })
+    vim.wait(4000, function() return #asked >= 3 end, 10)
+    check("a chunk waited for inside the look-ahead is asked for alone", asked[3] and { asked[3].n, asked[3].idx, asked[3].ahead }, { 1, 1, false })
+    player.stop()
+    voice.tts, voice.fetch, config.voice.play_cmd = tts, fetch, { "sleep", "30" }
+end
+
 config.voice.local_tts = { vim.fn.getcwd() .. "/tests/fake/wtts" }
 r, rest = first_request(paragraphs(20, 1))
 check("local speech: the chunk played at once alone", r and r.n, 1)
