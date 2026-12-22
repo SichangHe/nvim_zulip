@@ -352,7 +352,7 @@ function M.tts(texts, first_idx, on_done, opts)
         log("tts: %d chunk(s) from the voice service", #texts)
         local started = vim.uv.now()
         with_relay(on_done, function()
-            call("tts", { texts = texts }, function(err, result)
+            call("tts", { texts = texts, ahead = opts and opts.ahead or nil }, function(err, result)
                 if err then
                     log("tts: voice service failed: %s", tostring(err))
                     return on_done(err)
@@ -1132,7 +1132,7 @@ function M.warm_say(texts)
         if not M.say_cache[text] then
             M.tts({ text }, 0, function(err, bundle)
                 if not err and bundle and bundle.bytes then M.say_cache[text] = bundle end
-            end)
+            end, { ahead = true })
         end
     end
 end
@@ -1160,7 +1160,7 @@ function M.warm_chunks(message)
         table.insert(M.warmed_order, message.id)
         while #M.warmed_order > require("zulip.core").lib().pace_const(2) do M.warmed[table.remove(M.warmed_order, 1)] = nil end
         log("warm: first %d chunk(s) of message %s made ahead", #bundle.texts, tostring(message.id))
-    end)
+    end, { ahead = true })
 end
 
 --- Start the hands-free listener: `on_text(text)` gets each transcribed piece; `on_done(err)` once it is recording or failed.

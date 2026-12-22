@@ -17,7 +17,7 @@ vim.notify = function() end
 config.voice.play_cmd = { "sleep", "30" }
 check("voice keeps no batch size of its own", voice.SPEECH_BATCH, nil)
 local asked = {}
-voice.tts = function(texts, idx) asked[#asked + 1] = { n = #texts, idx = idx, chars = #table.concat(texts) } end   -- never answers: the first request stays the one asked
+voice.tts = function(texts, idx, _, opts) asked[#asked + 1] = { n = #texts, idx = idx, chars = #table.concat(texts), ahead = opts and opts.ahead } end   -- never answers: the first request stays the one asked
 local function first_request(content)
     asked = {}
     local buf = vim.api.nvim_create_buf(false, true)
@@ -36,6 +36,8 @@ config.voice.local_tts = nil
 local r, rest = first_request(paragraphs(20, 1))
 check("service, cold start: the waited-for chunk alone", r and { r.n, r.idx }, { 1, 0 })
 check("service, short chunks: the rest of 12 right behind", rest and { rest.n, rest.idx }, { 11, 1 })
+-- 🧑 2026-12-22 after "next message" the loading sound played ~16 s (relay queued=15538ms): the look-ahead raced the chunk waited for to the relay and was rendered first
+check("the chunk waited for is no look-ahead; the rest is", { r and r.ahead or false, rest and rest.ahead }, { false, true })
 r, rest = first_request(paragraphs(20, 60))
 check("service, long chunks: at most 900 characters (at least one chunk)", rest ~= nil and rest.n >= 1 and rest.n < 6 and rest.chars <= 900, true)
 

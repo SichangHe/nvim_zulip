@@ -488,7 +488,9 @@ local function request(item, from, n, callbacks, now)
             return done()
         end
         voice.fetch(rendered, done)
-    end, { trace = now })
+    -- 🧑 2026-12-22 after "next message" the loading sound played ~16 s (web, relay queued=15538ms): the look-ahead request reached the relay first and was rendered
+    -- whole before the chunk waited for. Look-ahead says so (`ahead`): the relay renders what a human waits for first.
+    end, { trace = now, ahead = not now })
 end
 
 --- The bundle with chunk `idx` of `item`, rendering one when nothing has it; `on_done(err, bundle)`.
