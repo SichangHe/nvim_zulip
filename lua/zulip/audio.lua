@@ -8,6 +8,13 @@ local cur
 
 --- Play a sound at once. `opts.max_ms`: give up waiting for its end after this long (a sound that never reports its end must not hold the core's line).
 function M.play(opts, start)
+    -- 🧑 2026-12-22 "random playing loading sound ... just idle. Probably it doesn't even log it": a sound started over a playing one left the old one
+    -- (e.g. the looping waiting sound) with no way to stop it: it played on, unlogged, for up to its max_ms. The old one now stops first.
+    if cur and not cur.over then
+        require("zulip.voice").log("audio: a new sound replaces one still playing: the old one stops")
+        local old = cur
+        old.finish(); if old.stop then pcall(old.stop) end
+    end
     local job = { over = false }
     cur = job
     job.finish = function()
