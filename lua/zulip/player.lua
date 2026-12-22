@@ -957,6 +957,13 @@ local TAP_STATUS = { loading = 1, playing = 2, paused = 3, error = 4 }
 --- The connection to Zulip is live again after an outage: what that does is the voice core's (`tap.rs` Reconnected, as on the web; DESIGN step 4's open nvim part):
 --- a reading whose audio failed is retried now (not after the backoff); a reading the human paused stays paused; one held otherwise resumes; with no reading,
 --- a reading cut off in the thread shown goes on.
+--- The connection to Zulip was lost: whether a reading was going on (not paused) then, the only reading a reconnect may continue.
+-- 🧑 2026-12-21 "even when. Auto play is disabled. It starts playing when the laptop is. Sleeping and then waking up" (log 15:28:08: "connection back (status 0): resume"
+-- with nothing playing before the sleep): a reconnect with nothing loaded resumed whatever reading had been cut off at any time.
+function M.connection_lost()
+    M.reading_at_drop = M.run ~= nil and not M.paused()
+end
+
 function M.reconnected()
     local lib = core.lib()
     tap_h = tap_h or lib.tap_new()
@@ -970,13 +977,14 @@ function M.reconnected()
     elseif act == 4 then
         if run then
             M.continue()
-        else
+        elseif M.reading_at_drop then
             local conv = require("zulip.conversation")
             local cur = conv.current
             local buf = cur and conv.bufs[cur.key]
             if buf and conv.resume_reading then conv.resume_reading(buf, cur) end
         end
     end
+    M.reading_at_drop = nil
 end
 
 --- Pause, or resume when paused.

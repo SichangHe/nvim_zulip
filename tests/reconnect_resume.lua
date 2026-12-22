@@ -54,6 +54,18 @@ do -- the human paused: the reconnect does not resume it
     player.stop()
 end
 
+do -- nothing was reading when the connection went (the laptop slept): the reconnect starts nothing, whatever reading was cut off earlier
+    local conv = require("zulip.conversation")
+    local real, asked = conv.resume_reading, false
+    conv.resume_reading = function() asked = true return true end
+    conv.current = { key = "c" }; conv.bufs = conv.bufs or {}; conv.bufs.c = vim.api.nvim_create_buf(false, true)
+    player.stop()
+    player.connection_lost()
+    player.reconnected()
+    check("asleep with nothing reading: nothing starts", asked, false)
+    conv.resume_reading = real
+end
+
 if failures > 0 then print("FAILED " .. failures); os.exit(1) end
 print("reconnect resume ok")
 os.exit(0)
