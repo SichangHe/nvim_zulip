@@ -156,7 +156,12 @@ function act.play()
         local buf = cur and conv.bufs[cur.key]
         -- 🧑 "it doesn't play even after I said resume. I see there are something to play": the autoplay rule (the core's "A", as the web's `navAsk('A')` and an arrival):
         -- a reading cut off in an unread message goes on there, else the unread messages of this thread; never the core's "C", which also resumes a cut in a message already read
-        if buf and not conv.read_unread(buf, cur) then voice.log("voice core: Play, but nothing to read in %s", cur.key) end
+        if buf and not conv.read_unread(buf, cur) then
+            voice.log("voice core: Play, but nothing to read in %s: the core is told so", cur.key)
+            -- 🧑 2026-12-22 "It's playing the loading sound. Again, and it's not doing anything. No message is being played, or is to be played." (nvim 22:13:25-22:13:50:
+            -- the core believed something was unread, asked every 3 s and played the waiting sound): the answer "nothing to read" is the end of the reading, with nothing more
+            M.step(TAG.chunk_ended, "", 0)
+        end
     end
 end
 function act.read_from(a)
