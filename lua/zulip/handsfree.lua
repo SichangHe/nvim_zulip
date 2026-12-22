@@ -364,6 +364,9 @@ function M.push_config()
     M.step(TAG.config, table.concat(lines, "\n"))
 end
 
+--- The first utterance id a new stream may use: past every id the core has seen, so a restarted `wstt record` (ids from 1 again) is never taken for old speech.
+function M.next_utt() return seen_utt + 1 end
+
 --- What the listener calls with the words said since the last quiet (`quiet`: the speech stopped).
 function M.on_text(text, id, quiet)
     if not M.on or text == "" or not id then return end

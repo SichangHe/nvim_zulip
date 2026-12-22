@@ -104,12 +104,18 @@ check("the new modules heard the running wstt", heard("Hello after the reload"),
 -- a stream that gives no output is restarted once
 nv.STREAM_DEAD_MS = 600
 local first_listener = nv.listener
+-- 🧑 2026-12-21 "cutting me off again": the restarted stream's ids go on after the last one the core saw (stubbed: 42), never from 1 again
+local hf = require("zulip.handsfree")
+local real_next = hf.next_utt
+hf.next_utt = function() return 42 end
 first_listener.last_output_ms = vim.uv.now() - 5000
 vim.fn.writefile({ "Hello after the restart" }, vim.env.WSTT_FAKE_SCRIPT)
 vim.wait(5000, function() return nv.listener and nv.listener ~= first_listener end, 50)
 check("silent stream restarted", nv.listener ~= nil and nv.listener ~= first_listener, true)
 vim.wait(5000, function() return heard("Hello after the restart") end, 20)
 check("the restarted stream delivers partials", heard("Hello after the restart"), true)
+check("the restarted stream numbers on from the last id seen", require("zulip.stream").id(nv.listener.tracker) >= 42, true)
+hf.next_utt = real_next
 vim.fn.writefile({}, vim.env.WSTT_FAKE_SCRIPT)
 -- still deaf after the restart: `wstt quit` runs once, then the stream starts again
 nv.STREAM_DEAD_MS = 600

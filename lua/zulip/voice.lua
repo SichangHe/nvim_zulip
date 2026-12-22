@@ -1200,7 +1200,10 @@ function M.listen_stream(on_text, on_done, on_kws)
     local function feed(tag, text, a)
         for _, u in ipairs(stream.step(tr, tag, text, a, vim.uv.now())) do on_text(u.text, u.id, u.quiet) end
     end
-    require("zulip.handsfree").done_id = nil   -- ids start again at 1
+    require("zulip.handsfree").done_id = nil
+    -- 🧑 2026-12-21 "cutting me off again" (log 16:19:52): a restarted stream numbered its utterances from 1 again while the core had seen up to 30, so the core took
+    -- every new utterance for one already finished and dropped it (the reply opened by the start word stayed empty and timed out): ids go on after the last one seen
+    if not adopted then stream.step(tr, "seed", "", require("zulip.handsfree").next_utt(), vim.uv.now()) end
     local listener = { tracker = tr, started_ms = vim.uv.now(), timer = vim.uv.new_timer() }
     -- 🧑 2026-12-04 "voice control is dead, not one partial for 64 s": a stream that gives no output at all (not even its silence statistics) for STREAM_DEAD_MS
     -- is logged and restarted once.
