@@ -285,8 +285,20 @@ function act.cancel_timer(a) if timers[a.timer] then timers[a.timer]:stop() end 
 function act.log(a) voice.log("voice core: %s", a.text) end
 
 --- One event to the core; carries out the actions it returns and follows the session's open/close.
+local step_now
+--- 🧑 2026-12-22 "random. Playing loading sound ... It's just idle": an event raised while a step's actions are carried out (the player reports at once, a sound ends at once)
+--- waits for the rest of them. Run at once, its `stop_sound` came before the outer step's waiting sound started, and that sound then played on, stopped by nothing.
+local stepping, raised = 0, {}
 function M.step(tag, text, a, b, c, d)
     if not lib then return end
+    if stepping > 0 then raised[#raised + 1] = { tag, text, a, b, c, d }; return end
+    stepping = stepping + 1
+    local ok, err = pcall(step_now, tag, text, a, b, c, d)
+    stepping = stepping - 1
+    if not ok then raised = {}; error(err, 0) end
+    while stepping == 0 and #raised > 0 do local r = table.remove(raised, 1); M.step(r[1], r[2], r[3], r[4], r[5], r[6]) end
+end
+function step_now(tag, text, a, b, c, d)
     text = text or ""
     local before = state()
     local n = lib.vs_step(h, tag, text, #text, a or 0, b or 0, c or 0, d or 0, core.now())
