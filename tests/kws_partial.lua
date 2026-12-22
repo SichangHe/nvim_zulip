@@ -66,6 +66,20 @@ L.tick(); clock = clock + 6000; L.tick(); settle(300)
 said("Attention. Fix the build now.")
 back_to_standby()
 
+-- the first partial already holds the word twice, or the word and its command: the mode at once, and the command runs
+for _, first in ipairs({ "Potato. Potato.", "Potato. Next message." }) do
+    navs = {}
+    t0 = vim.uv.hrtime()
+    say(first)
+    check("mode at the first partial: " .. first, hf.label(), "voice control: COMMAND mode")
+    check("within " .. LIMIT_MS .. " ms: " .. first, ms_since(t0) < LIMIT_MS, true)
+    L.tick(); clock = clock + 6000; L.tick(); settle(300)
+    said(first)
+    if first:find("Next") then vim.wait(6000, function() clock = clock + 20; L.tick(); return #navs > 0 end, 20) end   -- the core says "next message" first
+    check("the command after the word runs: " .. first, #navs, first:find("Next") and 1 or 0)
+    if hf.label() ~= STANDBY then back_to_standby() end
+end
+
 -- a spotter hit: the mode at once
 t0 = vim.uv.hrtime()
 clock = clock + 2000
@@ -73,6 +87,15 @@ hf.kws("POTATO", L.tracker, 30)
 check("spotter hit: COMMAND mode at once", hf.label(), "voice control: COMMAND mode")
 check("within " .. LIMIT_MS .. " ms (spotter)", ms_since(t0) < LIMIT_MS, true)
 back_to_standby()
+
+-- the spotter caught the word and the session was cancelled before the transcript came: that transcript does not open it again
+L.tick(); clock = clock + 6000; L.tick(); settle(300)
+hf.kws("POTATO", L.tracker, 60)
+back_to_standby()
+say("Potato. Tornado.")
+settle(100)
+check("a word already acted on does not act again", hf.label(), STANDBY)
+said("Potato. Tornado.")
 
 -- a partial that only contains the word among others is not acted on early (the final decides, as before)
 L.tick(); clock = clock + 6000; L.tick(); settle(300)
