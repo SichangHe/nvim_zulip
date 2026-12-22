@@ -28,6 +28,7 @@ local seen_utt, dictating, last_key, was_playing, had_content, was_run = 0, fals
 local poll
 
 local function state() return lib and lib.vs_state(h) or 0 end
+local kws_utt   -- the utterance whose transcript already acted as a keyword (`on_text`)
 
 --- The wording of a core prompt (the web app's English; spoken or shown).
 local function words(p)
@@ -380,6 +381,19 @@ function M.on_text(text, id, quiet)
     if id > seen_utt then seen_utt = id; M.step(TAG.onset, "", id) end
     push_threads()
     M.step(quiet and TAG.final or TAG.partial, text, id, 1000, 0, 0)
+    -- 🧑 2026-12-22 "the NeoVim plugin recognizes the command start word and doesn't enter the command mode for another second": when the on-device spotter
+    -- misses the word (7 of 20 commands in the nvim log of 2026-12-21 evening, e.g. 22:13:12 "Potato." shown, command mode only at 22:13:20), the core in standby
+    -- acts on the utterance's final only, which the stream gives after a repeated partial (seconds later). A partial that is the start or command word alone
+    -- is that word heard: it acts now, as a spotter hit (the core's two-step check then confirms it by this very transcript).
+    if not quiet and bit.band(state(), STATE.session + STATE.choice) == 0 then
+        local said = text:lower():gsub("[%p%s]", "")
+        local word = said == (config.voice.command_word or "potato"):lower() and "POTATO" or said == (config.voice.start_word or "attention"):lower() and "ATTENTION" or nil
+        if word and kws_utt ~= id then
+            kws_utt = id
+            voice.log("voice control: the transcript has the %s word alone (the spotter missed it): it acts now", word == "POTATO" and "command" or "start")
+            M.kws(word, nil, 0)
+        end
+    end
 end
 
 --- The sidebar row that opening `conversation` really opens: an urgent-channel thread opens the agents' thread of its topic (the core's `redirect_of`, DESIGN step 5); nil: itself.
