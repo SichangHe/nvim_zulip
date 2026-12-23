@@ -4,6 +4,16 @@ local api = require("zulip.api")
 local config = require("zulip.config")
 local M = {}
 local sessions = {}
+-- Every event ends a poll, so a busy minute spent the 60 calls a minute on polls and a thread opened then stayed empty for up to a minute (playtest 2026-12-23). After `free` polls
+-- that brought events within a minute, the next one starts `gap_ms` after the last: what happened in between comes with it.
+local PACE = { main = { free = 12, gap_ms = 3000 }, voice = { free = 15, gap_ms = 2000 }, notify = { free = 5, gap_ms = 10000 } }
+
+--- How long the next poll of `session` waits, at `now`.
+local function pace(session, name, now)
+    local p, busy = PACE[name] or PACE.main, session.busy
+    while busy[1] and now - busy[1] > 60000 do table.remove(busy, 1) end
+    return #busy < p.free and 0 or math.max(0, busy[#busy] + p.gap_ms - now)
+end
 
 local function release(queue_id)
     if queue_id then
@@ -57,7 +67,7 @@ function M.start(on_change, opts)
         end
         return vim.notify(lib, vim.log.levels.ERROR)
     end
-    local session = { conn = lib.conn_new(), timer = vim.uv.new_timer(), tick = vim.uv.new_timer() }
+    local session = { conn = lib.conn_new(), busy = {}, timer = vim.uv.new_timer(), tick = vim.uv.new_timer() }
     sessions[name] = session
     local function alive()
         return sessions[name] == session
@@ -157,6 +167,7 @@ function M.start(on_change, opts)
                 end
             end
             if #changed > 0 then
+                session.busy[#session.busy + 1] = polled_at
                 local kinds = {}
                 for _, event in ipairs(changed) do
                     kinds[event.type] = (kinds[event.type] or 0) + 1
@@ -182,7 +193,12 @@ function M.start(on_change, opts)
         if action == 1 then
             register()
         elseif action == 2 then
-            poll(lib.out_a(), lib.out_b() == 1)
+            local after, dont_block, wait_ms = lib.out_a(), lib.out_b() == 1, pace(session, name, core.now())
+            if wait_ms > 0 then
+                vim.defer_fn(function() if alive() then poll(after, dont_block) end end, wait_ms)
+            else
+                poll(after, dont_block)
+            end
         elseif action == 3 and session.poll then -- a stalled poll: its answer comes back as aborted
             session.aborting = true
             session.poll:kill(15)

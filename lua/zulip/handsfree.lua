@@ -84,13 +84,20 @@ end
 
 local function close_box(reply)
     if not reply.buf then return end   -- a command session has no compose box
+    local now, here = vim.api.nvim_get_current_win(), require("zulip.conversation").current
+    -- the human opened another thread meanwhile, or works in a window of their own: they stay there (playtest 2026-12-23: the old thread came back, and every later reply went to it)
+    local back = reply.from_win
+    if vim.api.nvim_win_get_buf(now) ~= reply.buf then back = now
+    elseif here and reply.thread and here.name ~= reply.thread then
+        back = vim.fn.win_findbuf(require("zulip.conversation").bufs[here.key] or -1)[1]
+    end
     if not reply.had_compose and vim.api.nvim_buf_is_valid(reply.buf) then
         for _, w in ipairs(vim.fn.win_findbuf(reply.buf)) do
             if #vim.api.nvim_list_wins() > 1 then pcall(vim.api.nvim_win_close, w, false) end
         end
     end
-    if reply.from_win and vim.api.nvim_win_is_valid(reply.from_win) then
-        pcall(vim.api.nvim_set_current_win, reply.from_win)
+    if back and vim.api.nvim_win_is_valid(back) then
+        pcall(vim.api.nvim_set_current_win, back)
     end
 end
 
@@ -211,7 +218,9 @@ local function follow_shown()
     if now and now ~= reply.ctx then
         show(reply, "")
         open_reply(false)
-        M.reply.from_win, M.reply.had_compose = reply.from_win, reply.had_compose
+        local conv = require("zulip.conversation")
+        M.reply.from_win = vim.fn.win_findbuf(conv.current and conv.bufs[conv.current.key] or -1)[1] or reply.from_win   -- after the reply: the thread shown, not the one the reply was begun in
+        M.reply.had_compose = reply.had_compose
     end
     return M.reply
 end
@@ -362,7 +371,9 @@ end
 local function sync_thread()
     local cur = require("zulip.conversation").current
     if cur and cur.key ~= last_key then
-        if last_key then push_threads(); M.step(TAG.thread, cur.name or "", (cur.n_unread or 0) > 0 and 1 or 0)
+        -- the list's count: the one kept in `cur` is from when the thread was first opened (playtest 2026-12-23: "switch back" to a thread cut off while it was read, read nothing)
+        local row = vim.iter(require("zulip.sidebar").rows or {}):find(function(r) return r.key == cur.key end) or cur
+        if last_key then push_threads(); M.step(TAG.thread, cur.name or "", (row.n_unread or 0) > 0 and 1 or 0)
         else M.step(TAG.here, cur.name or "") end   -- the thread shown at start: a reply's end word binds the reply to it (core `Act::Send`)
         last_key = cur.key
     end

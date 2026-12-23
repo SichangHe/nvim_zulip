@@ -827,6 +827,8 @@ function feed(run, tag, a, b)
         run.began = true
         run.i, run.idx = pos_of(run, started)
         run.warned = false
+        local again = run.edited and run.edited[run.items[run.i].message.id]
+        if again then return vim.schedule(function() if M.run == run then M.stop() again() end end) end
         nav.event(run.key, ("S %d %d"):format(run.items[run.i].message.id, run.idx))
         if run.started then run.started(run.items[run.i].message.id) end
         highlight(run, true)
@@ -903,6 +905,28 @@ function M.read(buf, key, messages, idx, mark, started)
         if held then
             feed(run, PAUSE, 0)
             halt(run)
+        end
+    end
+end
+
+--- Message `id` of `buf` has a new text; `again()` reads it from its start. As on the web, the one being read stops, "The message was updated." is said, and the new text is read;
+--- one still to come is read anew when its turn comes (its old chunks would no longer be in the buffer).
+-- playtest 2026-12-23: the old text went on, with errors for rows that were gone, and the message stayed unread
+function M.edited(buf, id, again)
+    local run = M.run
+    if not run or run.buf ~= buf then return end
+    for j = run.i, #run.items do
+        if run.items[j].message.id == id then
+            if j > run.i then
+                run.edited = run.edited or {}
+                run.edited[id] = again
+                return
+            end
+            log("player: message %d was edited while it is read: from its start", id)
+            M.stop()
+            require("zulip.handsfree").cue("updated")
+            vim.defer_fn(function() if M.run == nil then again() end end, 700)
+            return
         end
     end
 end

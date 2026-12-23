@@ -690,6 +690,7 @@ function M.on_update(event)
                 merged[#merged + 1] = message
             end
             if changed then
+                require("zulip.player").edited(buf, event.message_id, function() M.read_message_from(conversation, event.message_id, 0) end)
                 apply(conversation, buf, merged, nil, #vim.fn.win_findbuf(buf) == 0)
             end
         end
