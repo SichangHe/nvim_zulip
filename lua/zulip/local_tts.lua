@@ -55,6 +55,26 @@ local function samples_of(wav)
     ffi.copy(x, wav.data, n * 2)
     return x, n
 end
+local PCM16_MONO = "\1\0\1\0"
+--- A 32-bit float clip (what `wtts` writes) as 16-bit samples, held within full level (not a number: silence); any other clip as it is.
+--- The guard, the lead-in and the fade below, and the joining, all work on 16-bit samples: on the float clips they did nothing (found 2026-12-23 by m1_terminal_viz.md on the M1's files).
+function M.to_16bit(wav)
+    local f = wav.fmt
+    local tag = u16(f, 1)
+    if tag == 0xFFFE and #f >= 26 then tag = u16(f, 25) end   -- "extensible": the real format is the first two bytes of its sub-format
+    if tag ~= 3 or u16(f, 3) ~= 1 or u16(f, 15) ~= 32 then return wav end
+    local n = math.floor(#wav.data / 4)
+    local from, to = ffi.new("float[?]", math.max(n, 1)), ffi.new("int16_t[?]", math.max(n, 1))
+    ffi.copy(from, wav.data, n * 4)
+    for i = 0, n - 1 do
+        local v = from[i]
+        if v ~= v then v = 0 elseif v > 1 then v = 1 elseif v < -1 then v = -1 end
+        to[i] = v * 32767
+    end
+    local rate = u32(f, 5)
+    return { fmt = PCM16_MONO .. le32(rate) .. le32(rate * 2) .. "\2\0\16\0", data = ffi.string(to, n * 2), bytes_per_s = rate * 2 }
+end
+
 --- 🧑 2026-12-23 "text to speech ... It makes these explosive sounds": a clip is looked at before it plays. Noise at full level (neighbouring samples `BURST` apart on average over 20 ms, which
 --- no speech reaches) is silenced, half a sample at the end (it would turn all that is joined after it into noise) is dropped; both are logged, with the clip's peak.
 M.BURST = 12000
@@ -272,7 +292,7 @@ local function render(text, on_done, traced, front)
                 if not wav then
                     return on_done("not a WAV file: " .. path)
                 end
-                on_done(nil, M.defuse(wav, ("job %d"):format(job.n)))
+                on_done(nil, M.defuse(M.to_16bit(wav), ("job %d"):format(job.n)))
             end
             if #config.voice.via == 0 then
                 -- the file is local: read and remove it here, no `cat`/`rm` processes

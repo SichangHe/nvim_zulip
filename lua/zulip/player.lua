@@ -59,10 +59,11 @@ local function fail(err)
 end
 
 --- Silence played before each start of speech, so the audio device's start-up never clips or fades in the first word.
-M.LEAD_IN_MS = 150
+M.LEAD_IN_MS = 100
 --- 🧑 2026-12-06 "playback start fades in, so the first word is inaudible": an output device that was idle (a speaker or headset that slept) takes longer than `LEAD_IN_MS` to wake and ramps up
 --- after it. When no audio of ours played in the last `WARM_MS`, the silence is `WAKE_LEAD_IN_MS` long (the human heard no gap before the first word on a device that was awake).
-M.WAKE_LEAD_IN_MS, M.WARM_MS = 600, 5000
+-- 2026-12-23: 100 and 300 ms (150 and 600 before). The silence had been missing from the laptop's own speech (32-bit samples, see `local_tts.to_16bit`), and the human now wants no waiting.
+M.WAKE_LEAD_IN_MS, M.WARM_MS = 300, 5000
 M.audio_end_ms = nil
 --- The silence to play before this start of speech.
 function M.lead_in_ms()

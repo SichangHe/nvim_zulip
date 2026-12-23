@@ -26,7 +26,24 @@ ck("half a sample is dropped", odd.data == speech.data, #odd.data)
 local cut = tts.ramp_in(speech, 24060)
 ck("a start in the middle rises from silence", at(cut, 12030) == 0 and math.abs(at(cut, 12031)) < 600, at(cut, 12031))
 ck("and only the first 5 ms change", cut.data:sub(1, 24060) == speech.data:sub(1, 24060) and cut.data:sub(24060 + 241) == speech.data:sub(24060 + 241))
-local t = vim.uv.hrtime(); tts.defuse(clip(24000 * 20, function() return 5 end), "d"); local ms = (vim.uv.hrtime() - t) / 1e6
+-- the engine writes 32-bit float samples
+local function float_clip(n, f, fmt_f)
+    local x = ffi.new("float[?]", n)
+    for i = 0, n - 1 do x[i] = f(i) end
+    return { fmt = fmt_f or ("\3\0\1\0" .. "\192\93\0\0" .. "\0\119\1\0" .. "\4\0\32\0"), data = ffi.string(x, n * 4), bytes_per_s = 96000 }
+end
+local values = { [0] = 0, 0.5, -0.5, 1, -1, 3, -3, 0 / 0 }
+local ext = "\254\255\1\0" .. "\192\93\0\0" .. "\0\119\1\0" .. "\4\0\32\0" .. "\22\0\32\0\4\0\0\0" .. "\3\0\0\0\0\0\16\0\128\0\0\170\0\56\155\113"
+for _, f in ipairs({ false, ext }) do
+    local c = tts.to_16bit(float_clip(8, function(i) return values[i] end, f or nil))
+    local got = {}
+    for i = 0, 7 do got[#got + 1] = at(c, i) end
+    ck("float samples become 16-bit ones within the limits", vim.deep_equal(got, { 0, 16383, -16383, 32767, -32767, 32767, -32767, 0 }), vim.inspect(got))
+    ck("with a header that says so", c.fmt == fmt and c.bytes_per_s == 48000 and #c.data == 16)
+end
+ck("a 16-bit clip stays", tts.to_16bit(speech) == speech)
+local t = vim.uv.hrtime(); tts.defuse(tts.to_16bit(float_clip(24000 * 20, function() return 0.1 end)), "e"); ck("20 s of float speech too", (vim.uv.hrtime() - t) / 1e6 < 400)
+t = vim.uv.hrtime(); tts.defuse(clip(24000 * 20, function() return 5 end), "d"); local ms = (vim.uv.hrtime() - t) / 1e6
 ck("20 s of speech are looked at in well under a frame", ms < 300, ms)
 print(fails == 0 and "speech_guard ok" or ("FAILED " .. fails))
 vim.cmd(fails == 0 and "qa!" or "cq")
