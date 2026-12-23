@@ -28,9 +28,6 @@ local seen_utt, dictating, last_key, was_playing, had_content, was_run = 0, fals
 local poll
 
 local function state() return lib and lib.vs_state(h) or 0 end
-local SPOT_WAIT_MS = 5000   -- a transcript lags its word by about 2 s
-local spotted_at   -- when the spotter caught a start or command word whose transcript has not come yet (nil: none)
-local kws_utt   -- the utterance whose transcript already acted as a keyword (`on_text`)
 
 --- The wording of a core prompt (the web app's English; spoken or shown).
 local function words(p)
@@ -395,27 +392,6 @@ function M.on_text(text, id, quiet)
     if id > seen_utt then seen_utt = id; M.step(TAG.onset, "", id) end
     push_threads()
     M.step(quiet and TAG.final or TAG.partial, text, id, 1000, 0, 0)
-    -- 🧑 2026-12-22 "the NeoVim plugin recognizes the command start word and doesn't enter the command mode for another second": when the on-device spotter
-    -- misses the word (7 of 20 commands in the nvim log of 2026-12-21 evening, e.g. 22:13:12 "Potato." shown, command mode only at 22:13:20), the core in standby
-    -- acts on the utterance's final only, which the stream gives after a repeated partial (seconds later). A partial that begins with the start or command word
-    -- is that word heard: it acts now, as a spotter hit (the core's two-step check then confirms it by this very transcript).
-    -- An utterance that served a session, or whose word the spotter caught, never acts again: the stream delivers it again after the send or cancel, still
-    -- beginning with the start word, and the session would open over and over (as on 2026-12-04).
-    local idle = bit.band(state(), STATE.session + STATE.choice) == 0
-    if not idle or (spotted_at and vim.uv.now() - spotted_at < SPOT_WAIT_MS) then kws_utt = id end
-    spotted_at = nil
-    if not quiet and idle then
-        -- the first word decides, as in the core's rule for a final (`standby_final`): a partial comes every 1.5 s, so the first one often already holds
-        -- "Potato. Potato." or "Potato. Next message." (nvim log 2026-12-22 16:41:48, 16:51:32: both waited for the final)
-        local said = (text:lower():gsub("^[%p%s]+", ""):match("^[^%p%s]+")) or ""
-        local word = said == (config.voice.command_word or "potato"):lower() and "POTATO" or said == (config.voice.start_word or "attention"):lower() and "ATTENTION" or nil
-        if word and kws_utt ~= id then
-            kws_utt = id
-            voice.log("voice control: the transcript begins with the %s word (the spotter missed it): it acts now", word == "POTATO" and "command" or "start")
-            M.kws(word, nil, 0)
-            spotted_at = nil
-        end
-    end
 end
 
 --- The sidebar row that opening `conversation` really opens: an urgent-channel thread opens the agents' thread of its topic (the core's `redirect_of`, DESIGN step 5); nil: itself.
@@ -467,7 +443,6 @@ function M.queue_end() if owns_sounds() then M.step(TAG.queue_end) end end
 
 --- An on-device keyword; `seconds` is the audio clock of the word (`kws: WORD t=SECONDS`).
 function M.kws(word, _, seconds)
-    if word == "ATTENTION" or word == "POTATO" then spotted_at = vim.uv.now() end
     if not M.on or voice.session then return end
     voice.log("voice control: on-device keyword %s", word)
     M.step(TAG.keyword, "", KW[word] or 3, (seconds or 0) * 1000)
