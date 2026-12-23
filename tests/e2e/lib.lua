@@ -96,6 +96,8 @@ function M.start(opts)
     end
     --- The voice relay (the service behind the private channel) is `"up"`, `"refuse"` (connections dropped at once) or `"hang"` (never answers).
     function w.relay(mode) ctl("relay", { mode = mode }) end
+    --- The whole server is out of reach (`up` false), or back.
+    function w.net(up) ctl("net", { up = up }) end
     function w.delete(id) ctl("delete", { id = id }) end
     function w.edit(id, content) ctl("edit", { id = id, content = content }) end
     function w.messages() return ctl("state").messages end

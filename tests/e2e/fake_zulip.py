@@ -17,6 +17,7 @@ LONGPOLL_S = float(os.environ.get("E2E_LONGPOLL_S", "25"))
 lock = threading.Condition()
 messages, events, next_id, next_event = [], [], [100], [0]
 queues = {"q1": 0}
+net_up = [True]   # `/_ctl/net`: down, every call of the plugin is dropped, the open event polls too
 relay_mode = ["up"]   # `/_ctl/relay`: `refuse` drops the connection of every call that concerns the voice relay, `hang` never answers it (the voice service or the machine behind it is down)
 
 
@@ -87,7 +88,7 @@ def handle(method, path, q, body):
         if path == "/events" and method == "GET":
             after = int(q["last_event_id"][0])
             deadline = time.time() + (0 if q.get("dont_block", ["false"])[0] == "true" else LONGPOLL_S)
-            while not [e for e in events if e["id"] > after] and time.time() < deadline:
+            while net_up[0] and not [e for e in events if e["id"] > after] and time.time() < deadline:
                 lock.wait(deadline - time.time())
             fresh = [e for e in events if e["id"] > after]
             return {"result": "success", "events": fresh or [{"id": after, "type": "heartbeat"}]}
@@ -110,6 +111,10 @@ def concerns_relay(method, path, q):
 
 
 def control(op, a):
+    if op == "net":
+        net_up[0] = a["up"]
+        lock.notify_all()
+        return {"result": "success"}
     if op == "relay":
         relay_mode[0] = a["mode"]
         return {"result": "success"}
@@ -151,7 +156,11 @@ class Handler(BaseHTTPRequestHandler):
                 time.sleep(300)
             self.close_connection = True
             return
-        out = json.dumps(handle(self.command, url.path.removeprefix("/api/v1"), q, body)).encode()
+        control_call = "/_ctl/" in url.path
+        out = json.dumps(handle(self.command, url.path.removeprefix("/api/v1"), q, body)).encode() if net_up[0] or control_call else b""
+        if not net_up[0] and not control_call:
+            self.close_connection = True
+            return
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(out)))

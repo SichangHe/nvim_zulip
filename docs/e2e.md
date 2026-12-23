@@ -19,3 +19,10 @@ writing a scenario
 - state the observable timeline in a comment, then `e2e.start`, `e2e.open`, `e2e.voice_on`, `w.reply`, `w.command`, `w.post`, `w.delete`, `w.edit`, `w.mic`
 - waits are on conditions (`e2e.wait`), never fixed sleeps longer than the thing waited out
 - a scenario that fails on the current code and is a known bug goes to `known_failing` with the reason; `all.sh` reports it and fails when it starts to pass
+
+scenarios shared with the web app
+- `SHARED_TESTS=path/to/agent_manager/zulip-voice/shared-tests tests/e2e/shared.sh [NAME...]` runs that list on the real plugin (`shared.lua`); its README there describes the steps
+- compared: what is read aloud, said, posted, left unread; never timing
+- a known failure is listed beside its scenario (`known_failing.nvim`), and the run fails when it starts to pass
+- `SHOW=1` prints the outcome of `shared.lua NAME`, `STEPS=1` its steps
+- `w.net(false)` cuts the whole server off
