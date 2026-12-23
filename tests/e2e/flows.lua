@@ -167,6 +167,33 @@ function S.sentence_in_command_mode_is_posted(e2e)
     e2e.wait("it is posted", function() return #posts(e2e) > 0 end)
 end
 
+--- 🧑 2026-12-23 "if I say the cancel word. By mistake, I want to save what I just said earlier. So we need a command to restore previous input."
+function S.restore_brings_a_cancelled_reply_back(e2e)
+    local w = e2e.start({ ms_per_char = 25, seed = function(w) w.post("alpha", report("alpha one", 1), { unread = false }) end })
+    e2e.open("alpha")
+    e2e.voice_on()
+    local hf = require("zulip.handsfree")
+    w.mic("kws", "ATTENTION")
+    e2e.wait("the reply opens", function() return hf.reply ~= nil end)
+    vim.wait(300)
+    w.say("attention fix the build first")
+    vim.wait(800)
+    w.mic("kws", "TORNADO")
+    w.say("tornado")
+    e2e.wait("the reply is cancelled", function() return hf.reply == nil end)
+    vim.wait(2500)
+    e2e.ck("nothing was posted", #posts(e2e) == 0, posts(e2e))
+    w.command("restore")
+    e2e.wait("the reply is open again", function() return hf.reply ~= nil and e2e.log_has("the cancelled reply is open again") end)
+    vim.wait(800)
+    w.say("and tell me tomato")
+    w.mic("kws", "TOMATO")
+    e2e.wait("the reply is posted", function() return #posts(e2e) > 0 end)
+    vim.wait(2000)
+    local sent = posts(e2e)
+    e2e.ck("it is posted once, whole", #sent == 1 and vim.inspect(sent):lower():find("fix the build first and tell me", 1, true) ~= nil and not vim.inspect(sent):lower():find("restore"), sent)
+end
+
 --- The agent replaces the message being read (delete, then post) right around the human's reply: the reply is posted once, the new text is read from the chunk reached,
 --- and the reply never counts as the replacement.
 function S.reply_around_replace(e2e)
