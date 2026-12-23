@@ -117,9 +117,9 @@ function M.start(opts)
     function w.commit(index, words) w.mic("seg", ("%d 0.0 %s"):format(index, words)) end
     --- Command mode, as the human speaks it: the command word spots first, then the transcript carries it and the command.
     function w.command(text)
-        w.mic("kws", "POTATO")
+        w.mic("kws", "TORNADO")
         vim.wait(250)
-        w.say("potato " .. text)
+        w.say("tornado " .. text)
     end
     --- A dictated reply: the start word opens it, `text` and the end word end it. Returns once the send went out.
     function w.reply(text)

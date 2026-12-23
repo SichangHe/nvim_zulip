@@ -12,7 +12,7 @@ end
 local function words(items) return vim.tbl_map(function(i) return i.kind == "kws" and (i.word .. "@" .. i.seconds) or i.kind end, items) end
 local parse = stream.parser()
 check("one line", words(parse("kws: ATTENTION t=12.480\n")), { "ATTENTION@12.48" })
-check("between partials", words(parse("\r\27[2Khello there\nkws: POTATO t=13.1\n\r\27[2Khello there again")), { "partial", "POTATO@13.1", "partial" })
+check("between partials", words(parse("\r\27[2Khello there\nkws: TORNADO t=13.1\n\r\27[2Khello there again")), { "partial", "TORNADO@13.1", "partial" })
 local split = stream.parser()
 local first, second = split("kws: TOMA"), split("TO t=14.25\n")
 check("a line cut in two chunks", words(first), {})

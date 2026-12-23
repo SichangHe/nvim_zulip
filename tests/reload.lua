@@ -129,7 +129,7 @@ check("a still-silent stream runs wstt quit and restarts", quit_logged and nv.li
 nv.STREAM_DEAD_MS = 10000
 -- a keyword and no transcript after it (the stream hears but delivers nothing) is a dead stream too
 local kws_deaf = nv.listener
-kws_deaf.recorder.handlers.on_kws("POTATO", 1)
+kws_deaf.recorder.handlers.on_kws("TORNADO", 1)
 nv.KWS_DEAF_MS = 200
 vim.wait(5000, function() return nv.listener and nv.listener ~= kws_deaf end, 50)
 check("a keyword with no partial restarts the stream", nv.listener ~= nil and nv.listener ~= kws_deaf, true)
@@ -156,7 +156,7 @@ local hf = require("zulip.handsfree")
 require("zulip.nav").messages(A.key, conv.shown[conv.bufs[A.key]])
 require("zulip.nav").event(A.key, "S 1 0")   -- the core's position: reading message 1 (carried across the reload by `nav.dump`)
 player.run = { buf = conv.bufs[A.key], key = A.key, state = "playing", items = {}, i = 1, idx = 0, gen = 0 }   -- a reading under way
-hf.kws("POTATO", { id = 0 }, 0)   -- command mode open (in the core)
+hf.kws("TORNADO", { id = 0 }, 0)   -- command mode open (in the core)
 player.run.held, player.run.holders = false, nil   -- the command session holds the reading; the reload snapshot counts a reading that is not held
 version("conversation.lua", function(s) return (s:gsub("function M.compose%(conversation, quoted%)\n", "%0    vim.g.zulip_version = 2\n")) .. "\n-- v3" end)
 do   -- no sounds (and so no timers of theirs) in this step: the same copy, voice.lua with earcon and say silenced

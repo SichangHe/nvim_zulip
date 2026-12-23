@@ -419,10 +419,19 @@ local function watch()
     sync_thread()
 end
 
+--- The command and the cancel word in use. 🧑 2026-12-23 "I guess it makes sense to swap": the spotter misses "potato" 4 times in 10, "tornado" 1 in 8. One word cannot be both
+--- (a setup that names only one of them, from before the swap): the defaults then, as in the web app.
+function M.control_words()
+    local v = config.voice
+    local command, cancel = (v.command_word or "tornado"):lower(), (v.cancel_word or "potato"):lower()
+    if command == cancel then return "tornado", "potato" end
+    return command, cancel
+end
 function M.push_config()
     local v = config.voice
-    local lines = { "start=" .. (v.start_word or "attention"):lower(), "command=" .. (v.command_word or "potato"):lower(), "end=" .. (v.end_word or "tomato"):lower(),
-        "cancel=" .. (v.cancel_word or "tornado"):lower(), "autoplay=" .. (v.autoplay and 1 or 0), "long_silence_ms=" .. math.floor((v.long_silence_s or 20) * 1000) }   -- 🧑 "after a switch, if autoplay is on ... the core sends Play": the core decides, not the shell (whose autoplay was skipped while the command session's reply was still open)
+    local command, cancel = M.control_words()
+    local lines = { "start=" .. (v.start_word or "attention"):lower(), "command=" .. command, "end=" .. (v.end_word or "tomato"):lower(),
+        "cancel=" .. cancel, "autoplay=" .. (v.autoplay and 1 or 0), "long_silence_ms=" .. math.floor((v.long_silence_s or 20) * 1000) }   -- 🧑 "after a switch, if autoplay is on ... the core sends Play": the core decides, not the shell (whose autoplay was skipped while the command session's reply was still open)
     M.step(TAG.config, table.concat(lines, "\n"))
 end
 

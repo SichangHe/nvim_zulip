@@ -15,7 +15,7 @@ local function check(name, got, want)
         print(("FAIL %s: got %s, want %s"):format(name, vim.inspect(got), vim.inspect(want)))
     end
 end
-config.voice.start_word, config.voice.end_word, config.voice.command_word, config.voice.cancel_word = "attention", "tomato", "potato", "tornado"
+config.voice.start_word, config.voice.end_word, config.voice.command_word, config.voice.cancel_word = "attention", "tomato", "tornado", "potato"
 config.voice.autoplay = false
 config.voice.local_stt = { vim.fn.getcwd() .. "/tests/fake/wstt" }
 config.voice.play_cmd = { "sh", "-c", "cat > /dev/null; sleep 0.4" }
@@ -34,24 +34,24 @@ local L = voice.listener
 local take = ""
 local function say(text) L.partial(take .. text) end
 local function said(text) take = take .. text .. " " end
-local STANDBY = "voice control: standby (say attention or potato)"
+local STANDBY = "voice control: standby (say attention or tornado)"
 local function ms_since(t0) return (vim.uv.hrtime() - t0) / 1e6 end
 local function settle(ms) vim.wait(ms, function() return false end) end
-local function back_to_standby() clock = clock + 2000; hf.kws("TORNADO", L.tracker, 0); settle(600); check("back in standby", hf.label(), STANDBY) end
+local function back_to_standby() clock = clock + 2000; hf.kws("POTATO", L.tracker, 0); settle(600); check("back in standby", hf.label(), STANDBY) end
 
 -- the spotter missed "Potato": its first partial enters command mode at once (the label the winbar shows, synchronously)
 local t0 = vim.uv.hrtime()
-say("Potato.")
+say("Tornado.")
 check("spotter missed the command word: COMMAND mode at the partial", hf.label(), "voice control: COMMAND mode")
 check("within " .. LIMIT_MS .. " ms", ms_since(t0) < LIMIT_MS, true)
 -- what follows the word in the same utterance is the command, not lost
 local navs = {}
 hf.ctx.step = function(unit, delta) navs[#navs + 1] = unit .. delta end
-say("Potato. Switch back.")
+say("Tornado. Switch back.")
 settle(100)
-say("Potato. Switch back. Next message.")
+say("Tornado. Switch back. Next message.")
 L.tick(); clock = clock + 6000; L.tick(); settle(300)
-said("Potato. Switch back. Next message.")
+said("Tornado. Switch back. Next message.")
 back_to_standby()
 
 -- the spotter missed "Attention": input mode opens at the partial, and the words after it are the reply
@@ -67,7 +67,7 @@ said("Attention. Fix the build now.")
 back_to_standby()
 
 -- the first partial already holds the word twice, or the word and its command: the mode at once, and the command runs
-for _, first in ipairs({ "Potato. Potato.", "Potato. Next message." }) do
+for _, first in ipairs({ "Tornado. Tornado.", "Tornado. Next message." }) do
     navs = {}
     t0 = vim.uv.hrtime()
     say(first)
@@ -83,23 +83,23 @@ end
 -- a spotter hit: the mode at once
 t0 = vim.uv.hrtime()
 clock = clock + 2000
-hf.kws("POTATO", L.tracker, 30)
+hf.kws("TORNADO", L.tracker, 30)
 check("spotter hit: COMMAND mode at once", hf.label(), "voice control: COMMAND mode")
 check("within " .. LIMIT_MS .. " ms (spotter)", ms_since(t0) < LIMIT_MS, true)
 back_to_standby()
 
 -- the spotter caught the word and the session was cancelled before the transcript came: that transcript does not open it again
 L.tick(); clock = clock + 6000; L.tick(); settle(300)
-hf.kws("POTATO", L.tracker, 60)
+hf.kws("TORNADO", L.tracker, 60)
 back_to_standby()
-say("Potato. Tornado.")
+say("Tornado. Potato.")
 settle(100)
 check("a word already acted on does not act again", hf.label(), STANDBY)
-said("Potato. Tornado.")
+said("Tornado. Potato.")
 
 -- a partial that only contains the word among others is not acted on early (the final decides, as before)
 L.tick(); clock = clock + 6000; L.tick(); settle(300)
-say("I said potato salad.")
+say("I said tornado salad.")
 check("the word inside a sentence is not a keyword", hf.label(), STANDBY)
 
 hf.toggle(hf.ctx)

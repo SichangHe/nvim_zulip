@@ -228,7 +228,7 @@ function M.carry_on(snap)
             return
         end
         if snap.reading and c.key == snap.reading and not player.run then conv.resume_reading(buf, c) end
-        if snap.session == "reply" and not hf.reply then hf.kws("ATTENTION", { id = 0 }, 0) elseif snap.session == "command" and not hf.reply and not (hf.in_command and hf.in_command()) then hf.kws("POTATO", { id = 0 }, 0) end
+        if snap.session == "reply" and not hf.reply then hf.kws("ATTENTION", { id = 0 }, 0) elseif snap.session == "command" and not hf.reply and not (hf.in_command and hf.in_command()) then hf.kws(hf.control_words():upper(), { id = 0 }, 0) end
         if snap.dictating and not require("zulip.voice").session and conv.composes[snap.dictating] then require("zulip.voice").dictate(conv.composes[snap.dictating]) end
         carried()
     end

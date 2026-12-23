@@ -52,7 +52,7 @@ local real_now = vim.uv.now
 vim.uv.now = function() return clock end
 vim.wait(8000, function() return voice.listener ~= nil and voice.listener.partial ~= nil end, 20)
 L = voice.listener
-clock = clock + 10000; hf.kws("POTATO", L.tracker, clock / 1000); vim.wait(200, function() return false end)
+clock = clock + 10000; hf.kws("TORNADO", L.tracker, clock / 1000); vim.wait(200, function() return false end)
 clock = clock + 1500; L.partial("Switch next.")
 clock = clock + 1500; L.partial("Switch next.")
 vim.wait(1500, function() return #opened > 0 end, 20)

@@ -12,7 +12,7 @@ local function check(name, got, want)
         print(("FAIL %s: got %s, want %s"):format(name, vim.inspect(got), vim.inspect(want)))
     end
 end
-config.voice.start_word, config.voice.end_word, config.voice.command_word, config.voice.cancel_word = "attention", "tomato", "potato", "tornado"
+config.voice.start_word, config.voice.end_word, config.voice.command_word, config.voice.cancel_word = "attention", "tomato", "tornado", "potato"
 config.voice.long_silence_s = 60
 vim.notify = function() end
 
@@ -142,16 +142,16 @@ end
 -- POTATO during dictation: not a command mode, not in the text
 kws(10, "ATTENTION"); settle()
 partial(1.5, "Fix the build")
-kws(0.2, "POTATO"); settle()
-check("potato in dictation: still input mode", hf.label(), "voice control: INPUT mode")
+kws(0.2, "TORNADO"); settle()
+check("tornado in dictation: still input mode", hf.label(), "voice control: INPUT mode")
 partial(1.5, "Fix the build and tell me. Tomato.")
 settle(300)
-check("potato in dictation: sent without it", sent[2], "Fix the build and tell me.")
+check("tornado in dictation: sent without it", sent[2], "Fix the build and tell me.")
 
 -- a command word alone opens command mode; 'switch back' runs through the core
-kws(10, "POTATO"); settle()
+kws(10, "TORNADO"); settle()
 check("command mode", hf.label(), "voice control: COMMAND mode")
-partial(1, "Fix the build and tell me. Tomato. Potato. Switch back.")   -- the stream keeps one utterance running: the words after the end word are the command
+partial(1, "Fix the build and tell me. Tomato. Tornado. Switch back.")   -- the stream keeps one utterance running: the words after the end word are the command
 after_end()
 check("command mode closed after the command", hf.label() ~= "voice control: COMMAND mode", true)
 
