@@ -117,7 +117,7 @@ local function count(method, path, priority)
 end
 
 --- `priority`: `true` (urgent: what the human is waiting to see; takes the next slot ahead of every waiting call), `"background"`
---- (prefetch, sidebar refresh, mark-read: may use only the lower half of the cap, so half of it is always free for the rest), or nil (normal).
+--- (prefetch, sidebar refresh: may use only the lower half of the cap, so half of it is always free for the rest), or nil (normal).
 function M.request(method, path, params, on_done, timeout_seconds, priority)
     local urgent = priority == true
     local low = priority == "background" and 1 or 0

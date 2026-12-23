@@ -57,14 +57,14 @@ for _, m in ipairs(shown.messages) do shown.unread[m.id] = true end
 local win = vim.api.nvim_get_current_win()
 vim.api.nvim_win_set_buf(win, buf)
 local last = vim.api.nvim_buf_line_count(buf)
-before = api.counts.by_path["POST /messages/flags (bg)"] or 0
+before = api.counts.by_path["POST /messages/flags"] or 0
 for row = 1, last do
     vim.api.nvim_win_set_cursor(win, { row, 0 })
     conv.mark_seen(buf, win)
 end
-vim.wait(1500, function() return (api.counts.by_path["POST /messages/flags (bg)"] or 0) > before end, 10)
+vim.wait(1500, function() return (api.counts.by_path["POST /messages/flags"] or 0) > before end, 10)
 vim.wait(300, function() return false end, 10)
-ck("mark-read is one call", (api.counts.by_path["POST /messages/flags (bg)"] or 0) - before == 1, (api.counts.by_path["POST /messages/flags (bg)"] or 0) - before)
+ck("mark-read is one call", (api.counts.by_path["POST /messages/flags"] or 0) - before == 1, (api.counts.by_path["POST /messages/flags"] or 0) - before)
 -- 5. 40 background calls: about half the cap starts now; an urgent and a normal call start at once
 local started = 0
 for _ = 1, 40 do api.request("GET", "/users/me/subscriptions", {}, function() end, nil, "background") end

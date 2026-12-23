@@ -54,7 +54,7 @@ function run(o)
         api.request("POST", "/messages/flags", { messages = ids, op = "add", flag = "read" }, function(err)
             require("zulip.voice").log("reads: marked %d read in %d ms%s", #ids, vim.uv.now() - began, err and (" (failed, the core asks again: " .. err .. ")") or "")
             vim.schedule(function() step(TAG.answered, nil, nil, not err) end)
-        end, nil, "background")
+        end)   -- not "background": after a lost connection the retries had used up that half of the call cap, and a heard message stayed unread for a minute (playtest 2026-12-23)
     end
     return o.read
 end
