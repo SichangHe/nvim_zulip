@@ -90,7 +90,10 @@ local function play()
         pause = function(ms) vim.wait(ms) end,
         wait = function(c)
             if c.paused then e2e.wait("the reading is paused", function() return player().paused() end, 3000) end
-            if c.reading then e2e.wait(c.reading .. " is read", function() return reading() == "playing" and not player().held() and #starts > 0 and alias(starts[#starts].id) == c.reading end, 12000) end
+            -- `started`: at once, also when a sound of the app is about to stop it; `reading`: with no sound playing or waiting
+            local function on(as) return reading() == "playing" and not player().held() and not player().paused() and #starts > 0 and alias(starts[#starts].id) == as end
+            if c.started then e2e.wait(c.started .. " is started", function() return on(c.started) end, 12000) end
+            if c.reading then e2e.wait(c.reading .. " is read", function() return on(c.reading) and not hf().sound_busy() end, 12000) end
             if c.posted then e2e.wait(c.posted .. " posts", function() return #posted() >= c.posted end, 12000) end
             if c.mode then e2e.wait("mode " .. c.mode, function() return mode() == c.mode end, 12000) end
             if c.thread then e2e.wait("thread " .. c.thread, function() return conv().current.topic == c.thread end, 12000) end
