@@ -150,6 +150,23 @@ function S.reply_after_stopped_read_reads_new_only(e2e)
     e2e.ck("the new message is read once autoplay is on", vim.iter(reads):any(function(l) return l:find("from message " .. ids.two, 1, true) ~= nil end), reads)
 end
 
+--- A sentence said in command mode that is no command becomes a reply (the core): it is shown in a box and posted. The plugin opened no box, so it was dropped (2026-12-23).
+function S.sentence_in_command_mode_is_posted(e2e)
+    local w = e2e.start({ ms_per_char = 25, seed = function(w) w.post("alpha", report("alpha one", 1), { unread = false }) end })
+    e2e.open("alpha")
+    e2e.voice_on()
+    w.mic("kws", "POTATO")
+    vim.wait(400)
+    w.say("please repair the broken build tonight")
+    w.commit(0, "please repair the broken build tonight")
+    local hf = require("zulip.handsfree")
+    e2e.wait("a reply is open", function() return hf.reply ~= nil and hf.reply.buf ~= nil end)
+    vim.wait(500)
+    w.say("tomato")
+    w.mic("kws", "TOMATO")
+    e2e.wait("it is posted", function() return #posts(e2e) > 0 end)
+end
+
 --- The agent replaces the message being read (delete, then post) right around the human's reply: the reply is posted once, the new text is read from the chunk reached,
 --- and the reply never counts as the replacement.
 function S.reply_around_replace(e2e)

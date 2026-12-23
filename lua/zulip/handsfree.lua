@@ -303,7 +303,11 @@ function step_now(tag, text, a, b, c, d)
     local n = lib.vs_step(h, tag, text, #text, a or 0, b or 0, c or 0, d or 0, core.now())
     local out = n > 0 and ffi.string(lib.vs_out(), n) or ""
     local after = state()
-    if bit.band(after, STATE.session) ~= 0 and bit.band(before, STATE.session) == 0 then decide_after_session() open_reply(bit.band(after, STATE.command) ~= 0) end
+    local open, was_open = bit.band(after, STATE.session) ~= 0, bit.band(before, STATE.session) ~= 0
+    local command = bit.band(after, STATE.command) ~= 0
+    if open and not was_open then decide_after_session() open_reply(command)
+    -- one step can end a command session and open a reply (a sentence said in command mode, the command "restore"): without its box the reply was sent nowhere (2026-12-23)
+    elseif open and not command and M.reply and M.reply.command then open_reply(false) end
     for _, rec in ipairs(n > 0 and vim.split(out, "\30", { plain = true }) or {}) do
         local f = vim.split(rec, "\31", { plain = true })
         local kind = f[1]
@@ -324,9 +328,9 @@ function step_now(tag, text, a, b, c, d)
             if M.strict or vim.env.ZULIP_STRICT_ACTIONS == "1" then error(("voice core: unknown action %q"):format(kind), 0) end
         end
     end
-    if bit.band(after, STATE.session) == 0 and bit.band(before, STATE.session) ~= 0 and M.reply then
+    if M.reply and ((was_open and not open) or (open and command and not M.reply.command)) then   -- the reply ended, also when a command session opened in the same step
         local reply = M.reply
-        M.reply = nil
+        M.reply = open and { command = true } or nil
         close_box(reply)   -- reading resumes by the core's Play (its one rule: after a session, reading that was playing or held comes back)
     end
     require("zulip.player").paint()
