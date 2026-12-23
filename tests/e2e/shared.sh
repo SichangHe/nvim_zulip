@@ -1,6 +1,6 @@
 #!/bin/sh
 # The scenarios shared with the web app, each in its own Neovim: `SHARED_TESTS=path/to/agent_manager/zulip-voice/shared-tests tests/e2e/shared.sh [NAME...]` (docs/e2e.md).
-# Prints only failures. Fails when a scenario fails, or when one listed as known failing in Neovim passes. `JOBS` run at a time (default 3); the voice core library as in `all.sh`.
+# Prints only failures. Fails when a scenario fails, or when one listed as known failing in Neovim passes. `KNOWN_MAY_PASS=1` allows the latter (this repository's CI: the list is as old as the published core). `JOBS` run at a time (default 3); the voice core library as in `all.sh`.
 cd "$(dirname "$0")/../.." || exit 1
 : "${SHARED_TESTS:?the directory of scenarios.json}"
 if [ -z "$ZULIP_VOICE_CORE_LIB" ]; then
@@ -15,6 +15,6 @@ printf '%s\n' $names | xargs -P "${JOBS:-3}" -I{} sh -c '
     out=$(timeout 90 nvim --headless -u NONE -l tests/e2e/shared.lua {} 2>&1 </dev/null); code=$?
     bad=0; { [ $code -ne 0 ] || printf "%s\n" "$out" | grep -q "^FAIL"; } && bad=1
     case "$KNOWN" in
-    *" {} "*) if [ $bad -eq 1 ]; then echo "KNOWN FAILING {}"; else echo "FAILED {}: passes now, remove its known_failing.nvim"; exit 1; fi ;;
+    *" {} "*) if [ $bad -eq 1 ]; then echo "KNOWN FAILING {}"; else echo "FAILED {}: passes now, remove its known_failing.nvim"; [ -n "$KNOWN_MAY_PASS" ] || exit 1; fi ;;
     *) [ $bad -eq 0 ] || { printf "%s\nFAILED {} (exit $code)\n" "$out"; exit 1; } ;;
     esac'

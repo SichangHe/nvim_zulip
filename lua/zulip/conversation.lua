@@ -249,6 +249,13 @@ local function read_from(buf, conversation, id, idx)
     return carry_out(buf, conversation, ask(buf, conversation, ("F %d %d"):format(id, idx)), true)
 end
 
+--- Whether the human is speaking an input (or a command): no key starts a reading then, as in the web app (playtest 2026-12-23: the read key queued one that played after it).
+local function speaking_now()
+    if not (voice.session or require("zulip.handsfree").reply) then return false end
+    vim.notify("zulip voice: not while you speak: end the input first")
+    return true
+end
+
 --- Read aloud from the message under the cursor of `buf`.
 local function speak(buf, conversation)
     local shown = M.shown[buf]
@@ -875,7 +882,9 @@ local function send(buf)
         end
     end
     vim.b[buf].zulip_sending = true
-    require("zulip.outbox").submit(item, true)
+    -- never refused as a repeat: the same short answer to two questions was reported as sent and never posted (playtest 2026-12-23); a reply goes once by the core's ledger,
+    -- a typed message by `zulip_sending` and the emptied box
+    require("zulip.outbox").submit(item, false)
     if rejected then
         vim.b[buf].zulip_sending = nil
         return
@@ -1135,12 +1144,14 @@ function M.open(conversation)
         local actions = {
             { keys.play, "play from the message under the cursor, or pause and resume", function()
                 if player.run then
+                    if player.paused() and speaking_now() then return end
                     player.toggle_pause()
-                else
+                    require("zulip.handsfree").human_pause(player.paused())
+                elseif not speaking_now() then
                     speak(buf, conversation)
                 end
             end },
-            { keys.read, "read from the message under the cursor", function() speak(buf, conversation) end },
+            { keys.read, "read from the message under the cursor", function() if not speaking_now() then speak(buf, conversation) end end },
             { keys.switch, "switch conversation (search the thread list)", function() require("zulip.switch").run() end },
             { keys.stop, "stop reading", function() player.stop() end },
             { keys.next_chunk, "next chunk", function() step(buf, conversation, "chunk", 1) end },

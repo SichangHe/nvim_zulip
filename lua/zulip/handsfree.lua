@@ -227,7 +227,11 @@ function act.draft(a) local reply = follow_shown(); if reply then show(reply, a.
 function act.send(a)
     -- 🧑 2026-12-19 "things get sent to the wrong thread": the core names the thread the end word was heard in; a reply dictated there goes there, not to a thread opened since
     local reply = (M.reply and a.thread and a.thread ~= "" and M.reply.thread == a.thread) and M.reply or follow_shown()
-    if not reply or not reply.buf then return end
+    if not reply or not reply.buf then
+        -- one step ended command mode, opened the reply and sent it: it never had a box (playtest 2026-12-23: "attention, yes please, tomato" said in command mode was lost)
+        open_reply(false)
+        reply = M.reply
+    end
     show(reply, a.text)
     if reply.buf and vim.api.nvim_buf_is_valid(reply.buf) then
         vim.api.nvim_buf_call(reply.buf, function() vim.cmd("silent write") end)
@@ -328,7 +332,7 @@ function step_now(tag, text, a, b, c, d)
             if M.strict or vim.env.ZULIP_STRICT_ACTIONS == "1" then error(("voice core: unknown action %q"):format(kind), 0) end
         end
     end
-    if M.reply and ((was_open and not open) or (open and command and not M.reply.command)) then   -- the reply ended, also when a command session opened in the same step
+    if M.reply and (not open or (open and command and not M.reply.command)) then   -- the reply ended, also when a command session opened in the same step
         local reply = M.reply
         M.reply = open and { command = true } or nil
         close_box(reply)   -- reading resumes by the core's Play (its one rule: after a session, reading that was playing or held comes back)
@@ -342,6 +346,11 @@ local function sync_dictating()
     if now_dictating ~= dictating then dictating = now_dictating; M.step(TAG.dictating, "", dictating and 1 or 0) end
 end
 
+--- The human paused (`on`) or resumed the reading by hand: the core is told, so that it starts nothing over the pause. It took the pause for a chunk that ended and answered
+--- Play, which undid it within 0.1 s (playtest 2026-12-23).
+function M.human_pause(on)
+    if M.on and lib then M.step(TAG.tap, "", on and 2 or 3) end
+end
 --- One chunk of the reading ended and the next one started (inside one audio file the player plays them back to back): the core may put a sound between them.
 function M.boundary()
     if not (M.on and was_playing) then return end
