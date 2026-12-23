@@ -140,10 +140,14 @@ function S.reply_after_stopped_read_reads_new_only(e2e)
     w.reply("please go on")
     e2e.wait("the reply is posted", function() return #posts(e2e) > 0 end)
     vim.wait(4000)
+    -- 🧑 2026-12-23 "if I have auto play off and voice control on, it still plays. Okay. When I exit input mode": what is unread waits for autoplay (or "resume")
+    config.voice.autoplay = true
+    hf.push_config()
+    vim.wait(4000)
     local reads = vim.tbl_filter(function(l) return l:find("conversation: reading ", 1, true) end, voice.log_lines())
     local again = vim.tbl_filter(function(l) return l:find("from message " .. ids.one, 1, true) ~= nil end, vim.list_slice(voice.log_lines(), stopped_at + 1))
     e2e.ck("the read message cut by hand is never read again", #again == 0, { again = again, reads = reads })
-    e2e.ck("the new message is read after the reply", vim.iter(reads):any(function(l) return l:find("from message " .. ids.two, 1, true) ~= nil end), reads)
+    e2e.ck("the new message is read once autoplay is on", vim.iter(reads):any(function(l) return l:find("from message " .. ids.two, 1, true) ~= nil end), reads)
 end
 
 --- The agent replaces the message being read (delete, then post) right around the human's reply: the reply is posted once, the new text is read from the chunk reached,
