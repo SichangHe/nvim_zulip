@@ -152,6 +152,7 @@ end
 local function dir()
     return "/tmp/nvim_zulip_tts_" .. vim.fn.getpid()
 end
+vim.api.nvim_create_autocmd("VimLeavePre", { group = vim.api.nvim_create_augroup("zulip_local_tts", {}), callback = function() vim.fn.delete(dir(), "rf") end })
 
 local trace = require("zulip.trace")
 
