@@ -14,13 +14,13 @@ if sys.argv[1:2] != ["record"]:
 def done(*_):
     sys.stderr.write("\nspeech_seconds=1.0 finalize_seconds=0.1\n"); sys.stderr.flush(); log("record_end"); os._exit(0)
 signal.signal(signal.SIGINT, done); signal.signal(signal.SIGTERM, done)
+pos = os.path.getsize(os.environ["E2E_MIC"])   # what was said before this start is not heard; read before the start is told, or the test's first word fell in between
 log("record_start", n=sum(1 for l in open(os.environ["E2E_LOG"]) if '"record_start"' in l) + 1)
 out = sys.stderr
 out.write("recording; press Control-C to finish\n"); out.flush()
 path, t0 = os.environ["E2E_MIC"], time.time()
 beat_at = time.time()
 last, last_at, repeat_s = None, 0, float(os.environ.get("E2E_REPEAT_S", "0.5"))
-pos = os.path.getsize(path)   # what was said before this start is not heard
 while True:
     with open(path) as f:
         f.seek(pos)
