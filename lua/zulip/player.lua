@@ -280,6 +280,24 @@ function M.chunk_range(lines, item, idx, sentence)
     return { tokens[a].row, tokens[a].s, tokens[z].row, tokens[z].e }
 end
 
+--- The chunk (0-based) of `message` to read from for a cursor at `row`, `col` (0-based) of the message's `lines` (its content as shown): the one under the cursor, else the next one below.
+--- Past the last one, and in it when nothing follows the message (`newest`: where the cursor stands after a thread was opened): the whole message, 0.
+-- 🧑 2026-12-23 "I should be able to start a playback in a finer granularity instead of just a message. Currently, if I press I in the middle of a message, it just starts playing at the front."
+function M.chunk_at(lines, message, row, col, newest)
+    local item = item_of(message)
+    for idx = 0, item.n - 1 do
+        local block = item.blocks[item.block_of[idx + 1]]
+        if block and row <= block.last then
+            local range = row >= block.first and M.chunk_range(vim.list_slice(lines, block.first + 1, block.last + 1), item, idx)
+            local last_of_block = item.block_of[idx + 2] ~= item.block_of[idx + 1]
+            if row < block.first or last_of_block or (range and (block.first + range[3] > row or (block.first + range[3] == row and range[4] > col))) then
+                return (newest and idx == item.n - 1) and 0 or idx
+            end
+        end
+    end
+    return 0
+end
+
 --- The cursor goes to `row`, `col` of the reading's window when following; the move is not counted as the human's.
 local function move_cursor(run, row, col)
     if not run.following then
@@ -668,6 +686,7 @@ local function start_process(run, gen)
         local align = #wav.fmt >= 14 and (wav.fmt:byte(13) + 256 * wav.fmt:byte(14)) or 2
         local skip = math.floor(offset_ms / 1000 * wav.bytes_per_s / align) * align
         -- the lead-in absorbs the output device's start-up (it can swallow or ramp up the first ~100 ms): silence plays first, the first word starts at full level
+        if skip > 0 then wav = require("zulip.local_tts").ramp_in(wav, skip) end   -- a start in the middle of a wave is a click
         local lead = wav.fmt:byte(15) == 16 and math.floor(lead_ms * speed / 1000 * wav.bytes_per_s / align) * align or 0
         bytes = require("zulip.local_tts").join_wavs({ { fmt = wav.fmt, data = ("\0"):rep(lead) .. wav.data:sub(skip + 1), bytes_per_s = wav.bytes_per_s } })
     else

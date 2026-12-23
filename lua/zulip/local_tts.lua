@@ -3,6 +3,7 @@
 -- One long-lived `wtts --lines DIR` (through `config.voice.via` when Neovim runs remotely) keeps the model loaded:
 -- each text line in, one WAV path out. The WAVs of a batch are joined into one bundle shaped like the service's.
 local config = require("zulip.config")
+local ffi = require("ffi")
 local M = {}
 
 --- The engine answers one line at a time and cannot cancel, so jobs wait here and only one is on the engine (`inflight`):
@@ -45,6 +46,49 @@ function M.parse_wav(bytes)
     end
     local channels, rate, bits = u16(fmt, 3), u32(fmt, 5), u16(fmt, 15)
     return { fmt = fmt, data = data, bytes_per_s = rate * channels * bits / 8 }
+end
+
+local function samples_of(wav)
+    if wav.fmt:byte(15) ~= 16 or u16(wav.fmt, 3) ~= 1 then return nil end   -- 16-bit mono, as the engine writes
+    local n = math.floor(#wav.data / 2)
+    local x = ffi.new("int16_t[?]", math.max(n, 1))
+    ffi.copy(x, wav.data, n * 2)
+    return x, n
+end
+--- 🧑 2026-12-23 "text to speech ... It makes these explosive sounds": a clip is looked at before it plays. Noise at full level (neighbouring samples `BURST` apart on average over 20 ms, which
+--- no speech reaches) is silenced, half a sample at the end (it would turn all that is joined after it into noise) is dropped; both are logged, with the clip's peak.
+M.BURST = 12000
+function M.defuse(wav, what)
+    local x, n = samples_of(wav)
+    if not x then return wav end
+    local odd = #wav.data % 2 == 1
+    local size, peak, bursts, clipped = math.max(1, math.floor(wav.bytes_per_s / 2 / 50)), 0, 0, 0
+    for from = 0, n - 1, size do
+        local to, sum = math.min(n, from + size), 0
+        for i = from, to - 1 do
+            local a = math.abs(x[i])
+            if a > peak then peak = a end
+            if a >= 32767 then clipped = clipped + 1 end
+            if i > from then sum = sum + math.abs(x[i] - x[i - 1]) end
+        end
+        if to - from > 1 and sum / (to - from - 1) > M.BURST then
+            bursts = bursts + 1
+            ffi.fill(x + from, (to - from) * 2)
+        end
+    end
+    if bursts > 0 or odd or clipped > 50 then
+        require("zulip.voice").log("local tts: %s: %d ms of full-level noise silenced%s, peak %d, %d samples at the limit", what, bursts * 20, odd and ", half a sample dropped" or "", peak, clipped)
+    end
+    if bursts == 0 and not odd then return wav end
+    return { fmt = wav.fmt, data = ffi.string(x, n * 2), bytes_per_s = wav.bytes_per_s }
+end
+--- `wav` with the 5 ms after byte `skip` of its samples rising from silence: playback starts there.
+function M.ramp_in(wav, skip)
+    local x, n = samples_of(wav)
+    if not x then return wav end
+    local from, len = math.floor(skip / 2), math.floor(wav.bytes_per_s / 2 / 200)
+    for i = 0, math.min(len, n - from) - 1 do x[from + i] = x[from + i] * i / len end
+    return { fmt = wav.fmt, data = ffi.string(x, n * 2), bytes_per_s = wav.bytes_per_s }
 end
 
 --- One WAV from several of the same format, with each part's start in milliseconds.
@@ -228,7 +272,7 @@ local function render(text, on_done, traced, front)
                 if not wav then
                     return on_done("not a WAV file: " .. path)
                 end
-                on_done(nil, wav)
+                on_done(nil, M.defuse(wav, ("job %d"):format(job.n)))
             end
             if #config.voice.via == 0 then
                 -- the file is local: read and remove it here, no `cat`/`rm` processes

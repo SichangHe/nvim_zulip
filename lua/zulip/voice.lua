@@ -1025,21 +1025,48 @@ function M.earcon(kind, then_do)
     return M.play_earcon(kind, then_do)
 end
 
+M.EARCON_NOTE_S = 0.1
+local tones = {}   -- notes -> WAV
+--- The play command for a prompt or tone, `on_first(ms)` when its player reports the first sound (ffplay's status line; as in `player.lua`).
+local function play_now(bytes, on_exit)
+    local cmd, asked, first = vim.deepcopy(config.voice.play_cmd), vim.uv.now(), nil
+    local opts = { stdin = bytes, text = false }
+    for i, a in ipairs(cmd) do
+        if cmd[1]:match("ffplay$") and a == "-loglevel" and cmd[i + 1] == "quiet" then
+            cmd[i + 1] = "info"
+            opts.stderr = function(_, chunk) if chunk and not first then first = vim.uv.now() end end
+        end
+    end
+    return spawn(cmd, opts, function(result)
+        -- 🧑 2026-12-23 "sometimes. You don't play the notification sounds": what the player did tells whether it sounded
+        log("sound: first audio after %s ms (approximate), player ended after %d ms with code %s%s", first and tostring(first - asked) or "?", vim.uv.now() - asked, tostring(result and result.code),
+            result and (result.signal or 0) ~= 0 and (", stopped by signal " .. result.signal) or "")
+        -- the output device is awake: speech that follows needs only the short lead-in (it waited 600 ms after a tone)
+        if first or (result and result.code == 0) then require("zulip.player").audio_end_ms = vim.uv.now() end
+        on_exit()
+    end)
+end
+
 --- Plays the tone `kind` now (the core said so), then calls `then_do`.
 function M.play_earcon(kind, then_do)
-    -- the web app's sounds (recorder.mjs EARCON_NOTES, 0.14 s per note, 0 = a rest), so both clients sound the same
+    -- the web app's sounds (recorder.mjs EARCON_NOTES, 0.1 s per note, 0 = a rest), so both clients sound the same
+    -- 🧑 2026-12-23 "notification sounds should be as fast as possible to not mask. Things I would say.": 0.14 s before; made once per kind
     local notes = M.EARCON_NOTES[kind] or M.EARCON_NOTES.error
-    local pcm, rate, note_s = {}, 16000, 0.14
-    for _, hz in ipairs(notes) do
-        for i = 0, rate * note_s - 1 do
-            local edge = math.min(1, i / 160, (rate * note_s - i) / 480)
-            pcm[#pcm + 1] = le(math.floor(hz > 0 and 15000 * edge * math.sin(2 * math.pi * hz * i / rate) or 0) % 65536, 2)
+    local rate, note_s = 16000, M.EARCON_NOTE_S
+    if not tones[notes] then
+        local pcm = {}
+        for _, hz in ipairs(notes) do
+            for i = 0, rate * note_s - 1 do
+                local edge = math.min(1, i / 160, (rate * note_s - i) / 480)
+                pcm[#pcm + 1] = le(math.floor(hz > 0 and 15000 * edge * math.sin(2 * math.pi * hz * i / rate) or 0) % 65536, 2)
+            end
         end
+        tones[notes] = wav(table.concat(pcm))
     end
     local ms = #notes * note_s * 1000
     require("zulip.audio").play({ max_ms = ms + 3000 }, function(done)
         M.mute_until_ms = vim.uv.now() + ms + 350   -- + the player's start-up delay; kept short so a command spoken right after the beep is not zeroed
-        local proc = spawn(config.voice.play_cmd, { stdin = wav(table.concat(pcm)), text = false }, function()
+        local proc = play_now(tones[notes], function()
             done()
             if then_do then then_do() end
         end)
@@ -1114,7 +1141,7 @@ function M.say(text, then_do)
             require("zulip.audio").play({ max_ms = (bundle.durationMs or 1500) + 3000 }, function(play_done)
                 log("say %q: playing (%d ms after asked)", text, vim.uv.now() - asked)
                 M.mute_until_ms = vim.uv.now() + (bundle.durationMs or 1500) + 350
-                local proc = spawn(config.voice.play_cmd, { stdin = bundle.bytes, text = false }, function()
+                local proc = play_now(bundle.bytes, function()
                     finish(true)
                     play_done()
                 end)

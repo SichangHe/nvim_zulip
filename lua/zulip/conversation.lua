@@ -256,14 +256,21 @@ local function speaking_now()
     return true
 end
 
---- Read aloud from the message under the cursor of `buf`.
-local function speak(buf, conversation)
+--- Read aloud from the message under the cursor of `buf`; `here`: from the part of it under the cursor.
+local function speak(buf, conversation, here)
     local shown = M.shown[buf]
-    local at = shown and M.span_at(shown.spans, vim.api.nvim_win_get_cursor(0)[1])
+    local cursor = vim.api.nvim_win_get_cursor(0)
+    local at = shown and M.span_at(shown.spans, cursor[1])
     if not at then
         return fail("no message here")
     end
-    read_from(buf, conversation, at.id, 0)
+    local message = here and vim.iter(shown.messages):find(function(m) return m.id == at.id end)
+    local idx = 0
+    if message then
+        local first, newest = at.first, shown.spans[#shown.spans] == at   -- `first`: the row (0-based) of the content's first line, below the header
+        idx = player.chunk_at(vim.api.nvim_buf_get_lines(buf, first, -1, false), message, cursor[1] - 1 - first, cursor[2], newest)
+    end
+    read_from(buf, conversation, at.id, idx)
 end
 
 --- Continue the reading of `conversation` (buffer `buf`) where it stopped, if it stopped before the end (the core keeps where). Returns whether it started.
@@ -1142,16 +1149,16 @@ function M.open(conversation)
         M.ctxs[conversation.key] = handsfree_ctx
         -- Frequent actions are single keys; rare ones sit behind `prefix`.
         local actions = {
-            { keys.play, "play from the message under the cursor, or pause and resume", function()
+            { keys.play, "play from the cursor, or pause and resume", function()
                 if player.run then
                     if player.paused() and speaking_now() then return end
                     player.toggle_pause()
                     require("zulip.handsfree").human_pause(player.paused())
                 elseif not speaking_now() then
-                    speak(buf, conversation)
+                    speak(buf, conversation, true)
                 end
             end },
-            { keys.read, "read from the message under the cursor", function() if not speaking_now() then speak(buf, conversation) end end },
+            { keys.read, "read the message under the cursor from its start", function() if not speaking_now() then speak(buf, conversation) end end },
             { keys.switch, "switch conversation (search the thread list)", function() require("zulip.switch").run() end },
             { keys.stop, "stop reading", function() player.stop() end },
             { keys.next_chunk, "next chunk", function() step(buf, conversation, "chunk", 1) end },

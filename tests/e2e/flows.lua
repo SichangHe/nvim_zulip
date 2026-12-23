@@ -194,6 +194,39 @@ function S.restore_brings_a_cancelled_reply_back(e2e)
     e2e.ck("it is posted once, whole", #sent == 1 and vim.inspect(sent):lower():find("fix the build first and tell me", 1, true) ~= nil and not vim.inspect(sent):lower():find("restore"), sent)
 end
 
+--- 🧑 2026-12-23 "I should be able to start a playback in a finer granularity ... Currently, if I press I in the middle of a message, it just starts playing at the front."
+function S.play_from_the_cursor(e2e)
+    require("zulip.config").voice.autoplay = false
+    e2e.start({ ms_per_char = 25, seed = function(w)
+        w.post("alpha", report("alpha one", 4), { unread = false })
+        w.post("alpha", report("alpha two", 3), { unread = false })
+    end })
+    require("zulip.config").voice.autoplay = false
+    local buf = e2e.open("alpha")
+    local conv, player, keys = require("zulip.conversation"), require("zulip.player"), require("zulip.config").voice.keys
+    buf = type(buf) == "number" and buf or conv.bufs[conv.current.key]
+    vim.api.nvim_set_current_win(vim.fn.bufwinid(buf))
+    local function play_at(pattern, below, key)
+        player.stop(); vim.wait(300)
+        local row
+        for i, line in ipairs(vim.api.nvim_buf_get_lines(buf, 0, -1, false)) do if line:find(pattern, 1, true) then row = i + (below or 0) end end
+        vim.api.nvim_win_set_cursor(0, { row, below and 0 or 25 })
+        vim.api.nvim_feedkeys(key or keys.play, "x", false)
+        e2e.wait("a reading starts at " .. pattern, function() return player.run and player.run.state == "playing" end)
+        local run = player.run
+        return run.items[run.i].chunks[run.idx + 1] or ""
+    end
+    local third = play_at("Paragraph 3 of the alpha one")
+    e2e.ck("the paragraph under the cursor", third:find("aragraph 3 of the alpha one") ~= nil, third)
+    local next_one = play_at("Paragraph 1 of the alpha one", 1)
+    e2e.ck("between two paragraphs: the next one", next_one:find("aragraph 2 of the alpha one") ~= nil, next_one)
+    local whole = play_at("Paragraph 3 of the alpha one", nil, keys.read)
+    e2e.ck("the read key: the whole message", whole:find("aragraph 1 of the alpha one") ~= nil, whole)
+    local newest = play_at("Paragraph 3 of the alpha two")
+    e2e.ck("on the last line of the thread, where it opens: the whole newest message", newest:find("aragraph 1 of the alpha two") ~= nil, newest)
+    player.stop()
+end
+
 --- The agent replaces the message being read (delete, then post) right around the human's reply: the reply is posted once, the new text is read from the chunk reached,
 --- and the reply never counts as the replacement.
 function S.reply_around_replace(e2e)
