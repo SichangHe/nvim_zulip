@@ -84,8 +84,12 @@ function S.reply_cut_then_arrival_continues(e2e)
     e2e.voice_on()
     -- the reading must be heard, not only synthesized: wtts makes chunks ahead before the voice-on earcon (which holds the reading) has ended, and a start word
     -- in that window cuts the reading before its first audio, so the reply rightly reads it again from chunk 0 (its look-ahead is synthesized twice)
-    e2e.wait("the reading plays", function() return #speech_starts(e2e) > 0 end, 15000)
-    vim.wait(300)
+    -- (one that starts together with the voice-on tone is cut by it after some ms and starts again behind it)
+    e2e.wait("the reading plays", function()
+        local last = e2e.events("play", nil, function(e) return e.rate == 24000 end)
+        last = last[#last]
+        return last ~= nil and last.ev == "play_start" and e2e.now() > last.at + 300
+    end, 15000)
     w.mic("kws", "ATTENTION")
     e2e.wait("the reply opens", function() return require("zulip.handsfree").reply ~= nil end)
     vim.wait(300)
@@ -511,8 +515,8 @@ local function reload_midway(e2e, newer_core, mid_dictation)
     if newer_core then e2e.ck("the new core runs", require("zulip.core").loaded_path:find("newer-core", 1, true) ~= nil, require("zulip.core").loaded_path) end
     e2e.wait("voice control is on again", function() return require("zulip.handsfree").on end, 8000)
     vim.wait(2500)
-    -- the tone is played inside the reload, before the spy can be put on the new modules: it is the one 4-note (560 ms) tone on the line
-    local reload_tones = e2e.events("play", "play_start", function(e) return e.rate == 16000 and e.ms == 560 end)
+    -- the tone is played inside the reload, before the spy can be put on the new modules: it is the one 4-note tone on the line (400 ms, 100 ms of silence behind it, perhaps 100 before)
+    local reload_tones = e2e.events("play", "play_start", function(e) return e.rate == 16000 and (e.ms == 500 or e.ms == 600) end)
     -- since agent_manager dfaa82b the core says "The app was reloaded." instead of the tone; either is the one reload notice
     local reload_said = #vim.tbl_filter(function(t) return t:find("app was reloaded", 1, true) or t:find("应用已重新加载", 1, true) end, e2e.spoken())
     e2e.ck("the reload is heard: one reload tone or notice, none over a dictation", #reload_tones + reload_said == (mid_dictation and 0 or 1), { tones = reload_tones, spoken = e2e.spoken() })

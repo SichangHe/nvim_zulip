@@ -1032,7 +1032,15 @@ function M.earcon(kind, then_do)
 end
 
 M.EARCON_NOTE_S = 0.1
-local tones = {}   -- notes -> WAV
+--- Silence after a tone. ffplay on macOS quits before its last buffer is out: a 0.1 s tone lost its last 30 ms, longer ones 20 ms, cut hard (measured 2026-12-24 with its output going to a
+--- file; none lost with 100 ms of silence behind it, and none on Linux).
+M.EARCON_TAIL_MS = 100
+--- Silence before a tone when no sound of ours played for a while: a speaker that slept swallows the start of a sound (🧑 2026-12-06, for speech), and a tone is hardly longer than that. 0 when it is awake.
+function M.earcon_lead_ms()
+    local player = require("zulip.player")
+    return player.audio_end_ms and vim.uv.now() - player.audio_end_ms < player.WARM_MS and 0 or player.LEAD_IN_MS
+end
+local tones = {}   -- notes -> samples
 --- The play command for a prompt or tone, `on_first(ms)` when its player reports the first sound (ffplay's status line; as in `player.lua`).
 local function play_now(bytes, on_exit)
     local cmd, asked, first = vim.deepcopy(config.voice.play_cmd), vim.uv.now(), nil
@@ -1067,12 +1075,14 @@ function M.play_earcon(kind, then_do)
                 pcm[#pcm + 1] = le(math.floor(hz > 0 and 15000 * edge * math.sin(2 * math.pi * hz * i / rate) or 0) % 65536, 2)
             end
         end
-        tones[notes] = wav(table.concat(pcm))
+        pcm[#pcm + 1] = ("\0\0"):rep(rate * M.EARCON_TAIL_MS / 1000)
+        tones[notes] = table.concat(pcm)
     end
-    local ms = #notes * note_s * 1000
+    local lead_ms = M.earcon_lead_ms()
+    local ms = #notes * note_s * 1000 + lead_ms
     require("zulip.audio").play({ max_ms = ms + 3000 }, function(done)
         M.mute_until_ms = vim.uv.now() + ms + 350   -- + the player's start-up delay; kept short so a command spoken right after the beep is not zeroed
-        local proc = play_now(tones[notes], function()
+        local proc = play_now(wav(("\0\0"):rep(rate * lead_ms / 1000) .. tones[notes]), function()
             done()
             if then_do then then_do() end
         end)
