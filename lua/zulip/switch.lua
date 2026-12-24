@@ -158,10 +158,20 @@ function M.run(query)
     if not query or query == "" then
         return choose(rows)
     end
-    local found = M.matches(query, rows)
-    if #found == 0 then
-        return vim.notify("zulip: no conversation like " .. query, vim.log.levels.WARN)
-    end
+    local found
+    require("zulip.sidebar").find_or_fetch(function()
+        found = M.matches(query, require("zulip.sidebar").rows)
+        if #found > 0 then
+            M.open_or_choose(query, found)
+        end
+        return #found > 0
+    end, function()
+        vim.notify("zulip: no conversation like " .. query, vim.log.levels.WARN)
+    end)
+end
+
+--- Open the only or exact match among `found`, else ask.
+function M.open_or_choose(query, found)
     if #found == 1 or M.squash(found[1].topic or found[1].name) == M.squash(query) then
         return require("zulip.conversation").open(found[1])
     end

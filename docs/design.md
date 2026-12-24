@@ -57,7 +57,9 @@ modules in `lua/zulip/`
         - narrow operators `channel` and `dm` need Zulip server 9+
     - `reload_changed`: reloads a displayed buffer when `b:zulip_newest_id` differs from the list's `newest_id`
     - `goto_tag` (`gf`): `tag` takes `NAME` from `[NAME]`, `NAME.md` or a bare word; opens the sidebar row whose topic equals it ignoring case, in the current window; no match runs the built-in `gf`
-        - only listed conversations are found, i.e. topics among the newest `n_recent` messages
+        - 🧑 "should work, regardless. Of whether there is exists messages from that agent"
+        - the list has the newest `n_recent` messages' topics, then every other AMH topic of a task that is not closed (`GET /users/me/ID/topics`, at most once a minute); amh opens a topic for each agent
+        - a name not listed: the topics are fetched anew once (`sidebar.find_or_fetch`; also for `[switch: ]` lines and `:ZulipSwitch NAME`)
     - `compose`: one `acwrite` buffer; `BufWriteCmd` sends, so `:w` works
     - `send`: `POST /messages`, `type` `stream` or `direct`; then deletes the compose buffer and reloads
         - each message moves through the core's `outbox` machine: after a post with no answer it is looked for among the conversation's 50 newest messages (own, same text, sent since) before any new post, so it is never posted twice

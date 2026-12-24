@@ -108,6 +108,61 @@ function M.add_open_tasks(conversations, subscriptions)
             have[key] = true
         end
     end
+    -- 🧑 "In Neovim and agent command to switch to those agents should work, regardless. Of whether there is exists messages from that agent":
+    -- every topic of AMH (amh opens one for each agent) gets a row, newest first, except a closed task's
+    if amh.is_muted then
+        return
+    end
+    local closed = require("zulip.voice").closed
+    for _, topic in ipairs(M.topics) do
+        local key = amh.stream_id .. "/" .. topic.name:lower()
+        if not have[key] and not closed[topic.name] then
+            conversations[#conversations + 1] = { key = key, name = "AMH > " .. topic.name, stream_id = amh.stream_id, channel = "AMH", topic = topic.name, n_unread = 0, newest_id = topic.max_id }
+            have[key] = true
+        end
+    end
+end
+
+--- All topics of the AMH channel, newest first: `{ name, max_id }`.
+M.topics = {}
+local topics_at
+
+--- Fetch `M.topics` when the last fetch is over `max_age_ms` old, then call `on_done()`; a failed fetch keeps the old ones.
+local function with_topics(subscriptions, max_age_ms, on_done)
+    local amh = vim.iter(subscriptions):find(function(sub) return sub.name == "AMH" end)
+    if not amh or topics_at and vim.uv.now() - topics_at < max_age_ms then
+        return on_done()
+    end
+    api.request("GET", ("/users/me/%d/topics"):format(amh.stream_id), {}, function(_, reply)
+        if reply and reply.topics then
+            M.topics, topics_at = reply.topics, vim.uv.now()
+        end
+        on_done()
+    end, nil, "background")
+end
+
+--- Call `find()`; when it returns false, fetch the topics anew, add their rows and call it once more. `on_missing()` runs when that fails too.
+function M.find_or_fetch(find, on_missing)
+    if find() then
+        return
+    end
+    api.connect(config.zuliprc, function(err)
+        if err then
+            return on_missing()
+        end
+        with_subscriptions(function(subs)
+            subs = subs and subs.subscriptions or {}
+            with_topics(subs, 0, function()
+                M.add_open_tasks(M.rows, subs)
+                if M.buf and vim.api.nvim_buf_is_valid(M.buf) then
+                    M.render(M.rows)
+                end
+                if not find() then
+                    on_missing()
+                end
+            end)
+        end)
+    end)
 end
 
 function M.conversations(messages, my_id)
@@ -232,6 +287,8 @@ local function render(conversations)
     end
 end
 
+M.render = render
+
 --- Fetch priorities from the voice service (once, and every 5 minutes) and reorder the list.
 local function refresh_priorities()
     require("zulip.voice").refresh_priorities(function()
@@ -272,11 +329,12 @@ function M.refresh()
             if started ~= generation then
                 return
             end
-            M.refreshing = false
             if not vim.api.nvim_buf_is_valid(M.buf) then
+                M.refreshing = false
                 return stop()
             end
             if get_err then
+                M.refreshing = false
                 if not retry_timer then
                     retry_timer = vim.defer_fn(function()
                         retry_timer = nil
@@ -289,6 +347,14 @@ function M.refresh()
             end
             local fetched = vim.uv.now()
             M.last_full = fetched
+            with_topics(subs and subs.subscriptions or {}, 60000, function()
+            if started ~= generation then
+                return
+            end
+            M.refreshing = false
+            if not vim.api.nvim_buf_is_valid(M.buf) then
+                return stop()
+            end
             local conversations = M.conversations(reply.messages, api.account.user_id)
             M.add_open_tasks(conversations, subs and subs.subscriptions or {})
             render(conversations)
@@ -313,6 +379,7 @@ function M.refresh()
                 M.pending = false
                 M.refresh()
             end
+            end)
         end, nil, "background")
         end)
     end)

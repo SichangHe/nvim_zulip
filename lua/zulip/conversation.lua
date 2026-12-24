@@ -1032,9 +1032,20 @@ end
 --- Open the channel topic named by the tag under the cursor; otherwise run the built-in `gf`.
 function M.goto_tag()
     local word = vim.fn.expand("<cWORD>")
-    if not open_tag(M.tag(word)) and not pcall(vim.cmd.normal, { "gf", bang = true }) then
-        vim.notify(("zulip: no listed topic or file named %s"):format(M.tag(word) or word), vim.log.levels.WARN)
+    local tag, win = M.tag(word), vim.api.nvim_get_current_win()
+    if open_tag(tag) or pcall(vim.cmd.normal, { "gf", bang = true }) then
+        return
     end
+    local function missing()
+        vim.notify(("zulip: no topic or file named %s"):format(tag or word), vim.log.levels.WARN)
+    end
+    if not tag then
+        return missing()
+    end
+    require("zulip.sidebar").find_or_fetch(function()
+        -- the human may have moved on while the topics were fetched
+        return vim.api.nvim_get_current_win() ~= win or open_tag(tag)
+    end, missing)
 end
 
 -- 🧑 "The agent switching control should also work in nvim"
@@ -1055,9 +1066,11 @@ function M.switch_to(buf, messages)
     player.after_reading(function()
         if vim.api.nvim_win_is_valid(win) then
             vim.api.nvim_set_current_win(win)
-            if not open_tag(task) then
+            require("zulip.sidebar").find_or_fetch(function()
+                return vim.api.nvim_get_current_win() ~= win or open_tag(task)
+            end, function()
                 vim.notify("zulip: no conversation for " .. task, vim.log.levels.WARN)
-            end
+            end)
         end
     end)
 end
