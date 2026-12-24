@@ -179,6 +179,9 @@ end
 -- the core now believes nothing plays: the next poll that sees the reading play reports it as a start (else a chunk the core paused and played again between
 -- two polls looked unchanged, the core's `Play` was never answered and the reading went on unknown to it: voice core sim `fuzz_polling_shell`, 2026-12-18)
 function act.pause() was_playing = false if player.run and not player.paused() then player.toggle_pause() end end
+local function now_on(name) -- "Now on X": the topic without its channel
+    return "Now on " .. ((name:match("([^>]*)$") or name):gsub("^%s+", ""):gsub("[_>]", " "))
+end
 function act.sound(a)
     -- 🧑 2026-12-13 "it doesn't play. starting indicator sound some of the times": every sound is logged when the core asks for it and when it ends, so a missing one shows
     local what = a.waiting and "waiting" or a.earcon and ("earcon " .. a.earcon) or a.urgent and ("urgent " .. a.urgent.topic) or a.announce and ("announce " .. a.announce) or ("say " .. words(a.say))
@@ -190,13 +193,13 @@ function act.sound(a)
         local topic = (a.urgent.topic:gsub("^urgent [>·] ", ""):gsub("[_>]", " "))
         return voice.play_earcon("notice", a.urgent.speak and function() voice.say("Urgent message from " .. topic, done) end or done)
     end
-    local text = a.announce and ("Now on " .. ((a.announce:match("([^>]*)$") or a.announce):gsub("^%s+", ""):gsub("[_>]", " "))) or words(a.say)
+    local text = a.announce and now_on(a.announce) or words(a.say)
     if text == "" then return done() end
     -- 🧑 "Indicator sounds sometimes disappear": speech that fails or times out (e.g. "Connection lost." with the voice service unreachable) becomes a tone, never silence
     voice.say(text, function(ok) if ok == false then voice.log("voice core: %q could not be spoken: a tone instead", text); voice.play_earcon("notice", done) else done() end end)
 end
 function act.warm(a) -- the core's `Warm`: "Now on X" of the next and previous thread, made ahead
-    voice.warm_say(vim.tbl_map(function(n) return "Now on " .. ((n:match("([^>]*)$") or n):gsub("^%s+", ""):gsub("[_>]", " ")) end, a.names))
+    voice.warm_say(vim.tbl_map(now_on, a.names))
     -- and the first chunks of each one's first unread message (from the conversation's cache: no fetch), through local wtts, one at a time behind everything asked for
     local conv, api = require("zulip.conversation"), require("zulip.api")
     for _, name in ipairs(a.names) do

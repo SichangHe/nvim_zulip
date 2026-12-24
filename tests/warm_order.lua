@@ -19,7 +19,7 @@ voice.warm_say = function(texts) vim.list_extend(said, texts) end
 voice.warm_chunks = function(message) chunks[#chunks + 1] = message.id end
 conv.open = function(row) opened[#opened + 1] = row.key end
 local rows = {}
-for _, n in ipairs({ "alpha", "beta", "gamma", "delta" }) do rows[#rows + 1] = { key = n, name = n } end
+for _, n in ipairs({ "alpha", "beta", "gamma", "delta" }) do rows[#rows + 1] = { key = n, name = n == "alpha" and "agents > alpha" or n } end -- the channel is not said
 require("zulip.sidebar").rows = rows
 local api = require("zulip.api")
 api.account = api.account or { user_id = 7 }
