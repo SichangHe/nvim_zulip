@@ -216,11 +216,15 @@ end
 
 --- While any request waits, read the relay channel every `FALLBACK_MS` (one shared request): the
 --- event queue can lose results across reconnects or stalled polls.
+--- After `EAGER_MS` without a new request every third time only: a relay that does not answer took 20 of the 60 calls a minute.
+local EAGER_MS = 15000
 function M.watch()
+    M.asked_at = vim.uv.now()
     if M.watching then
         return
     end
     M.watching = vim.uv.new_timer()
+    local tick = 0
     M.watching:start(FALLBACK_MS, FALLBACK_MS, vim.schedule_wrap(function()
         if next(waiters) == nil then
             M.watching:stop()
@@ -228,6 +232,8 @@ function M.watch()
             M.watching = nil
             return
         end
+        tick = tick + 1
+        if vim.uv.now() - M.asked_at > EAGER_MS and tick % 3 ~= 0 then return end
         local narrow = { { operator = "channel", operand = M.relay_id } }
         api.request("GET", "/messages", { narrow = narrow, anchor = "newest", num_before = 50, num_after = 0, apply_markdown = false }, function(_, back)
             for _, message in ipairs(back and back.messages or {}) do

@@ -52,6 +52,12 @@ def matches(m, narrow):
     return True
 
 
+def wanted(e, types, narrow):
+    if types and e["type"] not in types:
+        return False
+    return e["type"] != "message" or all(o != "stream" and o != "channel" or v in (STREAMS.get(e["message"]["stream_id"]), e["message"]["stream_id"]) for o, v in narrow)
+
+
 def handle(method, path, q, body):
     """Returns the JSON reply of an API call."""
     with lock:
@@ -70,6 +76,8 @@ def handle(method, path, q, body):
             stream = int(q["to"][0])
             m = make(HUMAN, stream, q.get("topic", [""])[0], q["content"][0])
             if stream == RELAY:
+                if m["subject"] == "ping":   # the voice service answers at once
+                    make(AGENT, RELAY, "result", json.dumps({"voice": 1, "op": "result", "id": json.loads(m["content"])["id"], "stt": "up", "tts": "up"}))
                 log(ev="relay_post", op=m["subject"], audio=(lambda c: c.get("audio") if isinstance(c, dict) else None)(json.loads(m["content"]) if m["content"].startswith("{") else None))   # a request to the voice service (`ping`, `log`, ...)
             else:
                 log(ev="post", id=m["id"], stream=STREAMS[stream], topic=m["subject"], content=m["content"])
@@ -83,14 +91,16 @@ def handle(method, path, q, body):
             push({"type": "update_message_flags", "op": q["op"][0], "flag": q["flag"][0], "messages": ids})
             return {"result": "success"}
         if path == "/register":
-            queues["q1"] = next_event[0]
-            return {"result": "success", "queue_id": "q1", "last_event_id": next_event[0], "event_queue_longpoll_timeout_seconds": 90}
+            qid = f"q{len(queues) + 1}"
+            queues[qid] = (json.loads(q.get("event_types", ["null"])[0]), json.loads(q.get("narrow", ["[]"])[0]))   # as Zulip: a queue gets only what it asked for
+            return {"result": "success", "queue_id": qid, "last_event_id": next_event[0], "event_queue_longpoll_timeout_seconds": 90}
         if path == "/events" and method == "GET":
             after = int(q["last_event_id"][0])
             deadline = time.time() + (0 if q.get("dont_block", ["false"])[0] == "true" else LONGPOLL_S)
-            while net_up[0] and not [e for e in events if e["id"] > after] and time.time() < deadline:
+            mine = lambda: [e for e in events if e["id"] > after and wanted(e, *queues.get(q.get("queue_id", [""])[0], (None, [])))]
+            while net_up[0] and not mine() and time.time() < deadline:
                 lock.wait(deadline - time.time())
-            fresh = [e for e in events if e["id"] > after]
+            fresh = mine()
             return {"result": "success", "events": fresh or [{"id": after, "type": "heartbeat"}]}
         if path == "/events" and method == "DELETE":
             return {"result": "success"}
