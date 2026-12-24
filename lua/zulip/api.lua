@@ -82,8 +82,10 @@ end
 --- Send a request as the connected account.
 -- 🧑 "make it so that there's never a chance that the web app hits the rate limit ever": the key's 200 calls a minute are shared;
 -- Neovim's share is 60 (web page 100, voice relay 20), held by the voice core's Verus-checked cap.
+-- Of these, `CALLS_FOR_SENDS` are kept for the human's own messages (playtest 2026-12-23: in a busy minute polls and loads used all 60, and a spoken reply waited 40 s).
 local CALLS_PER_MIN = 60
-local rate
+local CALLS_FOR_SENDS = 12
+local rate, send_rate
 --- Send a request as the connected account, once the call cap has a slot (it waits otherwise).
 --- Returns a job whose `kill(signal)` stops it, waiting or running; a stopped job answers `cancelled`.
 -- 🧑 2026-12-02 "an unread thread shows its new messages only after 20 s": calls waited their turn behind the sidebar's refreshes.
@@ -116,10 +118,10 @@ local function count(method, path, priority)
     end
 end
 
---- `priority`: `true` (urgent: what the human is waiting to see; takes the next slot ahead of every waiting call), `"background"`
+--- `priority`: `true` (urgent: what the human is waiting to see; takes the next slot ahead of every waiting call), `"send"` (urgent, and may use the calls kept for sends), `"background"`
 --- (prefetch, sidebar refresh: may use only the lower half of the cap, so half of it is always free for the rest), or nil (normal).
 function M.request(method, path, params, on_done, timeout_seconds, priority)
-    local urgent = priority == true
+    local urgent = priority == true or priority == "send"
     local low = priority == "background" and 1 or 0
     local core = require("zulip.core")
     local loaded, lib = pcall(core.lib)
@@ -127,7 +129,8 @@ function M.request(method, path, params, on_done, timeout_seconds, priority)
         vim.schedule(function() on_done(lib, nil, true) end)
         return { kill = function() end }
     end
-    rate = rate or lib.rate_new(CALLS_PER_MIN, CALLS_PER_MIN / 2, 60000)
+    rate = rate or lib.rate_new(CALLS_PER_MIN - CALLS_FOR_SENDS, CALLS_PER_MIN / 2, 60000)
+    send_rate = send_rate or lib.rate_new(CALLS_FOR_SENDS, CALLS_FOR_SENDS, 60000)
     local job = { queued_at = vim.uv.now() }
     local function leave_queue()
         if job.queued then
@@ -148,6 +151,10 @@ function M.request(method, path, params, on_done, timeout_seconds, priority)
             retry_at = core.now() + 20
         else
             retry_at = lib.rate_take(rate, core.now(), low)
+            if retry_at == retry_at and priority == "send" then
+                local kept = lib.rate_take(send_rate, core.now(), 0)
+                retry_at = kept ~= kept and kept or math.min(retry_at, kept)
+            end
             if retry_at ~= retry_at then retry_at = nil end -- NaN: granted
         end
         if retry_at then
@@ -175,6 +182,7 @@ function M.request(method, path, params, on_done, timeout_seconds, priority)
         job.proc = request(M.account, method, path, params, function(err, reply, offline, code)
             if code == "RATE_LIMIT_HIT" then -- another user of the key used it up: nobody here starts a call for a while
                 lib.rate_pause(rate, core.now() + 10000)
+                lib.rate_pause(send_rate, core.now() + 10000)
             end
             on_done(err, reply, offline, code)
         end, timeout_seconds)

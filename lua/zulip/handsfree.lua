@@ -310,6 +310,22 @@ function M.step(tag, text, a, b, c, d)
     if not ok then raised = {}; error(err, 0) end
     while stepping == 0 and #raised > 0 do local r = table.remove(raised, 1); M.step(r[1], r[2], r[3], r[4], r[5], r[6]) end
 end
+--- The core hears of a thread opened by hand a moment later, when its reading may play already: its "pause" (the old thread's reading) and "play" would then cut the first words and say
+--- them twice (playtest 2026-12-24). With no sound asked before the play, that reading just goes on; `watch` tells the core that it plays.
+local function keep_new_reading(recs)
+    local conv, run = require("zulip.conversation"), player.run
+    if not run or player.paused() or player.held() or not conv.current or run.buf ~= conv.bufs[conv.current.key] then return recs end
+    local rest, play = {}, false
+    for _, rec in ipairs(recs) do
+        local kind = rec:match("^[^\31]*")
+        if kind == "sound" and not play then return recs end
+        if kind == "play" then play = true elseif kind ~= "pause" then rest[#rest + 1] = rec end
+    end
+    if not play then return recs end
+    was_playing = false
+    return rest
+end
+
 function step_now(tag, text, a, b, c, d)
     text = text or ""
     local before = state()
@@ -321,7 +337,9 @@ function step_now(tag, text, a, b, c, d)
     if open and not was_open then decide_after_session() open_reply(command)
     -- one step can end a command session and open a reply (a sentence said in command mode, the command "restore"): without its box the reply was sent nowhere (2026-12-23)
     elseif open and not command and M.reply and M.reply.command then open_reply(false) end
-    for _, rec in ipairs(n > 0 and vim.split(out, "\30", { plain = true }) or {}) do
+    local recs = n > 0 and vim.split(out, "\30", { plain = true }) or {}
+    if tag == TAG.thread then recs = keep_new_reading(recs) end
+    for _, rec in ipairs(recs) do
         local f = vim.split(rec, "\31", { plain = true })
         local kind = f[1]
         local a_ = { id = tonumber(f[2]), text = f[2], ms = tonumber(f[2]) }

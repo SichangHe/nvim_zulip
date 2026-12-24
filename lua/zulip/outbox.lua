@@ -32,15 +32,27 @@ end
 local step
 
 local act = {}
+-- The core takes 30 s without an answer (`POST_DEADLINE_MS`) for "it may have arrived", looks for the message and posts it again. A post that still waited for the call cap then
+-- went out as well: the same reply twice (playtest 2026-12-23). One that has not started after `WAIT_MS` is withdrawn and reported as not sent; one that started ends within `POST_S`.
+local WAIT_MS, POST_S = 12000, 15
 function act.post(id)
     local it = items[id]
     if not it then return end
-    api.request("POST", "/messages", it.params, function(err, reply, offline, code)
+    local job, over
+    vim.defer_fn(function()
+        if over or not job or job.started_at then return end
+        over = true
+        job:kill(15)
+        step(2, id, 1, 0)
+    end, M.wait_ms or WAIT_MS)
+    job = api.request("POST", "/messages", it.params, function(err, reply, offline, code)
+        if over then return end
+        over = true
         it.err = err
         it.fatal = err ~= nil and code ~= nil and not offline and code ~= "RATE_LIMIT_HIT"
         -- 🧑 2026-12-04 "old messages are re-posted again and again": only an answer from Zulip itself is a refusal; no answer means the post may have arrived
         step(2, id, err and (it.fatal and 2 or (code == "RATE_LIMIT_HIT" and 1 or 3)) or 0, reply and reply.id or 0)
-    end, nil, true)
+    end, POST_S, "send")
 end
 function act.check(id)
     local it = items[id]
@@ -53,7 +65,7 @@ function act.check(id)
             list[#list + 1] = table.concat({ m.id, m.sender_id == (api.account or {}).user_id and 1 or 0, m.timestamp, m.content }, US)
         end
         step(3, id .. (#list > 0 and RS or "") .. table.concat(list, RS), err and 1 or 0)
-    end, nil, true)
+    end, POST_S, "send")
 end
 function act.state(id, name)
     local it = items[id]

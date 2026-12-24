@@ -55,7 +55,7 @@ ck("the text shows as sending at once", text():find("sending", 1, true) and text
 vim.wait(100, function() return #posts > 0 end, 1)
 local post_ms = posts[1] and (posts[1].at - t0) / 1e6 or math.huge
 ck("POST within 100 ms of Enter", post_ms < 100, post_ms)
-ck("POST is urgent", posts[1] and posts[1].urgent == true)
+ck("POST is urgent", posts[1] and posts[1].urgent == "send")
 vim.wait(100)
 ck("compose box is gone", not vim.api.nvim_buf_is_valid(compose))
 vim.wait(300, function() return not text():find("sending", 1, true) end, 5)
