@@ -85,7 +85,7 @@ function M.start(opts)
     opts = opts or {}
     vim.env.E2E_MS_PER_CHAR = tostring(opts.ms_per_char or M.MS_PER_CHAR)
     local port_file = dir .. "/port"
-    server = vim.system({ "python3", root .. "/tests/e2e/fake_zulip.py", port_file }, { text = true })
+    server = vim.system({ "python3", root .. "/tests/e2e/fake_zulip.py", port_file, tostring(vim.fn.getpid()) }, { text = true })
     vim.wait(5000, function() return vim.uv.fs_stat(port_file) and #vim.fn.readfile(port_file) > 0 end, 10)
     base = "http://127.0.0.1:" .. vim.fn.readfile(port_file)[1]
     M.t0, M.t0_uv = epoch_ms(), vim.uv.now()

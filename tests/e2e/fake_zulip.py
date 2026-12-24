@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A fake Zulip server for the end-to-end playtests: `fake_zulip.py PORT_FILE`. Standard library only, no secrets, no network but loopback.
+"""A fake Zulip server for the end-to-end playtests: `fake_zulip.py PORT_FILE [PARENT_PID]`. Standard library only, no secrets, no network but loopback.
 
 Serves the calls of the plugin (`/users/me`, `/users/me/subscriptions`, `/get_stream_id`, `/messages`, `/messages/flags[/narrow]`, `/register`, `/events`) as the real server answers them,
 and the test's control calls under `/_ctl/` (`post`, `delete`, `edit`, `state`). Everything that changes the world is appended as a JSON line to the file `$E2E_LOG`.
@@ -183,6 +183,15 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
+def end_with(parent):
+    """A test that was killed cannot stop its server: end once `parent` is no longer this process's parent (Linux and macOS)."""
+    while os.getppid() == parent:
+        time.sleep(1)
+    os._exit(0)
+
+
+if len(sys.argv) > 2:
+    threading.Thread(target=end_with, args=(int(sys.argv[2]),), daemon=True).start()
 server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
 server.daemon_threads = True
 with open(sys.argv[1], "w") as f:
