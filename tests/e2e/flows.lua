@@ -807,6 +807,28 @@ function S.segments_heard_again_as_one(e2e)
     e2e.ck("the reply is one sentence, nothing lost", posts(e2e)[1].content == "count the tasks using the ghost stuff, then steal from it. Now", posts(e2e))
 end
 
+-- A real join (`tests/stream_join.lua`): it ends in a comma, comes while the next sentence is said, and the partials after it keep the old wording.
+function S.a_join_that_ends_in_a_comma(e2e)
+    local w = e2e.start({ seed = function(w) w.post("alpha", report("alpha", 1), { unread = false }) end })
+    require("zulip.config").voice.join = true
+    e2e.open("alpha")
+    e2e.voice_on()
+    w.mic("kws", "ATTENTION")
+    e2e.wait("the reply opens", function() return require("zulip.handsfree").reply ~= nil end)
+    vim.wait(300)
+    local a, b = "Nor is Mr. Quilter's manner less interesting than his matter.", "He tells us that at this festive season of the year, with Christmas and roast beef looming before us"
+    w.say("attention " .. a) vim.wait(1300) w.commit(0, "attention " .. a)
+    w.say(b .. ".") vim.wait(1300) w.commit(1, b .. ".")
+    w.say("similes drawn from eating")
+    w.mic("join", "0 1 attention " .. a .. " " .. b .. ",")
+    vim.wait(800)
+    w.say("and its results occur most readily to the mind") vim.wait(500)
+    w.say("tomato") w.mic("kws", "TOMATO")
+    e2e.wait("the reply is posted", function() return #posts(e2e) > 0 end, 10000)
+    e2e.ck("the comma is taken, nothing is lost or said twice",
+        posts(e2e)[1].content == a .. " " .. b .. ", similes drawn from eating and its results occur most readily to the mind", posts(e2e))
+end
+
 --- Scenarios that fail on the current code, with what is wrong: `all.sh` runs them and reports them without failing, and fails when one starts to pass (remove it here then).
 S.known_failing = {
 }

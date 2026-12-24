@@ -55,9 +55,13 @@ function M.id(tr) return core.lib().st_id(tr) end
 --- `{ kind = "ready" | "stats" | "kws" | "error" | "partial", text }` (a `kws` item also has `word` and `seconds`). A partial has no terminator (the next one, or `\n`, ends it) and
 --- is one write, so it normally arrives in one chunk: it is reported at once, again with its rest when a long one is split.
 function M.parser()
-    local MARK, mode, buf = "\r\27[2K", "note", ""
+    local MARK, mode, buf, held = "\r\27[2K", "note", "", ""
     return function(data)
         local items, pos = {}, 1
+        data, held = held .. data, ""
+        for n = math.min(#MARK - 1, #data), 1, -1 do   -- a mark cut by the read: its rest comes with the next chunk
+            if data:sub(-n) == MARK:sub(1, n) then data, held = data:sub(1, -n - 1), MARK:sub(1, n) break end
+        end
         while pos <= #data do
             local mark, newline = data:find(MARK, pos, true), data:find("\n", pos, true)
             local at, len = newline, 1
