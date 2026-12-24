@@ -150,6 +150,7 @@ function M.start(language, handlers)
                         if handlers.on_join then handlers.on_join(table.concat(old, " "), item.text) end
                     elseif item.kind == "seg" then
                         said[item.index] = item.text
+                        log("stream: segment %d from %.2f s of the take", item.index, item.seconds)   -- no words: shows where the recognizer cuts
                         if handlers.on_segment then handlers.on_segment(item.index, item.text, item.seconds) end
                         -- wstt committed a segment: its speech is over (the transcript of the take keeps coming); the core's `ClipEnd` (tag 23) stops it holding reading
                         if handlers.on_clip_end then handlers.on_clip_end(item.index) end

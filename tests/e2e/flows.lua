@@ -825,6 +825,7 @@ function S.a_join_that_ends_in_a_comma(e2e)
     w.say("and its results occur most readily to the mind") vim.wait(500)
     w.say("tomato") w.mic("kws", "TOMATO")
     e2e.wait("the reply is posted", function() return #posts(e2e) > 0 end, 10000)
+    e2e.ck("where each segment starts is in the log", e2e.log_has("stream: segment 0 from [%d.]+ s") and e2e.log_has("stream: segment 1 from [%d.]+ s"))
     e2e.ck("the comma is taken, nothing is lost or said twice",
         posts(e2e)[1].content == a .. " " .. b .. ", similes drawn from eating and its results occur most readily to the mind", posts(e2e))
 end
