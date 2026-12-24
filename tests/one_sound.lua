@@ -51,7 +51,7 @@ check("the generic error cue plays nothing (🧑 \"something went wrong. That's 
 hf.step(2, "", 1)   -- voice control on
 voice.earcon("updated"); voice.earcon("limited"); voice.earcon("reload"); settle()
 local before = #played
-hf.step(4, "", 1, 0)   -- the command word
+hf.step(4, "", 2, 0)   -- the command word ("tornado")
 settle()
 check("the waiting sound and the queued cues are gone after a control word", waiting, 0)
 for _ = 1, 4 do finish_current() end
