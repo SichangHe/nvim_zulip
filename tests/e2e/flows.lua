@@ -787,6 +787,26 @@ function S.recent_voice_goes_with_a_log(e2e)
     e2e.ck("no audio on a metered network", #e2e.events("zulip", "upload") == 1 and e2e.log_has("not uploaded: metered"), #e2e.events("zulip", "upload"))
 end
 
+-- 🧑 full stops in the middle of dictated sentences: the recognizer ends each segment it cuts at a pause with one; with `--join` it says the segments again as one, and the reply takes that
+function S.segments_heard_again_as_one(e2e)
+    local w = e2e.start({ seed = function(w) w.post("alpha", report("alpha", 1), { unread = false }) end })
+    require("zulip.config").voice.join = true
+    e2e.open("alpha")
+    e2e.voice_on()
+    e2e.ck("the recognizer is asked to join", e2e.log_has("record %-%-no%-clipboard.*%-%-join"))
+    w.mic("kws", "ATTENTION")
+    e2e.wait("the reply opens", function() return require("zulip.handsfree").reply ~= nil end)
+    vim.wait(300)
+    w.say("attention count the tasks using the ghost.") vim.wait(1300) w.commit(0, "attention count the tasks using the ghost.")
+    w.say("Stuff, then steal from it.") vim.wait(1300) w.commit(1, "Stuff, then steal from it.")
+    w.say("Now")
+    w.mic("join", "0 1 attention count the tasks using the ghost stuff, then steal from it.")
+    vim.wait(800)
+    w.say("tomato") w.mic("kws", "TOMATO")
+    e2e.wait("the reply is posted", function() return #posts(e2e) > 0 end, 10000)
+    e2e.ck("the reply is one sentence, nothing lost", posts(e2e)[1].content == "count the tasks using the ghost stuff, then steal from it. Now", posts(e2e))
+end
+
 --- Scenarios that fail on the current code, with what is wrong: `all.sh` runs them and reports them without failing, and fails when one starts to pass (remove it here then).
 S.known_failing = {
 }

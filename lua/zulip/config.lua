@@ -49,6 +49,9 @@ return {
         stream = true,
         --- Act on the keywords `wstt record` spots on the microphone (`kws: WORD` lines) at once, before their transcript arrives.
         kws = true,
+        --- Hear the parts of a dictation cut at pauses again as one, for fewer full stops inside sentences (`wstt record --join`, only when its `help` names it).
+        --- Off: a recognizer busy with that cannot be stopped, so the last words of a reply can wait seconds for it.
+        join = false,
         --- 🧑 2026-12-20 "Neovim would have English as the default because. Terminal users usually know English."
         --- What you speak: `"en"` (every transcript English: keywords, replies, dictation), `"zh"`, or `"auto"` (detected per piece,
         --- so a reply may be Chinese). `:ZulipVoiceLanguage` changes it for this Neovim.

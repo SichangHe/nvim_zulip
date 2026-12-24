@@ -9,6 +9,8 @@
 --- Since wstt's on-device keyword spotter (the web app's model and words), a heard keyword is its own stderr line
 --- `kws: WORD t=SECONDS` (WORD is ATTENTION, POTATO, TOMATO or TORNADO, SECONDS the audio clock of the take) within about 0.3 s of
 --- the word; older wstt never prints it, and everything then works from the partials alone.
+--- With `--join` (a wstt whose `help` names it) `join: FIRST LAST TEXT`, while the human talks on: the committed segments FIRST to LAST (`seg:`) heard again as one recording,
+--- without the full stop the recognizer puts at each pause. The partials keep the old text.
 local config = require("zulip.config")
 local core = require("zulip.core")
 local ffi = require("ffi")
@@ -73,6 +75,11 @@ function M.parser()
             if mode == "note" and buf ~= "" then
                 local word, seconds = buf:match("^kws: (%S+) t=([%d.]+)$")
                 local index, start, text = buf:match("^seg: (%d+) ([%d.]+) ?(.*)$")
+                local first, last, joined = buf:match("^join: (%d+) (%d+) (.*)$")
+                if first then
+                    items[#items + 1] = { kind = "join", first = tonumber(first), last = tonumber(last), text = joined }
+                    goto continue
+                end
                 if index then
                     items[#items + 1] = { kind = "seg", index = tonumber(index), seconds = tonumber(start), text = text }
                     goto continue
@@ -94,6 +101,20 @@ function M.enabled()
     return config.voice.stream ~= false and #config.voice.via == 0 and program ~= nil and vim.fs.basename(program) == "wstt"
 end
 
+local can_join, asked = {}, {}   -- program -> whether its `help` names `--join` (an older wstt ends at an option it does not know)
+--- Asks once per program and waits at most 0.3 s: a take that starts before the answer goes without `--join`.
+function M.probe_join()
+    local cmd = config.voice.local_stt
+    local key = table.concat(cmd, " ")
+    if asked[key] then return can_join[key] == true end
+    asked[key] = true
+    pcall(vim.system, vim.list_extend(vim.deepcopy(cmd), { "help" }), { text = true, timeout = 5000 }, function(r)
+        can_join[key] = ((r.stdout or "") .. (r.stderr or "")):find("--join", 1, true) ~= nil
+    end)
+    vim.wait(300, function() return can_join[key] ~= nil end, 5)
+    return can_join[key] == true
+end
+
 --- Start `record`; `on_partial(text)` gets each partial, `on_exit(result)` the end (`result.stdout` is the final text).
 --- The returned object takes `write("q")` (SIGINT: finish and print the final text) and `kill(signal)` like the recorder of
 --- the ffmpeg path, so the callers stop it the same way.
@@ -102,6 +123,8 @@ function M.start(language, handlers)
     if language then
         vim.list_extend(cmd, { "--language", language })
     end
+    if config.voice.join and M.probe_join() then cmd[#cmd + 1] = "--join" end
+    local said = {}   -- the text of each committed segment
     local log = require("zulip.voice").log
     log("stream: starting %s", table.concat(cmd, " "))
     local started, parse = vim.uv.now(), M.parser()
@@ -116,7 +139,13 @@ function M.start(language, handlers)
                 for _, item in ipairs(parse(data)) do
                     if item.kind == "partial" then
                         handlers.on_partial(item.text)
+                    elseif item.kind == "join" then
+                        local old = {}
+                        for i = item.first, item.last do if (said[i] or "") ~= "" then old[#old + 1] = said[i] end end
+                        log("stream: segments %d-%d heard again as one: %q", item.first, item.last, item.text)
+                        if handlers.on_join then handlers.on_join(table.concat(old, " "), item.text) end
                     elseif item.kind == "seg" then
+                        said[item.index] = item.text
                         if handlers.on_segment then handlers.on_segment(item.index, item.text, item.seconds) end
                         -- wstt committed a segment: its speech is over (the transcript of the take keeps coming); the core's `ClipEnd` (tag 23) stops it holding reading
                         if handlers.on_clip_end then handlers.on_clip_end(item.index) end

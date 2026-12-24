@@ -505,6 +505,12 @@ function M.segment(text, seconds)
     M.step(TAG.segment, text, (seconds or 0) * 1000)
 end
 
+--- Parts of the take heard again as one recording (`join:` of wstt): the core finds `old` in the reply and puts `new` there if it says the same (tag 32; an older core ignores it).
+function M.joined(old, new)
+    if not M.on or old == "" or new == "" then return end
+    M.step(32, old .. "\31" .. new)
+end
+
 --- Whether command mode is open now (`player` holds reading that starts meanwhile).
 --- Whether a sound of the core's is playing or queued.
 function M.sound_busy() return lib ~= nil and bit.band(state(), STATE.sound) ~= 0 end
