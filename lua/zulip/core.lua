@@ -240,6 +240,7 @@ function M.lib()
             uint32_t vs_state(uint32_t h);
             uint32_t vs_threads(uint32_t h);
             uint32_t vs_redirect(uint32_t h, const uint8_t *p, uint32_t len);
+            uint32_t vs_retire(const uint8_t *p, uint32_t len, double now_s);
             uint32_t vs_owns_sounds(void);
             uint32_t vs_mic_events(void);
             uint32_t vs_replaces(void);

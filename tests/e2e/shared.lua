@@ -19,7 +19,7 @@ local function play()
     local ids, starts, said, prompts_from = {}, {}, {}, nil
     local w
     local function alias(id) for k, v in pairs(ids) do if v == id then return k end end return tostring(id) end
-    local function post(m) ids[m.as] = w.post(m.topic or "alpha", m.text, { unread = m.unread, sender = m.by }) end
+    local function post(m) ids[m.as] = w.post(m.topic or "alpha", m.text, { unread = m.unread, sender = m.by, days_ago = m.days_ago }) end
     w = e2e.start({ ms_per_char = 25, seed = function(world) w = world w.post("alpha", "Hello.", { unread = false }) for _, m in ipairs(s.seed or {}) do post(m) end end })
     local config = require("zulip.config")
     config.voice.autoplay = s.autoplay ~= false

@@ -69,6 +69,7 @@ local function route(peer, method, path)
         sub_calls = sub_calls + 1
         respond(peer, { result = "success", subscriptions = {} })
     elseif path:match("^/api/v1/messages") then
+        if path:find("anchor=%d") then return respond(peer, messages()) end   -- the time of one message (which conversations are old), not a snapshot
         snapshots = snapshots + 1
         if fail_conversation and path:find("narrow=", 1, true) then
             fail_conversation = false

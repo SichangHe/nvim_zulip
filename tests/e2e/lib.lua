@@ -92,7 +92,7 @@ function M.start(opts)
     local w = {}
     function w.post(topic, content, o)
         o = o or {}
-        return ctl("post", { topic = topic, content = content, sender = o.sender, stream = o.stream, unread = o.unread }).id
+        return ctl("post", { topic = topic, content = content, sender = o.sender, stream = o.stream, unread = o.unread, days_ago = o.days_ago }).id
     end
     --- The voice relay (the service behind the private channel) is `"up"`, `"refuse"` (connections dropped at once) or `"hang"` (never answers).
     function w.relay(mode) ctl("relay", { mode = mode }) end

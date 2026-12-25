@@ -15,8 +15,8 @@ local f = 0
 local function check(name, ok_) if not ok_ then f = f + 1 print("FAIL " .. name) end end
 conv.last_message(buf, c)
 check("latest message reads message 4", player.run and player.run.items[1].message.id == 4)
-player.run.idx = 1   -- some chunk later: voice previous still goes up a whole message
-require("zulip.nav").event("k", "S 4 1")
+-- at the start of a message; from its middle "previous message" goes to its beginning first (the core's tests)
+require("zulip.nav").event("k", "S 4 0")
 vim.wait(400)
 conv.prev_message(buf, c)
 check("previous message reads message 3 from its start", player.run and player.run.items[1].message.id == 3 and player.run.idx == 0)

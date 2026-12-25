@@ -76,7 +76,7 @@ local function push_threads()
     for i, r in ipairs(rows) do
         local name = (r.name or ""):gsub("^urgent > ", "urgent · ")   -- the core treats urgent-channel threads specially
         rows_by_name[name] = r
-        out[#out + 1] = ranks and ("%s\t%d\t%d\t%s\t%d\t%d"):format(name, #rows - i, r.n_unread or 0, r.topic and prio[r.topic] or "", r.topic and closed[r.topic] and 1 or 0, vim.tbl_contains(urgent, r.channel) and 1 or 0)
+        out[#out + 1] = ranks and ("%s\t%d\t%d\t%s\t%d\t%d\t%d"):format(name, #rows - i, r.n_unread or 0, r.topic and prio[r.topic] or "", r.topic and closed[r.topic] and 1 or 0, vim.tbl_contains(urgent, r.channel) and 1 or 0, require("zulip.sidebar").is_old(r) and 1 or 0)
             or ("%s\t%d"):format(name, #rows - i)
     end
     M.step(ranks and TAG.threads or TAG.topics, table.concat(out, "\n"))
@@ -263,7 +263,7 @@ function act.switch_next(a)
     -- (before its first thread change the core does not know the current thread: a name that is the current one is no answer)
     local row = a and a.text and a.text ~= "" and rows_by_name[a.text]
     if row and current and row.key == current.key then row = nil end
-    row = row or vim.iter(require("zulip.sidebar").rows):find(function(r) return not (current and r.key == current.key) end)
+    row = row or vim.iter(require("zulip.sidebar").rows):find(function(r) return not (current and r.key == current.key) and not require("zulip.sidebar").is_retired(r) end)
     if row then switch_row(row) else voice.earcon("no_other"); vim.notify("zulip voice: no other conversation") end
 end
 function act.navigate(a)

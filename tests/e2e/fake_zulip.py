@@ -33,11 +33,11 @@ def push(event):
     lock.notify_all()
 
 
-def make(sender, stream, topic, content, unread=True):
+def make(sender, stream, topic, content, unread=True, days_ago=0):
     next_id[0] += 1
     flags = [] if unread and sender != HUMAN else ["read"]
     m = {"id": next_id[0], "sender_id": sender, "sender_full_name": "Human" if sender == HUMAN else "Agent", "sender_email": "human@test" if sender == HUMAN else "agent@test",
-         "content": content, "timestamp": int(time.time()), "flags": flags, "type": "stream", "stream_id": stream, "display_recipient": STREAMS[stream], "subject": topic}
+         "content": content, "timestamp": int(time.time() - days_ago * 86400), "flags": flags, "type": "stream", "stream_id": stream, "display_recipient": STREAMS[stream], "subject": topic}
     messages.append(m)
     push({"type": "message", "message": dict(m), "flags": list(flags)})
     return m
@@ -71,6 +71,9 @@ def handle(method, path, q, body):
         if path == "/messages" and method == "GET":
             narrow = json.loads(q.get("narrow", ["[]"])[0])
             hits = [dict(m) for m in messages if matches(m, narrow)]
+            at = q.get("anchor", ["newest"])[0]
+            if at.isdigit() and q.get("num_before") == ["0"]:   # when was message `at` sent: it and the ones after it
+                return {"result": "success", "messages": [m for m in hits if m["id"] >= int(at)][:int(q["num_after"][0]) + 1]}
             return {"result": "success", "messages": hits[-int(q.get("num_before", ["100"])[0]):]}
         if path == "/messages" and method == "POST":
             stream = int(q["to"][0])
@@ -129,7 +132,7 @@ def control(op, a):
         relay_mode[0] = a["mode"]
         return {"result": "success"}
     if op == "post":
-        m = make(AGENT if a.get("sender", "agent") == "agent" else HUMAN, a.get("stream", 10), a.get("topic", "alpha"), a["content"], a.get("unread", True))
+        m = make(AGENT if a.get("sender", "agent") == "agent" else HUMAN, a.get("stream", 10), a.get("topic", "alpha"), a["content"], a.get("unread", True), a.get("days_ago", 0))
         log(ev="agent_post" if m["sender_id"] == AGENT else "ctl_human_post", id=m["id"], topic=m["subject"], content=m["content"])
         return {"result": "success", "id": m["id"]}
     if op == "delete":
