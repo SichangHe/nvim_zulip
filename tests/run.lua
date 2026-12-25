@@ -19,7 +19,7 @@ do -- 🧑 "I'm still seeing old threads ... agent switching also gives them as 
     voice.closed = { done = true, done_unread = true }
     local m = function(id, subject, flags) return { type = "stream", stream_id = 1, display_recipient = "t", subject = subject, id = id, flags = flags, sender_id = 2 } end
     local list = sidebar.conversations({ m(1, "done", { "read" }), m(2, "live", { "read" }), m(3, "done_unread", {}) }, 9)
-    check("closed topics hidden unless unread", vim.tbl_map(function(c) return c.topic end, list), { "done_unread", "live" })
+    check("closed topics retired unless unread", vim.tbl_map(function(c) return c.topic end, vim.tbl_filter(function(c) return not sidebar.is_retired(c) end, list)), { "done_unread", "live" })
     sidebar.muted = { [7] = true }
     local muted_msg = m(4, "noise", {})
     muted_msg.stream_id = 7

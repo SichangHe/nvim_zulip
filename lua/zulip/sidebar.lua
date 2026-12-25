@@ -111,65 +111,29 @@ function M.add_open_tasks(conversations, subscriptions)
         end
     end
     -- 🧑 "In Neovim and agent command to switch to those agents should work, regardless. Of whether there is exists messages from that agent":
-    -- every topic of AMH (amh opens one for each agent) gets a row, newest first, except a closed task's
+    -- every topic of AMH (amh opens one for each agent) gets a row, newest first; a closed task's is among the retired ones
     if amh.is_muted then
         return
     end
-    local closed = require("zulip.voice").closed
     for _, topic in ipairs(M.topics) do
         local key = amh.stream_id .. "/" .. topic.name:lower()
-        if not have[key] and not closed[topic.name] then
+        if not have[key] then
             conversations[#conversations + 1] = { key = key, name = "AMH > " .. topic.name, stream_id = amh.stream_id, channel = "AMH", topic = topic.name, n_unread = 0, newest_id = topic.max_id }
             have[key] = true
         end
     end
 end
 
---- 🧑 2026-12-25 "some old sessions are not retired. I think, we should have two separate lists": a conversation whose newest message id is below `old_before` is old (the core's
---- `retire.rs`: nothing for 3 days). Old ones are at the end of `rows`; the sidebar shows them after `o`, and voice commands reach them only by name.
-M.old_before = 0
-M.show_old = false
-local OLD_CHECK_MS, old_at = 6 * 3600 * 1000, nil
-
-function M.is_old(c)
-    return c.newest_id ~= nil and c.newest_id < M.old_before
+--- 🧑 2026-12-25 "we should have two separate lists", "A thread should only be retired if we explicitly retire it. Or explicitly close that agent": a closed task's conversation is
+--- retired (`voice.closed`, told by the service), never one that is only quiet. Retired ones are at the end of `rows`; the sidebar shows them after `o`, and voice commands reach them only by name.
+M.show_retired = false
+function M.is_closed(c)
+    return c.topic ~= nil and require("zulip.voice").closed[c.topic] == true
 end
---- Whether `c` is left out of the recent list: old, nothing unread, and not the conversation shown.
+--- Whether `c` is left out of the list: closed, nothing unread, and not the conversation shown.
 function M.is_retired(c)
     local current = require("zulip.conversation").current
-    return M.is_old(c) and (c.n_unread or 0) == 0 and not (current and current.key == c.key)
-end
-
---- Find `old_before` (every 6 hours, about 8 small requests), then call `on_done()`; nothing is old with a core that cannot tell.
-local function find_old(conversations, on_done)
-    if old_at and vim.uv.now() - old_at < OLD_CHECK_MS then return end
-    local ffi, core = require("ffi"), require("zulip.core")
-    local lib = core.lib()
-    if not (lib and pcall(function() return lib.vs_retire end)) then return end
-    old_at = vim.uv.now()
-    local lines = {}
-    for _, c in ipairs(conversations) do
-        if c.newest_id then lines[#lines + 1] = "I\t" .. c.newest_id end
-    end
-    local function step()
-        local text = table.concat(lines, "\n")
-        local n = lib.vs_retire(text, #text, os.time())   -- first the call: it may move what `vs_out` points at
-        local what, id = ffi.string(lib.vs_out(), n):match("^(%u)\t(%d+)")
-        if what == "B" then
-            M.old_before = tonumber(id)
-            return on_done()
-        end
-        api.request("GET", "/messages", { anchor = tonumber(id), num_before = 0, num_after = 1, apply_markdown = false }, function(err, reply)
-            if err then
-                old_at = vim.uv.now() - OLD_CHECK_MS + 60000   -- again in a minute
-                return log("sidebar: which conversations are old could not be found: %s", tostring(err))
-            end
-            local message = reply and reply.messages and reply.messages[1]
-            lines[#lines + 1] = ("T\t%s\t%s"):format(id, message and message.timestamp or "x")
-            step()
-        end, nil, "background")
-    end
-    step()
+    return M.is_closed(c) and (c.n_unread or 0) == 0 and not (current and current.key == c.key)
 end
 
 --- All topics of the AMH channel, newest first: `{ name, max_id }`.
@@ -256,12 +220,8 @@ function M.conversations(messages, my_id)
         end
     end
     M.sort(list)
-    local closed = require("zulip.voice").closed
     return vim.tbl_filter(function(c)
-        if c.stream_id and M.muted[c.stream_id] then   -- muted channels are left out, as in the web app
-            return false
-        end
-        return not (c.topic and closed[c.topic]) or c.n_unread > 0
+        return not (c.stream_id and M.muted[c.stream_id])   -- muted channels are left out, as in the web app
     end, list)
 end
 
@@ -282,7 +242,7 @@ function M.precedes(a, b)
     end
     local ra_, rb_ = M.is_retired(a), M.is_retired(b)
     if ra_ ~= rb_ then
-        return rb_   -- old ones last
+        return rb_   -- retired ones last
     end
     local ga, gb = group(a), group(b)
     if ga ~= gb then
@@ -312,13 +272,13 @@ local function window()
 end
 
 --- Redraw the list, keeping the cursor on the conversation it was on.
---- The conversation on line `line` of the sidebar; nil on the line that counts the old ones.
+--- The conversation on line `line` of the sidebar; nil on the line that counts the retired ones.
 function M.row_at(line)
     return line <= (M.n_listed or #M.rows) and M.rows[line] or nil
 end
---- Show or hide the old conversations.
-function M.toggle_old()
-    M.show_old = not M.show_old
+--- Show or hide the retired conversations.
+function M.toggle_retired()
+    M.show_retired = not M.show_retired
     M.render(M.rows)
 end
 
@@ -329,15 +289,15 @@ local function render(conversations)
     local view = win and vim.api.nvim_win_call(win, vim.fn.winsaveview)
     local top_row = win and M.rows[view.topline]
     local lines = {}
-    local listed, old = {}, {}
-    for _, c in ipairs(conversations) do table.insert(M.is_retired(c) and old or listed, c) end
-    conversations = vim.list_extend(listed, old)
+    local listed, retired = {}, {}
+    for _, c in ipairs(conversations) do table.insert(M.is_retired(c) and retired or listed, c) end
+    conversations = vim.list_extend(listed, retired)
     M.rows = conversations
     M.n_listed = #conversations
     for row, conversation in ipairs(conversations) do
-        if M.is_retired(conversation) and not M.show_old then
+        if M.is_retired(conversation) and not M.show_retired then
             M.n_listed = row - 1
-            lines[row] = ("    %d older (o)"):format(#conversations - row + 1)
+            lines[row] = ("    %d retired (o)"):format(#conversations - row + 1)
             break
         end
         lines[row] = ("%3s %s"):format(conversation.n_unread > 0 and conversation.n_unread or "", conversation.name)
@@ -430,7 +390,6 @@ function M.refresh()
             local conversations = M.conversations(reply.messages, api.account.user_id)
             M.add_open_tasks(conversations, subs and subs.subscriptions or {})
             render(conversations)
-            find_old(conversations, function() if M.buf and vim.api.nvim_buf_is_valid(M.buf) then M.render(M.rows) end end)
             refresh_priorities()
             refresh_muted(M.refresh)
             local conv = require("zulip.conversation")
@@ -468,12 +427,12 @@ local function create_buffer()
     vim.keymap.set("n", "<CR>", function()
         local conversation = M.row_at(vim.api.nvim_win_get_cursor(0)[1])
         if not conversation then
-            M.toggle_old()
+            M.toggle_retired()
         else
             require("zulip.conversation").open(conversation)
         end
     end, { buffer = M.buf, desc = "Open the conversation" })
-    vim.keymap.set("n", "o", M.toggle_old, { buffer = M.buf, desc = "Show or hide the older conversations" })
+    vim.keymap.set("n", "o", M.toggle_retired, { buffer = M.buf, desc = "Show or hide the retired conversations" })
     vim.keymap.set("n", "r", M.refresh, { buffer = M.buf, desc = "Refresh" })
     vim.keymap.set("n", "q", M.toggle, { buffer = M.buf, desc = "Hide the sidebar" })
     vim.api.nvim_create_autocmd({ "BufHidden", "BufWipeout" }, { buffer = M.buf, callback = stop })

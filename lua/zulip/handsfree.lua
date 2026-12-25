@@ -76,7 +76,7 @@ local function push_threads()
     for i, r in ipairs(rows) do
         local name = (r.name or ""):gsub("^urgent > ", "urgent · ")   -- the core treats urgent-channel threads specially
         rows_by_name[name] = r
-        out[#out + 1] = ranks and ("%s\t%d\t%d\t%s\t%d\t%d\t%d"):format(name, #rows - i, r.n_unread or 0, r.topic and prio[r.topic] or "", r.topic and closed[r.topic] and 1 or 0, vim.tbl_contains(urgent, r.channel) and 1 or 0, require("zulip.sidebar").is_old(r) and 1 or 0)
+        out[#out + 1] = ranks and ("%s\t%d\t%d\t%s\t%d\t%d"):format(name, #rows - i, r.n_unread or 0, r.topic and prio[r.topic] or "", r.topic and closed[r.topic] and 1 or 0, vim.tbl_contains(urgent, r.channel) and 1 or 0)
             or ("%s\t%d"):format(name, #rows - i)
     end
     M.step(ranks and TAG.threads or TAG.topics, table.concat(out, "\n"))

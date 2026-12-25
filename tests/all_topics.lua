@@ -28,7 +28,8 @@ local warned = {}
 vim.notify = function(text) warned[#warned + 1] = text end
 sidebar.buf = vim.api.nvim_create_buf(false, true)
 sidebar.refresh()
-ck("quiet agents are listed after the recent ones, closed ones are not", vim.tbl_map(function(c) return c.topic end, sidebar.rows), { "recent", "quiet" })
+ck("quiet agents are listed after the recent ones, closed ones are retired: last, and left out of the list", vim.tbl_map(function(c) return c.topic end, sidebar.rows), { "recent", "quiet", "done" })
+ck("only the closed one is retired", vim.tbl_map(sidebar.is_retired, sidebar.rows), { false, false, true })
 sidebar.refresh()
 ck("the topics are not fetched at every refresh", asked, 1)
 

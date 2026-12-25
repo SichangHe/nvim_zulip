@@ -21,6 +21,10 @@ local function play()
     local function alias(id) for k, v in pairs(ids) do if v == id then return k end end return tostring(id) end
     local function post(m) ids[m.as] = w.post(m.topic or "alpha", m.text, { unread = m.unread, sender = m.by, days_ago = m.days_ago }) end
     w = e2e.start({ ms_per_char = 25, seed = function(world) w = world w.post("alpha", "Hello.", { unread = false }) for _, m in ipairs(s.seed or {}) do post(m) end end })
+    if s.retired then   -- told by the voice service (`amh-state`), which the fake does not play
+        for _, name in ipairs(s.retired) do require("zulip.voice").closed[name] = true end
+        require("zulip.sidebar").refresh()
+    end
     local config = require("zulip.config")
     config.voice.autoplay = s.autoplay ~= false
     --- Spies that call through; put on again after a live reload.

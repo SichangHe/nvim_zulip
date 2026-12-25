@@ -848,6 +848,41 @@ function S.a_reply_takes_the_last_wording(e2e)
     e2e.ck("the reply is what the recognizer heard last", posts(e2e)[1].content == "Why do we want to paint the number of doors? We should have the window seat.", posts(e2e))
 end
 
+-- `wstt` from 2026-12-26 runs no model in silence: after the segment it repeats its last live text as it is about every 0.8 s, with no empty text between. What it printed for made-up speech (oak_max_stt.md), with the
+-- start word put before it: the reply goes out once, soon after the segment, without the end word.
+function S.silence_repeats_the_last_text(e2e)
+    local w = e2e.start({ ms_per_char = 25, seed = function(w) w.post("alpha", report("alpha one", 1), { unread = false }) end })
+    e2e.open("alpha")
+    e2e.voice_on()
+    w.mic("kws", "ATTENTION")
+    e2e.wait("the reply opens", function() return require("zulip.handsfree").reply ~= nil end)
+    local from, seg_at = e2e.now(), nil
+    for _, x in ipairs({
+        { 0.40, [[\r\x1b[2K]] },
+        { 1.95, [[\r\x1b[2K]] },
+        { 3.20, [[\r\x1b[2KAttention. We should move the old table.]] },
+        { 4.57, [[\r\x1b[2KAttention. We should move the old table to the garden.]] },
+        { 6.53, [[\r\x1b[2KAttention. We should move the old table to the garden, and then paint.]] },
+        { 7.61, [[\nkws: TOMATO t=7.936\n]] },
+        { 9.84, [[\nseg: 0 0.000 Attention. We should move the old table to the garden, and then paint it green. Tomato.\n]] },
+        { 10.17, [[\r\x1b[2KAttention. We should move the old table to the garden, and then paint it green. Tomato.]] },
+        { 10.99, [[\r\x1b[2KAttention. We should move the old table to the garden, and then paint it green. Tomato.]] },
+        { 11.90, [[\r\x1b[2KAttention. We should move the old table to the garden, and then paint it green. Tomato.]] },
+        { 12.68, [[\r\x1b[2KAttention. We should move the old table to the garden, and then paint it green. Tomato.]] },
+        { 13.46, [[\r\x1b[2KAttention. We should move the old table to the garden, and then paint it green. Tomato.]] },
+        { 14.33, [[\r\x1b[2KAttention. We should move the old table to the garden, and then paint it green. Tomato.]] },
+    }) do
+        vim.wait(math.max(0, from + x[1] * 1000 - e2e.now()))
+        w.mic("raw", x[2])
+        if x[2]:find("seg: ", 1, true) then seg_at = e2e.now() end
+    end
+    vim.wait(3000)
+    e2e.ck("the reply is posted once, whole and without the end word", vim.deep_equal(vim.tbl_map(function(p) return p.content end, posts(e2e)), { "We should move the old table to the garden, and then paint it green." }), posts(e2e))
+    e2e.ck("within a second of the segment", posts(e2e)[1] and posts(e2e)[1].at - seg_at < 1000, posts(e2e)[1] and posts(e2e)[1].at - seg_at)
+    e2e.ck("no reply is open", require("zulip.handsfree").reply == nil)
+    e2e.ck("the recorder was started once", #e2e.events("wstt", "record_start") == 1, e2e.events("wstt", "record_start"))
+end
+
 --- Scenarios that fail on the current code, with what is wrong: `all.sh` runs them and reports them without failing, and fails when one starts to pass (remove it here then).
 S.known_failing = {
 }

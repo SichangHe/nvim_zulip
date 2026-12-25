@@ -34,7 +34,7 @@ Urgent messages: a new message from someone else in the `urgent` channel shows a
 
 Links to the Zulip server carry its full address, so `gx` or a click opens them. Uploaded images, and the first page of uploaded PDFs (needs `pdftoppm` from Poppler), show inline under their link when [snacks.nvim](https://github.com/folke/snacks.nvim) image support works in your terminal (e.g. Kitty, also through tmux). `p` in a conversation shows or hides these previews. `gx` opens the upload on the cursor line, preferring HTML: with a `viz` command on `PATH` it goes there, else to `vim.ui.open`.
 
-The sidebar lists the conversations of the last 3 days and unread ones; `o` shows or hides the older ones. Voice switching goes among the listed ones; an older one opens when its name is said.
+The sidebar lists every conversation except the retired ones (whose agent was explicitly closed) that have nothing unread; `o` shows or hides those. Voice switching goes among the listed ones; a retired one opens when its name is said.
 
 `r` refreshes the sidebar, `R` reloads a conversation; `q` hides the sidebar. Displayed conversations reload on their own when a message arrives, without moving the cursor or scrolling.
 
