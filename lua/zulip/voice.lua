@@ -1242,7 +1242,9 @@ function M.listen_stream(on_text, on_done, on_kws)
     if adopted and not (adopted.pid and vim.uv.kill(adopted.pid, 0) == 0) then adopted = nil end
     local tr = adopted and stream.adopt(adopted.tracker, vim.uv.now(), adopted.core_path == require("zulip.core").loaded_path, adopted.take) or stream.tracker(vim.uv.now())
     local function feed(tag, text, a)
-        for _, u in ipairs(stream.step(tr, tag, text, a, vim.uv.now())) do on_text(u.text, u.id, u.quiet) end
+        for _, u in ipairs(stream.step(tr, tag, text, a, vim.uv.now())) do
+            if u.old then require("zulip.handsfree").revised(u.id, u.old, u.text) else on_text(u.text, u.id, u.quiet) end
+        end
     end
     require("zulip.handsfree").done_id = nil
     -- 🧑 2026-12-21 "cutting me off again" (log 16:19:52): a restarted stream numbered its utterances from 1 again while the core had seen up to 30, so the core took

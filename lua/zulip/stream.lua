@@ -22,7 +22,7 @@ local TAG = { partial = 0, commit = 1, tick = 2, done = 3, seed = 4 }
 
 function M.tracker(now_ms) return core.lib().st_new(now_ms) end
 
---- One event for the tracker `tr`; returns the utterances it gives, `{ id, text, quiet }` each (`quiet`: the speech stopped), and logs what the core says.
+--- One event for the tracker `tr`; returns the utterances it gives, `{ id, text, quiet }` each (`quiet`: the speech stopped; with `old`: that utterance ended before and said `old`), and logs what the core says.
 function M.step(tr, tag, text, a, now_ms)
     local lib = core.lib()
     local n = lib.st_step(tr, TAG[tag], text, #text, a or 0, now_ms)
@@ -30,6 +30,7 @@ function M.step(tr, tag, text, a, now_ms)
     for rec in vim.gsplit(ffi.string(lib.st_out(), n), "\30", { plain = true }) do
         local kind, x, y, z = unpack(vim.split(rec, "\31", { plain = true }))
         if kind == "u" then items[#items + 1] = { id = tonumber(x), quiet = y == "1", text = z }
+        elseif kind == "r" then items[#items + 1] = { id = tonumber(x), old = y, text = z }   -- an utterance that ended is worded differently now
         elseif kind == "l" then require("zulip.voice").log("stream: %s", x) end
     end
     return items

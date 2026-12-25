@@ -830,6 +830,24 @@ function S.a_join_that_ends_in_a_comma(e2e)
         posts(e2e)[1].content == a .. " " .. b .. ", similes drawn from eating and its results occur most readily to the mind", posts(e2e))
 end
 
+-- 🧑 full stops inside dictated sentences (2026-12-24), and replies that began with words nobody said: the real recognizer ends every partial with a full stop and words the
+-- take anew as it hears more. The reply holds its last wording, not the first guess at each pause; the end word still sends at once.
+function S.a_reply_takes_the_last_wording(e2e)
+    local w = e2e.start({ seed = function(w) w.post("alpha", report("alpha", 1), { unread = false }) end })
+    e2e.open("alpha")
+    e2e.voice_on()
+    w.mic("kws", "ATTENTION")
+    e2e.wait("the reply opens", function() return require("zulip.handsfree").reply ~= nil end)
+    vim.wait(300)
+    -- the fake repeats each partial, as the real one does: every pause ends an utterance
+    for _, take in ipairs({ "Vocal mill.", "Why do we want to paint.", "Why do we want to paint the number of doors? We should have.", "Why do we want to paint the number of doors? We should have the window seat." }) do
+        w.mic("partial", "Attention. " .. take) vim.wait(1300)
+    end
+    w.mic("partial", "Attention. Why do we want to paint the number of doors? We should have the window seat. Tomato.") w.mic("kws", "TOMATO")
+    e2e.wait("the reply is posted", function() return #posts(e2e) > 0 end, 10000)
+    e2e.ck("the reply is what the recognizer heard last", posts(e2e)[1].content == "Why do we want to paint the number of doors? We should have the window seat.", posts(e2e))
+end
+
 --- Scenarios that fail on the current code, with what is wrong: `all.sh` runs them and reports them without failing, and fails when one starts to pass (remove it here then).
 S.known_failing = {
 }

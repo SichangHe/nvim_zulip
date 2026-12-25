@@ -520,6 +520,12 @@ function M.joined(old, new)
     M.step(32, old .. "\31" .. new)
 end
 
+--- The recognizer worded utterance `id` differently after it ended (it said `old`): the core puts the new wording into the reply still open (tag 33; only a core that knows it reports such a change).
+function M.revised(id, old, text)
+    if not M.on or voice.session then return end
+    M.step(33, old .. "\31" .. text, id)
+end
+
 --- Whether command mode is open now (`player` holds reading that starts meanwhile).
 --- Whether a sound of the core's is playing or queued.
 function M.sound_busy() return lib ~= nil and bit.band(state(), STATE.sound) ~= 0 end
