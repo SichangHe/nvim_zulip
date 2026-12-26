@@ -236,6 +236,8 @@ function act.heard(a)
     vim.api.nvim_echo({ { "heard: ", "Comment" }, { t, "Comment" } }, false, {})
 end
 function act.draft(a) local reply = follow_shown(); if reply then show(reply, a.text) end end
+-- speech whose transcription failed goes with the reply as audio: the recognizer here is a stream, which has no clips to fail
+function act.unheard(a) voice.log("voice core: could not be transcribed: %s", a.text) end
 function act.send(a)
     -- 🧑 2026-12-19 "things get sent to the wrong thread": the core names the thread the end word was heard in; a reply dictated there goes there, not to a thread opened since
     local reply = (M.reply and a.thread and a.thread ~= "" and M.reply.thread == a.thread) and M.reply or follow_shown()
