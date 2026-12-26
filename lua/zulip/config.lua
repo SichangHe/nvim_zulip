@@ -77,7 +77,7 @@ return {
         start_word = "attention",
         end_word = "tomato",
         --- Command mode, as in the web app: `command_word` then commands ("tornado, skip backward three", "tornado, switch to terminal").
-        --- A reply ending in `cancel_word` (or "cancel", "never mind", "scratch that", "forget it") is discarded, as in the web app.
+        --- A reply ending in `cancel_word` is discarded, as in the web app.
         command_word = "tornado",
         cancel_word = "potato",
         --- Speak command confirmations ("back three") before acting, as the web app does.
