@@ -8,7 +8,7 @@ local function ck(name, got, want)
     print((ok and "ok   " or "FAIL ") .. name .. (ok and "" or ": " .. vim.inspect(got)))
 end
 local topics = { { name = "today", max_id = 9 }, { name = "quiet for a month", max_id = 5 }, { name = "unread", max_id = 4 }, { name = "closed", max_id = 8 }, { name = "ancient", max_id = 3 } }
-api.connect = function(_, on_done) api.account = { user_id = 1 }; on_done() end
+api.connect = function(_, on_done) api.account = { user_id = 1, site = "https://x" }; on_done() end
 api.request = function(method, path, _, on_done)
     if path == "/users/me/subscriptions" then return on_done(nil, { subscriptions = { { name = "AMH", stream_id = 5 } } }) end
     if path == "/users/me/5/topics" then return on_done(nil, { topics = vim.deepcopy(topics) }) end
