@@ -93,7 +93,11 @@ function step(tag, text, a, b)
     local n = lib.snd_step(handle, tag, text, #text, a or 0, b or 0, wall())
     for rec in vim.gsplit(n > 0 and ffi.string(lib.snd_out(), n) or "", RS, { plain = true }) do
         local f = vim.split(rec, US, { plain = true })
-        if act[f[1]] then act[f[1]](unpack(f, 2)) end
+        if f[1] == "persist" then
+            act.persist(table.concat(f, US, 2))
+        elseif act[f[1]] then
+            act[f[1]](unpack(f, 2))
+        end
     end
 end
 

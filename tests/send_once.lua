@@ -16,6 +16,9 @@ api.request = function(method, path, params, cb)
     local job = { kill = function() end, started_at = vim.uv.now() }
     if method == "POST" and path == "/messages" then
         posts = posts + 1
+        if params.content == "restart me" then
+            assert(params.to == 1 and params.topic == "t")
+        end
         if mode == "ok" then
             server[#server + 1] = { id = 100 + posts, sender_id = 1, content = params.content, timestamp = os.time(), flags = { "read" } }
             vim.schedule(function() cb(nil, { id = 100 + posts }) end)
@@ -52,6 +55,18 @@ local before = posts
 conv.outbox_flush() vim.wait(500, function() return conv.outbox_count() == 0 end, 5)
 ck("the retry checked the server and posted nothing", posts == before, posts - before)
 ck("the outbox is emptied once the message is found", conv.outbox_count() == 0, conv.outbox_count())
+mode = "in-flight"
+send("restart me")
+vim.wait(300, function() return posts > before end, 5)
+require("zulip.outbox").shutdown()
+package.loaded["zulip.outbox"] = nil
+ck("in-flight reply survives restart", conv.outbox_count() == 1, conv.outbox_count())
+mode = "ok"
+before = posts
+conv.outbox_flush()
+vim.wait(1000, function() return conv.outbox_count() == 0 end, 5)
+ck("recovered reply sent once", posts == before + 1 and server[#server].content == "restart me", posts - before)
+ck("recovered outbox drained", conv.outbox_count() == 0, conv.outbox_count())
 -- a stale entry (an earlier run) for a message the server has: nothing posted
 server[#server + 1] = { id = 500, sender_id = 1, content = "stale one", timestamp = os.time(), flags = { "read" } }
 -- an entry saved by an earlier run (the core's record: id, key, voice, sent_ms, attempt, text), twice with the same id: restored once
