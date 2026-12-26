@@ -113,6 +113,31 @@ end
 function S.refused_draft(e2e) refused_draft(e2e, false) end
 function S.refused_restored(e2e) refused_draft(e2e, true) end
 
+function S.outbox_clock_jump(e2e)
+    vim.env.E2E_DELAY_ACK_TOPIC = "alpha"
+    local w = e2e.start()
+    require("zulip.config").voice.autoplay = false
+    w.post("alpha", "question")
+    e2e.open("alpha")
+    require("zulip.outbox").online()
+    local now = vim.uv.gettimeofday
+    vim.uv.gettimeofday = function()
+        local s, us = now()
+        return s + 120, us
+    end
+    vim.cmd("normal \r")
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, { "clock" })
+    vim.cmd.write()
+    vim.uv.gettimeofday = now
+    e2e.wait("accepted", function() return #e2e.events("zulip", "post") == 1 end)
+    require("zulip.outbox").shutdown()
+    package.loaded["zulip.outbox"] = nil
+    local box = require("zulip.outbox")
+    box.online()
+    e2e.wait("recovered", function() return box.count() == 0 end, 20000)
+    e2e.ck("clock jump does not duplicate", #e2e.events("zulip", "post") == 1)
+end
+
 function S.outbox_legacy_writer(e2e)
     local w = e2e.start()
     require("zulip.config").voice.autoplay = false

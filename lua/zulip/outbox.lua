@@ -11,9 +11,14 @@ local store = require("zulip.outbox_store")
 local poll, stopped
 local items, handle, timer = {}, nil, nil
 
-local function wall()
-    local s, us = vim.uv.gettimeofday()
-    return s * 1000 + math.floor(us / 1000)
+-- The core needs epoch timestamps for server comparisons and elapsed time for deadlines.
+local epoch_ms
+local function now_ms()
+    if not epoch_ms then
+        local s, us = vim.uv.gettimeofday()
+        epoch_ms = s * 1000 + math.floor(us / 1000) - core.now()
+    end
+    return epoch_ms + core.now()
 end
 
 --- The thread a message goes to, as the core's key: `s:STREAM_ID:TOPIC` or `d:USER_IDS`.
@@ -86,7 +91,7 @@ function step(tag, text, a, b)
     if stopped then return end
     local lib = core.lib()
     handle = handle or lib.snd_new()
-    local n = lib.snd_step(handle, tag, text, #text, a or 0, b or 0, wall())
+    local n = lib.snd_step(handle, tag, text, #text, a or 0, b or 0, now_ms())
     local actions = vim.split(n > 0 and ffi.string(lib.snd_out(), n) or "", RS, { plain = true })
     local prefix = "persist" .. US
     for _, rec in ipairs(actions) do
@@ -96,7 +101,7 @@ function step(tag, text, a, b)
                 if tag ~= 0 then error(err) end
                 -- The core has already queued this submission, but no POST has started.
                 local id = text:match("^[^\31]+")
-                lib.snd_step(handle, 6, id, #id, 0, 0, wall())
+                lib.snd_step(handle, 6, id, #id, 0, 0, now_ms())
                 items[id] = nil
                 return err
             end
@@ -107,7 +112,7 @@ function step(tag, text, a, b)
         if tag == 8 and f[1] == "check" then
             -- A POST queued for up to WAIT_MS can still reach Zulip after exit, at most POST_S of client time left.
             local sent_ms = tonumber(vim.split(text, US, { plain = true })[4]) or 0
-            local delay_ms = math.min(POST_S * 1000, sent_ms + WAIT_MS + POST_S * 1000 - wall())
+            local delay_ms = math.min(POST_S * 1000, sent_ms + WAIT_MS + POST_S * 1000 - now_ms())
             if delay_ms > 0 then
                 items[f[2]].check_timer = vim.defer_fn(function() act.check(f[2]) end, delay_ms)
             else
