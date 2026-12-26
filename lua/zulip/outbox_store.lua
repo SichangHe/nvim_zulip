@@ -47,23 +47,26 @@ end
 
 function M.restore(accept)
     if not uv.fs_stat(path) then return end
-    local claimed = locked(function(saved)
-        local batch = {}
-        for _, rec in ipairs(saved) do
-            if not owners[rec.id] then
-                rec.fd = lock(owner_path(rec.id), LOCK_EX + LOCK_NB)
-                if rec.fd then batch[#batch + 1] = rec end
+    local batch = {}
+    local ok, err = pcall(function()
+        locked(function(saved)
+            for _, rec in ipairs(saved) do
+                if not owners[rec.id] then
+                    rec.fd = lock(owner_path(rec.id), LOCK_EX + LOCK_NB)
+                    if rec.fd then batch[#batch + 1] = rec end
+                end
             end
+        end)
+        for _, rec in ipairs(batch) do
+            owners[rec.id], rec.fd = rec.fd, nil
+            accept(rec.text)
         end
-        return batch
     end)
-    for i, rec in ipairs(claimed) do
-        owners[rec.id] = rec.fd
-        local ok, err = pcall(accept, rec.text)
-        if not ok then
-            for j = i + 1, #claimed do uv.fs_close(claimed[j].fd) end
-            error(err)
+    if not ok then
+        for _, rec in ipairs(batch) do
+            if rec.fd then uv.fs_close(rec.fd) end
         end
+        error(err)
     end
 end
 
