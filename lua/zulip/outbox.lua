@@ -6,8 +6,9 @@ local core = require("zulip.core")
 local ffi = require("ffi")
 local M = {}
 
-local RS, US, GS = "\30", "\31", "\29"
-local path = vim.fs.joinpath(vim.fn.stdpath("state"), "zulip_outbox2.txt")
+local RS, US = "\30", "\31"
+local store = require("zulip.outbox_store")
+local poll, stopped
 local items, handle, timer = {}, nil, nil
 
 local function wall()
@@ -76,26 +77,24 @@ function act.timer(ms)
     if timer then timer:stop() else timer = vim.uv.new_timer() end
     timer:start(ms, 0, vim.schedule_wrap(function() step(1, "", 1) end))
 end
-function act.persist(blob)
-    if blob == "" then return os.remove(path) end
-    vim.fn.mkdir(vim.fs.dirname(path), "p")
-    local f = io.open(path, "w")
-    if f then f:write(blob) f:close() end
-end
 function act.restored(id, key, _, text)
     items[id] = { id = id, params = params_of(key, text), name = key, on_state = M.on_restored }
 end
 
 --- One event for the core; carries out the actions it gives.
 function step(tag, text, a, b)
+    if stopped then return end
     local lib = core.lib()
     handle = handle or lib.snd_new()
     local n = lib.snd_step(handle, tag, text, #text, a or 0, b or 0, wall())
-    for rec in vim.gsplit(n > 0 and ffi.string(lib.snd_out(), n) or "", RS, { plain = true }) do
+    local actions = vim.split(n > 0 and ffi.string(lib.snd_out(), n) or "", RS, { plain = true })
+    local prefix = "persist" .. US
+    for _, rec in ipairs(actions) do
+        if vim.startswith(rec, prefix) then store.persist(rec:sub(#prefix + 1)) end
+    end
+    for _, rec in ipairs(actions) do
         local f = vim.split(rec, US, { plain = true })
-        if f[1] == "persist" then
-            act.persist(table.concat(f, US, 2))
-        elseif tag == 8 and f[1] == "check" then
+        if tag == 8 and f[1] == "check" then
             -- A POST queued for up to WAIT_MS can still reach Zulip after exit, at most POST_S of client time left.
             local sent_ms = tonumber(vim.split(text, US, { plain = true })[4]) or 0
             local delay_ms = math.min(POST_S * 1000, sent_ms + WAIT_MS + POST_S * 1000 - wall())
@@ -120,16 +119,15 @@ function M.on_restored(it, name)
     end
 end
 
-local restored_once = false
+local function recover()
+    if not stopped then store.restore(function(rec) step(8, rec) end) end
+end
+
 local function ensure()
-    if restored_once then return end
-    restored_once = true
-    local f = io.open(path, "r")
-    local blob = f and f:read("*a") or ""
-    if f then f:close() end
-    for rec in vim.gsplit(blob, GS, { plain = true }) do
-        if rec ~= "" then step(8, rec) end
-    end
+    if poll then return end
+    poll = vim.uv.new_timer()
+    poll:start(2000, 2000, vim.schedule_wrap(recover))
+    recover()
 end
 
 --- Queues `it` (`{ id, params, name, on_state(it, name) }`); `guard`: refuse the same text to the same thread within 120 s.
@@ -149,6 +147,9 @@ function M.count()
 end
 --- Stop the timer (a reload); the next start takes the records from the file again.
 function M.shutdown()
+    stopped = true
+    if poll then poll:close() end
+    store.shutdown()
     for _, it in pairs(items) do
         if it.check_timer and not it.check_timer:is_closing() then it.check_timer:close() end
     end

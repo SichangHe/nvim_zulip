@@ -1,0 +1,113 @@
+--- Shared snapshot. Hold the snapshot lock only while reading or replacing it.
+--- Hold a reply's lock until completion or exit. The kernel releases it on SIGKILL.
+local ffi = require("ffi")
+ffi.cdef("int flock(int fd, int operation);")
+local uv = vim.uv
+local M = {}
+local path = vim.fs.joinpath(vim.fn.stdpath("state"), "zulip_outbox2.txt")
+local owners = {}
+local LOCK_EX, LOCK_NB = 2, 4
+
+local function lock(file, flags)
+    local fd = assert(uv.fs_open(file, "a+", 384))
+    if ffi.C.flock(fd, flags) == 0 then return fd end
+    uv.fs_close(fd)
+end
+
+local function records(blob)
+    local result = {}
+    for rec in vim.gsplit(blob, "\29", { plain = true }) do
+        local id = rec:match("^([^\31]+)\31")
+        if id then result[#result + 1] = { id = id, text = rec } end
+    end
+    return result
+end
+
+local function locked(fn)
+    vim.fn.mkdir(vim.fs.dirname(path), "p")
+    local fd = assert(lock(path .. ".lock", LOCK_EX))
+    local ok, result = pcall(function()
+        local f, err, code = io.open(path, "r")
+        if not f then
+            assert(code == 2, err)
+            return fn({})
+        end
+        local blob = f:read("*a")
+        f:close()
+        return fn(records(blob))
+    end)
+    uv.fs_close(fd)
+    if not ok then error(result) end
+    return result
+end
+
+local function owner_path(id)
+    return path .. "." .. vim.fn.sha256(id)
+end
+
+function M.restore(accept)
+    if not uv.fs_stat(path) then return end
+    local claimed = locked(function(saved)
+        local batch = {}
+        for _, rec in ipairs(saved) do
+            if not owners[rec.id] then
+                rec.fd = lock(owner_path(rec.id), LOCK_EX + LOCK_NB)
+                if rec.fd then batch[#batch + 1] = rec end
+            end
+        end
+        return batch
+    end)
+    for i, rec in ipairs(claimed) do
+        owners[rec.id] = rec.fd
+        local ok, err = pcall(accept, rec.text)
+        if not ok then
+            for j = i + 1, #claimed do uv.fs_close(claimed[j].fd) end
+            error(err)
+        end
+    end
+end
+
+function M.persist(blob)
+    local mine, merged, seen = {}, {}, {}
+    locked(function(saved)
+        for _, rec in ipairs(records(blob)) do
+            local id = rec.id
+            owners[id] = owners[id] or assert(lock(owner_path(id), LOCK_EX + LOCK_NB))
+            mine[id] = rec.text
+            saved[#saved + 1] = rec
+        end
+        for _, rec in ipairs(saved) do
+            local id = rec.id
+            if not seen[id] and (mine[id] or not owners[id]) then
+                merged[#merged + 1] = mine[id] or rec.text
+                seen[id] = true
+            end
+        end
+        if #merged > 0 then
+            local tmp = path .. ".new"
+            local fd = assert(uv.fs_open(tmp, "w", 384))
+            local data = table.concat(merged, "\29")
+            local n = uv.fs_write(fd, data, 0)
+            uv.fs_close(fd)
+            assert(n == #data)
+            assert(uv.fs_rename(tmp, path))
+        else
+            local removed, err, code = uv.fs_unlink(path)
+            assert(removed or code == "ENOENT", err)
+        end
+        for id, fd in pairs(owners) do
+            if not mine[id] then
+                uv.fs_unlink(owner_path(id))
+                uv.fs_close(fd)
+                owners[id] = nil
+            end
+        end
+    end)
+end
+
+function M.shutdown()
+    for _, fd in pairs(owners) do uv.fs_close(fd) end
+    owners = {}
+end
+
+return M

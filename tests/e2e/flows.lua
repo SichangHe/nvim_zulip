@@ -3,6 +3,59 @@
 --- `plugin` earcon (the tone's name), `wstt` record_start/record_died. `at` is in ms since the start.
 local S = {}
 
+function S.writer_takeover(e2e)
+    local w = e2e.start()
+    math.randomseed(20261226)
+    local children = {}
+    local function run(n)
+        local dir = vim.fn.tempname()
+        vim.fn.mkdir(dir, "p")
+        local function signal(name) vim.fn.writefile({}, dir .. "/" .. name) end
+        local function barrier(name)
+            assert(e2e.wait(name, function() return #vim.fn.glob(dir .. "/" .. name .. "*", false, true) == n end))
+        end
+        local expected = {}
+        for i = 1, n do
+            local topic = "run" .. n .. "-" .. i
+            w.post(topic, "question")
+            expected["answer " .. topic] = topic
+            children[i] = vim.system({ vim.v.progpath, "--headless", "-u", "NONE", "-i", "NONE",
+                "-l", "tests/e2e/writer.lua", require("zulip.config").zuliprc, dir, topic })
+        end
+        barrier("ready")
+        w.net(false)
+        signal("go")
+        barrier("accepted")
+        local function kill(i)
+            vim.wait(math.random(5, 120))
+            children[i]:kill(9)
+            assert(children[i]:wait().signal == 9)
+        end
+        kill(1)
+        w.net(true)
+        signal("online")
+        if n == 3 then kill(2) end
+        local function complete()
+            local missing = vim.deepcopy(expected)
+            for _, post in ipairs(e2e.events("zulip", "post")) do missing[post.content] = nil end
+            return not next(missing) and not vim.uv.fs_stat(vim.fs.joinpath(vim.fn.stdpath("state"), "zulip_outbox2.txt"))
+        end
+        e2e.wait("all " .. n .. " accepted drafts posted", complete, 35000)
+        signal("stop")
+        local result = children[n]:wait(3000)
+        e2e.ck("survivor exited", result.code == 0, result.stderr)
+        for text, topic in pairs(expected) do
+            local posts = e2e.events("zulip", "post", function(p) return p.content == text end)
+            e2e.ck(text .. " once to " .. topic, #posts == 1 and posts[1].topic == topic and posts[1].stream == "AMH", posts)
+        end
+    end
+    local ok, err = xpcall(function() run(2) run(3) end, debug.traceback)
+    for _, child in pairs(children) do
+        if not child:is_closing() then child:kill(9) child:wait() end
+    end
+    assert(ok, err)
+end
+
 function S.refused_draft(e2e)
     local w = e2e.start()
     require("zulip.config").voice.autoplay = false
