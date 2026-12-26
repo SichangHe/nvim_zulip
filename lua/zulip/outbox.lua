@@ -114,6 +114,12 @@ function M.on_restored(it, name)
     if name == "sent" then
         vim.notify("zulip: queued message sent to " .. it.name)
     elseif name == "failed" and it.fatal then
+        local conv, p = require("zulip.conversation"), it.params
+        local stream = p.type == "stream"
+        local key = stream and (p.to .. "/" .. p.topic:lower()) or table.concat(p.to, ",")
+        local target = conv.convs[key] or { key = key, name = it.name, topic = p.topic,
+            stream_id = stream and p.to or nil, user_ids = not stream and p.to or nil }
+        conv.compose(target, vim.split(p.content, "\n"), true)
         vim.notify("zulip: queued message to " .. it.name .. " not sent: " .. (it.err or "failed"), vim.log.levels.ERROR)
         step(6, it.id)
     end

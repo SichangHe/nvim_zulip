@@ -56,21 +56,31 @@ function S.writer_takeover(e2e)
     assert(ok, err)
 end
 
-function S.refused_draft(e2e)
+local function refused_draft(e2e, restored)
     local w = e2e.start()
     require("zulip.config").voice.autoplay = false
     w.post("alpha", "question")
+    if restored then
+        w.reject(true)
+        local path = vim.fs.joinpath(vim.fn.stdpath("state"), "zulip_outbox2.txt")
+        vim.fn.mkdir(vim.fs.dirname(path), "p")
+        local rec = table.concat({ "legacy", "s:10:alpha", "0", (os.time() - 30) * 1000, "1", "reject" }, "\31")
+        vim.fn.writefile({ rec }, path, "b")
+    end
     e2e.open("alpha")
     local conv = require("zulip.conversation")
     local function draft(text)
         conv.compose(conv.current, { text })
         return vim.api.nvim_get_current_buf()
     end
-    w.reject(true)
-    local old = draft("reject")
-    vim.cmd.write()
+    local old
+    if not restored then
+        w.reject(true)
+        old = draft("reject")
+        vim.cmd.write()
+    end
     e2e.wait("pending refusal", function()
-        return not vim.api.nvim_buf_is_valid(old) and #e2e.events("zulip", "refusing") == 1
+        return (not old or not vim.api.nvim_buf_is_valid(old)) and #e2e.events("zulip", "refusing") == 1
     end)
     local fresh = draft("new draft")
     w.reject(false)
@@ -88,6 +98,9 @@ function S.refused_draft(e2e)
         e2e.ck("original destination and text", post.topic == "alpha" and post.content == "reject")
     end
 end
+
+function S.refused_draft(e2e) refused_draft(e2e, false) end
+function S.refused_restored(e2e) refused_draft(e2e, true) end
 
 function S.outbox_separators(e2e)
     local w = e2e.start()
