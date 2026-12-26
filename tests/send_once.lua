@@ -55,18 +55,30 @@ local before = posts
 conv.outbox_flush() vim.wait(500, function() return conv.outbox_count() == 0 end, 5)
 ck("the retry checked the server and posted nothing", posts == before, posts - before)
 ck("the outbox is emptied once the message is found", conv.outbox_count() == 0, conv.outbox_count())
-mode = "in-flight"
-send("restart me")
-vim.wait(300, function() return posts > before end, 5)
-require("zulip.outbox").shutdown()
-package.loaded["zulip.outbox"] = nil
+local function restart_during_send(text)
+    local previous = posts
+    mode = "in-flight"
+    send(text)
+    vim.wait(300, function() return posts > previous end, 5)
+    require("zulip.outbox").shutdown()
+    package.loaded["zulip.outbox"] = nil
+    mode = "ok"
+end
+restart_during_send("restart me")
 ck("in-flight reply survives restart", conv.outbox_count() == 1, conv.outbox_count())
-mode = "ok"
 before = posts
 conv.outbox_flush()
-vim.wait(1000, function() return conv.outbox_count() == 0 end, 5)
+vim.wait(17000, function() return conv.outbox_count() == 0 end, 20)
 ck("recovered reply sent once", posts == before + 1 and server[#server].content == "restart me", posts - before)
 ck("recovered outbox drained", conv.outbox_count() == 0, conv.outbox_count())
+restart_during_send("slow acceptance")
+before = posts
+vim.defer_fn(function()
+    server[#server + 1] = { id = 400, sender_id = 1, content = "slow acceptance", timestamp = os.time(), flags = { "read" } }
+end, 100)
+conv.outbox_flush()
+vim.wait(17000, function() return conv.outbox_count() == 0 end, 20)
+ck("restart while accepted late does not repost", posts == before and conv.outbox_count() == 0, posts - before)
 -- a stale entry (an earlier run) for a message the server has: nothing posted
 server[#server + 1] = { id = 500, sender_id = 1, content = "stale one", timestamp = os.time(), flags = { "read" } }
 -- an entry saved by an earlier run (the core's record: id, key, voice, sent_ms, attempt, text), twice with the same id: restored once

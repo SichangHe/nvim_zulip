@@ -95,6 +95,15 @@ function step(tag, text, a, b)
         local f = vim.split(rec, US, { plain = true })
         if f[1] == "persist" then
             act.persist(table.concat(f, US, 2))
+        elseif tag == 8 and f[1] == "check" then
+            -- A POST queued for up to WAIT_MS can still reach Zulip after exit, at most POST_S of client time left.
+            local sent_ms = tonumber(vim.split(text, US, { plain = true })[4]) or 0
+            local delay_ms = math.min(POST_S * 1000, sent_ms + WAIT_MS + POST_S * 1000 - wall())
+            if delay_ms > 0 then
+                items[f[2]].check_timer = vim.defer_fn(function() act.check(f[2]) end, delay_ms)
+            else
+                act.check(f[2])
+            end
         elseif act[f[1]] then
             act[f[1]](unpack(f, 2))
         end
@@ -140,6 +149,9 @@ function M.count()
 end
 --- Stop the timer (a reload); the next start takes the records from the file again.
 function M.shutdown()
+    for _, it in pairs(items) do
+        if it.check_timer and not it.check_timer:is_closing() then it.check_timer:close() end
+    end
     if timer then timer:stop() timer:close() timer = nil end
 end
 
