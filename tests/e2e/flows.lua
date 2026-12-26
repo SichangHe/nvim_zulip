@@ -3,6 +3,21 @@
 --- `plugin` earcon (the tone's name), `wstt` record_start/record_died. `at` is in ms since the start.
 local S = {}
 
+function S.delete_unread(e2e)
+    local w = e2e.start()
+    require("zulip.config").voice.autoplay = false
+    w.post("alpha", "keep")
+    local id = w.post("alpha", "remove")
+    e2e.open("alpha")
+    local sidebar = require("zulip.sidebar")
+    sidebar.schedule_refresh()
+    w.delete(id)
+    e2e.wait("deleted message disappears", function() return not w.shown():find("remove") end)
+    e2e.wait("sidebar drops the deleted unread before the normal 30 s refresh", function()
+        return sidebar.rows[1].n_unread == 1
+    end, 2000)
+end
+
 --- A report of `n` paragraphs, each a sentence long enough to be a chunk of its own.
 local function report(title, n)
     local out = { "[" .. title .. "] Report" }
