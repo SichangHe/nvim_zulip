@@ -2,7 +2,7 @@
 vim.opt.rtp:prepend(".")
 vim.env.XDG_STATE_HOME = vim.fn.tempname()
 local store = require("zulip.outbox_store")
-local path = vim.fs.joinpath(vim.fn.stdpath("state"), "zulip_outbox2.txt")
+local path = vim.fs.joinpath(vim.fn.stdpath("state"), "zulip_outbox3.txt")
 local bad = path .. "." .. vim.fn.sha256("second")
 vim.fn.mkdir(bad, "p")
 local function record(id)

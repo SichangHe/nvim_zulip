@@ -49,7 +49,7 @@ function S.writer_takeover(e2e)
         local function complete()
             local missing = vim.deepcopy(expected)
             for _, post in ipairs(e2e.events("zulip", "post")) do missing[post.content] = nil end
-            return not next(missing) and not vim.uv.fs_stat(vim.fs.joinpath(vim.fn.stdpath("state"), "zulip_outbox2.txt"))
+            return not next(missing) and not vim.uv.fs_stat(vim.fs.joinpath(vim.fn.stdpath("state"), "zulip_outbox3.txt"))
         end
         e2e.wait("all " .. n .. " accepted drafts posted", complete, 35000)
         signal("stop")
@@ -73,7 +73,7 @@ local function refused_draft(e2e, restored)
     w.post("alpha", "question")
     if restored then
         w.reject(true)
-        local path = vim.fs.joinpath(vim.fn.stdpath("state"), "zulip_outbox2.txt")
+        local path = vim.fs.joinpath(vim.fn.stdpath("state"), "zulip_outbox3.txt")
         vim.fn.mkdir(vim.fs.dirname(path), "p")
         local rec = table.concat({ "legacy", "s:10:alpha", "0", (os.time() - 30) * 1000, "1", "reject" }, "\31")
         vim.fn.writefile({ rec }, path, "b")
@@ -113,12 +113,29 @@ end
 function S.refused_draft(e2e) refused_draft(e2e, false) end
 function S.refused_restored(e2e) refused_draft(e2e, true) end
 
+function S.outbox_legacy_writer(e2e)
+    local w = e2e.start()
+    require("zulip.config").voice.autoplay = false
+    w.post("alpha", "question")
+    e2e.open("alpha")
+    w.net(false)
+    vim.cmd("normal \r")
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, { "answer new" })
+    vim.cmd.write()
+    local path = vim.fs.joinpath(vim.fn.stdpath("state"), "zulip_outbox3.txt")
+    -- The previous writer truncates its file to the first ID, ignoring locks.
+    vim.fn.writefile({ "old" }, vim.fs.joinpath(vim.fn.stdpath("state"), "zulip_outbox2.txt"), "b")
+    e2e.ck("new reply survives legacy send", vim.fn.readfile(path, "b")[1]:find("answer new", 1, true))
+    w.net(true)
+    require("zulip.outbox").online()
+end
+
 function S.outbox_damage(e2e)
     local w = e2e.start()
     require("zulip.config").voice.autoplay = false
     w.post("alpha", "question")
     e2e.open("alpha")
-    local path = vim.fs.joinpath(vim.fn.stdpath("state"), "zulip_outbox2.txt")
+    local path = vim.fs.joinpath(vim.fn.stdpath("state"), "zulip_outbox3.txt")
     local store = require("zulip.outbox_store")
     vim.fn.mkdir(vim.fs.dirname(path), "p")
     local rec = table.concat({ "old", "x:10:alpha", "0", (os.time() - 30) * 1000, "1", "private" }, "\31")
@@ -145,7 +162,7 @@ function S.outbox_write_failure(e2e)
     e2e.open("alpha")
     vim.cmd("normal \r")
     local buf = vim.api.nvim_get_current_buf()
-    local path = vim.fs.joinpath(vim.fn.stdpath("state"), "zulip_outbox2.txt")
+    local path = vim.fs.joinpath(vim.fn.stdpath("state"), "zulip_outbox3.txt")
     vim.fn.mkdir(vim.fs.dirname(path), "p")
     for _, fault in ipairs({ "readonly", "full" }) do
         vim.api.nvim_buf_set_lines(buf, 0, -1, false, { fault })

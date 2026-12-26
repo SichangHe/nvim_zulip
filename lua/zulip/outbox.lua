@@ -1,6 +1,6 @@
 --- The nvim shell of the voice core's outgoing queue (`core/src/send.rs`): it POSTs, fetches the newest messages of a thread when the core asks to check,
 --- and reports what happened. Whether to post, check, wait or give up, the order, the dedupe and the retry timing are the core's.
---- The core's persisted records are kept in `stdpath("state")/zulip_outbox2.txt` and handed back at the next start.
+--- The core's persisted records are kept in `stdpath("state")/zulip_outbox3.txt` and handed back at the next start.
 local api = require("zulip.api")
 local core = require("zulip.core")
 local ffi = require("ffi")

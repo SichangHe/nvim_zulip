@@ -4,7 +4,7 @@ local ffi = require("ffi")
 ffi.cdef("int flock(int fd, int operation);")
 local uv = vim.uv
 local M = {}
-local path = vim.fs.joinpath(vim.fn.stdpath("state"), "zulip_outbox2.txt")
+local path = vim.fs.joinpath(vim.fn.stdpath("state"), "zulip_outbox3.txt")
 local owners = {}
 local LOCK_EX, LOCK_NB = 2, 4
 
