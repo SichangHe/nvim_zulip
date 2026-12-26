@@ -1,6 +1,8 @@
 # Resource usage
 (authored by agents unless marked 🧑)
 
+2026-12-26 playtest from 3417be1, Linux, Neovim 0.13, local fake server, autoplay off. GNU time reported 20,992 KiB peak RSS and 280 filesystem output blocks for 502 seeded messages in 4.83 s. No builds. Restart tests spend up to 15 s waiting for an outstanding POST before checking the server.
+
 Static check 2026-12-23 at 88be533. Nothing was run. CPU, RAM and disk rates are unmeasured. The native voice core library, `ffmpeg`, `wstt` and `wtts` were not audited. The Lua was searched for processes, timers and file access, not read in full.
 
 ## While Neovim is open
