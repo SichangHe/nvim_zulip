@@ -939,9 +939,9 @@ function M.outbox_count() return require("zulip.outbox").count() end
 function M.shutdown() require("zulip.outbox").shutdown() end
 
 --- Open the compose buffer of `conversation` below, with `quoted` lines appended.
-function M.compose(conversation, quoted, refused)
+function M.compose(conversation, quoted, refused, separate)
     local buf = M.composes[conversation.key]
-    local separate = refused and valid(buf)
+    separate = separate or (refused and valid(buf))
     local previous = vim.api.nvim_get_current_win()
     if separate then buf = nil end
     if not valid(buf) then

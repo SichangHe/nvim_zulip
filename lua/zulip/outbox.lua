@@ -124,17 +124,20 @@ function step(tag, text, a, b)
     end
 end
 
+local function draft_target(p, name)
+    local stream = p.type == "stream"
+    return { key = stream and (p.to .. "/" .. p.topic:lower()) or table.concat(p.to, ","),
+        name = name, topic = p.topic, stream_id = stream and p.to or nil, user_ids = not stream and p.to or nil }
+end
+
 --- A message restored from an earlier run.
 function M.on_restored(it, name)
     if name == "sent" then
         vim.notify("zulip: queued message sent to " .. it.name)
     elseif name == "failed" and it.fatal then
         local conv, p = require("zulip.conversation"), it.params
-        local stream = p.type == "stream"
-        local key = stream and (p.to .. "/" .. p.topic:lower()) or table.concat(p.to, ",")
-        local target = conv.convs[key] or { key = key, name = it.name, topic = p.topic,
-            stream_id = stream and p.to or nil, user_ids = not stream and p.to or nil }
-        conv.compose(target, vim.split(p.content, "\n"), true)
+        local target = draft_target(p, it.name)
+        conv.compose(conv.convs[target.key] or target, vim.split(p.content, "\n"), true)
         vim.notify("zulip: queued message to " .. it.name .. " not sent: " .. (it.err or "failed"), vim.log.levels.ERROR)
         step(6, it.id)
     end
@@ -146,10 +149,25 @@ local function recover()
     if not ok then vim.notify_once(tostring(err), vim.log.levels.ERROR) end
 end
 
+function M.recover_legacy()
+    local replies = store.legacy(false)
+    if #replies == 0 then return vim.notify("zulip: no old replies with text") end
+    vim.ui.select(replies, {
+        prompt = "Old replies — verify account and delivery before sending",
+        format_item = function(r) return r.name .. "  " .. r.text:gsub("\n", " ") end,
+    }, function(r)
+        if not r then return end
+        local target = draft_target(params_of(r.key, r.text), "old reply " .. r.name)
+        require("zulip.conversation").compose(target, vim.split(r.text, "\n"), false, true)
+    end)
+end
+
 local function ensure()
     if poll then return end
     poll = vim.uv.new_timer()
     poll:start(2000, 2000, vim.schedule_wrap(recover))
+    local ok, err = pcall(store.legacy, true)
+    if not ok then vim.notify(tostring(err), vim.log.levels.WARN) end
     recover()
 end
 

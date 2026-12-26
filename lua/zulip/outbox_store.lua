@@ -24,14 +24,55 @@ local function lock(file, flags)
     uv.fs_close(fd)
 end
 
+local function valid_key(key)
+    return key:match("^s:%d+:") or (key:match("^d:%d[%d,]*$") and not key:find(",,") and not key:find(",$"))
+end
+
+--- Old queues lack account identity. Only show them for manual recovery.
+function M.legacy(notify)
+    local old = vim.fs.joinpath(vim.fn.stdpath("state"), "zulip_outbox2.txt")
+    if not uv.fs_stat(old) then return {} end
+    local blob = table.concat(vim.fn.readfile(old, "b"), "\n")
+    local replies, missing, fresh = {}, {}, {}
+    local marker = old .. ".seen"
+    local writable, fd = pcall(function() return notify and lock(marker, LOCK_EX) end)
+    if not writable then fd = nil end
+    local ok, err = pcall(function()
+        local seen = notify and uv.fs_stat(marker) and table.concat(vim.fn.readfile(marker), "\n") or ""
+        for rec in vim.gsplit(blob, "\29", { plain = true, trimempty = true }) do
+            local hash = vim.fn.sha256(rec)
+            if not notify or not seen:find(hash, 1, true) then
+                fresh[#fresh + 1] = hash
+                local f = vim.split(rec, "\31", { plain = true })
+                local key = f[2] or ""
+                local valid = valid_key(key)
+                local name = key:gsub("^s:(%d+):", "channel %1 / "):gsub("^d:", "DM with ")
+                if valid and #f == 6 and f[6] ~= "" then
+                    replies[#replies + 1] = { key = key, name = name, text = f[6] }
+                else
+                    missing[#missing + 1] = valid and name or "unknown conversation"
+                end
+            end
+        end
+        if notify and #fresh > 0 then
+            local msg = "zulip: old outbox."
+            if #replies > 0 then msg = msg .. " Review old replies with :ZulipRecover. Verify account and delivery first." end
+            if #missing > 0 then msg = msg .. " Replies may be missing (" .. table.concat(missing, ", ") .. ")." end
+            vim.notify(msg, vim.log.levels.WARN)
+            if fd then vim.fn.writefile(fresh, marker, "a") end
+        end
+    end)
+    if fd then uv.fs_close(fd) end
+    if not ok then error(err) end
+    return replies
+end
+
 local function records(blob)
     local result, seen = {}, {}
     if blob == "" then return result end
     for rec in vim.gsplit(blob, "\29", { plain = true }) do
         local id, key = rec:match("^([^\31]+)\31([^\31]+)\31[01]\31%d+\31%d+\31[^\31]+$")
-        local dm = key and key:match("^d:(%d[%d,]*)$")
-        assert(id and not rec:find("\30") and (not seen[id] or seen[id] == rec)
-            and (key:match("^s:%d+:") or (dm and not dm:find(",,") and not dm:find(",$"))),
+        assert(id and valid_key(key) and not rec:find("\30") and (not seen[id] or seen[id] == rec),
             "damaged Zulip outbox, inspect " .. path)
         seen[id] = rec
         result[#result + 1] = { id = id, text = rec }

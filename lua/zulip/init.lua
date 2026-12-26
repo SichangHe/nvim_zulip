@@ -22,6 +22,12 @@ function M.setup(opts)
     end
     local toggle = require("zulip.sidebar").toggle
     vim.api.nvim_create_user_command("Zulip", toggle, {})
+    vim.api.nvim_create_user_command("ZulipRecover", function()
+        require("zulip.api").connect(config.zuliprc, function(err)
+            if err then return vim.notify(err, vim.log.levels.ERROR) end
+            require("zulip.outbox").recover_legacy()
+        end)
+    end, {})
     require("zulip.state").apply(opts)
     -- the group is cleared here so that setting up again (a reload) leaves one of each
     vim.api.nvim_create_autocmd("VimLeavePre", {

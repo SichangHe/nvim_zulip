@@ -170,6 +170,26 @@ function S.outbox_clock_jump(e2e)
     e2e.ck("clock jump does not duplicate", #e2e.events("zulip", "post") == 1)
 end
 
+function S.outbox_upgrade(e2e)
+    local w = e2e.start()
+    w.post("alpha", "question")
+    local path = vim.fs.joinpath(vim.fn.stdpath("state"), "zulip_outbox2.txt")
+    vim.fn.mkdir(vim.fs.dirname(path), "p")
+    local function reply(id, key, text)
+        return table.concat({ id, key, "0", "1000", "1", text }, "\31")
+    end
+    local lines = vim.split(table.concat({ reply("one", "s:10:alpha", "first\nline"),
+        reply("two", "d:42", "second"), "lost", "partial\31s:10:beta" }, "\29"), "\n")
+    vim.fn.writefile(lines, path, "b")
+    for i = 1, 3 do
+        local r = vim.system({ vim.v.progpath, "--headless", "-u", "NONE", "-i", "NONE",
+            "-l", "tests/e2e/upgrade.lua", require("zulip.config").zuliprc, tostring(i) }):wait(8000)
+        e2e.ck("upgrade run " .. i, r.code == 0, r.stderr)
+        e2e.ck("unchanged legacy file", vim.deep_equal(lines, vim.fn.readfile(path, "b")))
+        e2e.ck("nothing sent", #e2e.events("zulip", "post") == 0)
+    end
+end
+
 function S.outbox_legacy_writer(e2e)
     local w = e2e.start()
     require("zulip.config").voice.autoplay = false
