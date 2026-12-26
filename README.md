@@ -66,7 +66,9 @@ Voice settings (autoplay, speed, follow, voice control on/off, microphone, start
 
 Command mode, as in the web app: say the command word (`voice.command_word`, default `tornado`), then commands: `next`, `back`, `skip backward three`, `previous message`, `restart`, `again`, `stop`, `play`, `next agent`, `switch back`, `switch to NAME`, `send log`, `restore` (or `undo`: the reply you cancelled last is open again). A reply whose last sentence is the cancel word (`voice.cancel_word`, default `potato`, as in the web app) or "cancel", "never mind", "scratch that", "forget it" is discarded. Commands are confirmed aloud ("back three") before they run (`voice.say_commands`). `gvT` switches back, `gvn` opens the next conversation with unread messages
 
-Offline: a reply sent with no connection waits in `stdpath("state")/zulip_outbox.json` and is sent when the server answers again
+Offline replies wait in `stdpath("state")/zulip_outbox3-<account hash>.txt` until the server answers again. Each site and user has a separate queue. Before upgrading, reconnect older editors and let pending sends finish.
+
+Use `:ZulipRecover` to open a reply from `zulip_outbox2.txt` as a separate editable draft. The old file stays untouched. Check the account, destination and server history before pressing Enter to send. Older editors sometimes saved only an ID. The client warns once about each old entry, including any with missing text.
 
 Uploads: in a compose buffer, `:ZulipUpload PATH` uploads the file and adds its link
 

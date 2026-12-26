@@ -58,7 +58,12 @@ check("setup: hands-free on", handsfree.on, true)
 local timers, autocmds = active_timers(), n_autocmds()
 check("setup: timers of each kind (update, listener, its 3 s, pulse, watchdog)", timers, 5)
 
-version("conversation.lua", function(s) return (s:gsub("function M.compose%(conversation, quoted%)\n", "%0    vim.g.zulip_version = 2\n")) end)
+local function mark_compose(s)
+    local marked, n = s:gsub("function M%.compose%b()\n", "%0    vim.g.zulip_version = 2\n")
+    assert(n == 1, "expected one compose definition")
+    return marked
+end
+version("conversation.lua", mark_compose)
 local old_conv = conv
 local login = { site = "https://z", email = "e", key = "k", user_id = 1 }
 require("zulip.api").account = login   -- 2026-11-30: a fresh api module had no account, and reopened windows' requests failed at api.lua:31
@@ -158,7 +163,7 @@ require("zulip.nav").event(A.key, "S 1 0")   -- the core's position: reading mes
 player.run = { buf = conv.bufs[A.key], key = A.key, state = "playing", items = {}, i = 1, idx = 0, gen = 0 }   -- a reading under way
 hf.kws("TORNADO", { id = 0 }, 0)   -- command mode open (in the core)
 player.run.held, player.run.holders = false, nil   -- the command session holds the reading; the reload snapshot counts a reading that is not held
-version("conversation.lua", function(s) return (s:gsub("function M.compose%(conversation, quoted%)\n", "%0    vim.g.zulip_version = 2\n")) .. "\n-- v3" end)
+version("conversation.lua", function(s) return mark_compose(s) .. "\n-- v3" end)
 do   -- no sounds (and so no timers of theirs) in this step: the same copy, voice.lua with earcon and say silenced
     local path = vim.opt.rtp:get()[1] .. "/lua/zulip/voice.lua"
     local text = table.concat(vim.fn.readfile(path), "\n"):gsub("function M.earcon%(kind%)\n", "%0    if true then return end\n"):gsub("function M.say%(text, then_do%)\n", "%0    if true then return end\n")

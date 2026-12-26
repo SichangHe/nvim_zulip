@@ -71,6 +71,8 @@ do -- 🧑 "using buffer switching lands me at the top of each buffer instead of
     api.request, api.account = real, planted
 end
 do -- offline outbox, as in the web app: a send with no connection is queued and sent when the server answers
+    local account = api.account
+    api.account = { user_id = 9, site = "https://x" }
     local real = api.request
     -- `lose`: the next post arrives but its answer is lost (as when the connection drops mid-request)
     local online, lose, posted = false, false, {}
@@ -114,6 +116,9 @@ do -- offline outbox, as in the web app: a send with no connection is queued and
     vim.wait(2000, function() return conversation.outbox_count() == 0 end)
     check("found instead of posted again", { conversation.outbox_count(), #vim.tbl_filter(function(c) return c == "lost answer" end, posted) }, { 0, 1 })
     vim.notify, api.request = notify, real
+    conversation.shutdown()
+    package.loaded["zulip.outbox"] = nil
+    api.account = account
 end
 do -- 🧑 "The speech drops numbers. E.g. 6.0% gets pronounced as zero percent": same strings as the service's text.mjs, so the pre-rendered audio matches
     local speech = require("zulip.voice")._speech_text

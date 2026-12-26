@@ -1,18 +1,24 @@
 --- The nvim shell of the voice core's outgoing queue (`core/src/send.rs`): it POSTs, fetches the newest messages of a thread when the core asks to check,
 --- and reports what happened. Whether to post, check, wait or give up, the order, the dedupe and the retry timing are the core's.
---- The core's persisted records are kept in `stdpath("state")/zulip_outbox2.txt` and handed back at the next start.
+--- The core's persisted records are kept per site and user by `outbox_store` and handed back at the next start.
 local api = require("zulip.api")
 local core = require("zulip.core")
 local ffi = require("ffi")
 local M = {}
 
-local RS, US, GS = "\30", "\31", "\29"
-local path = vim.fs.joinpath(vim.fn.stdpath("state"), "zulip_outbox2.txt")
+local RS, US = "\30", "\31"
+local store = require("zulip.outbox_store")
+local poll, stopped
 local items, handle, timer = {}, nil, nil
 
-local function wall()
-    local s, us = vim.uv.gettimeofday()
-    return s * 1000 + math.floor(us / 1000)
+-- The core needs epoch timestamps for server comparisons and elapsed time for deadlines.
+local epoch_ms
+local function now_ms()
+    if not epoch_ms then
+        local s, us = vim.uv.gettimeofday()
+        epoch_ms = s * 1000 + math.floor(us / 1000) - core.now()
+    end
+    return epoch_ms + core.now()
 end
 
 --- The thread a message goes to, as the core's key: `s:STREAM_ID:TOPIC` or `d:USER_IDS`.
@@ -76,25 +82,52 @@ function act.timer(ms)
     if timer then timer:stop() else timer = vim.uv.new_timer() end
     timer:start(ms, 0, vim.schedule_wrap(function() step(1, "", 1) end))
 end
-function act.persist(blob)
-    if blob == "" then return os.remove(path) end
-    vim.fn.mkdir(vim.fs.dirname(path), "p")
-    local f = io.open(path, "w")
-    if f then f:write(blob) f:close() end
-end
 function act.restored(id, key, _, text)
     items[id] = { id = id, params = params_of(key, text), name = key, on_state = M.on_restored }
 end
 
 --- One event for the core; carries out the actions it gives.
 function step(tag, text, a, b)
+    if stopped then return end
     local lib = core.lib()
     handle = handle or lib.snd_new()
-    local n = lib.snd_step(handle, tag, text, #text, a or 0, b or 0, wall())
-    for rec in vim.gsplit(n > 0 and ffi.string(lib.snd_out(), n) or "", RS, { plain = true }) do
-        local f = vim.split(rec, US, { plain = true })
-        if act[f[1]] then act[f[1]](unpack(f, 2)) end
+    local n = lib.snd_step(handle, tag, text, #text, a or 0, b or 0, now_ms())
+    local actions = vim.split(n > 0 and ffi.string(lib.snd_out(), n) or "", RS, { plain = true })
+    local prefix = "persist" .. US
+    for _, rec in ipairs(actions) do
+        if vim.startswith(rec, prefix) then
+            local ok, err = pcall(store.persist, rec:sub(#prefix + 1))
+            if not ok then
+                if tag ~= 0 then error(err) end
+                -- The core has already queued this submission, but no POST has started.
+                local id = text:match("^[^\31]+")
+                lib.snd_step(handle, 6, id, #id, 0, 0, now_ms())
+                items[id] = nil
+                return err
+            end
+        end
     end
+    for _, rec in ipairs(actions) do
+        local f = vim.split(rec, US, { plain = true })
+        if tag == 8 and f[1] == "check" then
+            -- A POST queued for up to WAIT_MS can still reach Zulip after exit, at most POST_S of client time left.
+            local sent_ms = tonumber(vim.split(text, US, { plain = true })[4]) or 0
+            local delay_ms = math.min(POST_S * 1000, sent_ms + WAIT_MS + POST_S * 1000 - now_ms())
+            if delay_ms > 0 then
+                items[f[2]].check_timer = vim.defer_fn(function() act.check(f[2]) end, delay_ms)
+            else
+                act.check(f[2])
+            end
+        elseif act[f[1]] then
+            act[f[1]](unpack(f, 2))
+        end
+    end
+end
+
+local function draft_target(p, name)
+    local stream = p.type == "stream"
+    return { key = stream and (p.to .. "/" .. p.topic:lower()) or table.concat(p.to, ","),
+        name = name, topic = p.topic, stream_id = stream and p.to or nil, user_ids = not stream and p.to or nil }
 end
 
 --- A message restored from an earlier run.
@@ -102,21 +135,40 @@ function M.on_restored(it, name)
     if name == "sent" then
         vim.notify("zulip: queued message sent to " .. it.name)
     elseif name == "failed" and it.fatal then
+        local conv, p = require("zulip.conversation"), it.params
+        local target = draft_target(p, it.name)
+        conv.compose(conv.convs[target.key] or target, vim.split(p.content, "\n"), true)
         vim.notify("zulip: queued message to " .. it.name .. " not sent: " .. (it.err or "failed"), vim.log.levels.ERROR)
         step(6, it.id)
     end
 end
 
-local restored_once = false
+local function recover()
+    if stopped then return end
+    local ok, err = pcall(store.restore, function(rec) step(8, rec) end)
+    if not ok then vim.notify_once(tostring(err), vim.log.levels.ERROR) end
+end
+
+function M.recover_legacy()
+    local replies = store.legacy(false)
+    if #replies == 0 then return vim.notify("zulip: no old replies with text") end
+    vim.ui.select(replies, {
+        prompt = "Old replies — verify account and delivery before sending",
+        format_item = function(r) return r.name .. "  " .. r.text:gsub("\n", " ") end,
+    }, function(r)
+        if not r then return end
+        local target = draft_target(params_of(r.key, r.text), "old reply " .. r.name)
+        require("zulip.conversation").compose(target, vim.split(r.text, "\n"), false, true)
+    end)
+end
+
 local function ensure()
-    if restored_once then return end
-    restored_once = true
-    local f = io.open(path, "r")
-    local blob = f and f:read("*a") or ""
-    if f then f:close() end
-    for rec in vim.gsplit(blob, GS, { plain = true }) do
-        if rec ~= "" then step(8, rec) end
-    end
+    if poll then return end
+    poll = vim.uv.new_timer()
+    poll:start(2000, 2000, vim.schedule_wrap(recover))
+    local ok, err = pcall(store.legacy, true)
+    if not ok then vim.notify(tostring(err), vim.log.levels.WARN) end
+    recover()
 end
 
 --- Queues `it` (`{ id, params, name, on_state(it, name) }`); `guard`: refuse the same text to the same thread within 120 s.
@@ -124,7 +176,7 @@ end
 function M.submit(it, guard)
     ensure()
     items[it.id] = it
-    step(0, table.concat({ it.id, M.key_of(it.params), it.params.content }, US), guard and 2 or 0, 1)
+    return step(0, table.concat({ it.id, M.key_of(it.params), it.params.content }, US), guard and 2 or 0, 1)
 end
 function M.cancel(id) step(6, id) end
 function M.retry(id) step(5, id) end
@@ -136,6 +188,12 @@ function M.count()
 end
 --- Stop the timer (a reload); the next start takes the records from the file again.
 function M.shutdown()
+    stopped = true
+    if poll then poll:close() end
+    store.shutdown()
+    for _, it in pairs(items) do
+        if it.check_timer and not it.check_timer:is_closing() then it.check_timer:close() end
+    end
     if timer then timer:stop() timer:close() timer = nil end
 end
 

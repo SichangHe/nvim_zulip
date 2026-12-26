@@ -8,7 +8,7 @@ local function ck(name, got, want)
     print((ok and "ok   " or "FAIL ") .. name .. (ok and "" or ": " .. vim.inspect(got)))
 end
 local topics, asked = { { name = "recent", max_id = 9 }, { name = "quiet", max_id = 3 }, { name = "done", max_id = 2 } }, 0
-api.connect = function(_, on_done) api.account = { user_id = 1 }; on_done() end
+api.connect = function(_, on_done) api.account = { user_id = 1, site = "https://x" }; on_done() end
 api.request = function(method, path, _, on_done)
     if path == "/users/me/subscriptions" then
         return on_done(nil, { subscriptions = { { name = "AMH", stream_id = 5 } } })

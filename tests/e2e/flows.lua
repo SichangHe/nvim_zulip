@@ -3,6 +3,308 @@
 --- `plugin` earcon (the tone's name), `wstt` record_start/record_died. `at` is in ms since the start.
 local S = {}
 
+local function queue_path(e2e)
+    local api = require("zulip.api")
+    api.connect(require("zulip.config").zuliprc, function(err) assert(not err, err) end)
+    e2e.wait("connected", function() return api.account ~= nil end)
+    return require("zulip.outbox_store").path()
+end
+
+function S.writer_takeover(e2e)
+    vim.env.E2E_DELAY_ACK_TOPIC = "run3-2"
+    local w = e2e.start()
+    local path = queue_path(e2e)
+    math.randomseed(20261226)
+    local children = {}
+    local function run(n)
+        local dir = vim.fn.tempname()
+        vim.fn.mkdir(dir, "p")
+        local function signal(name) vim.fn.writefile({}, dir .. "/" .. name) end
+        local function barrier(name)
+            assert(e2e.wait(name, function()
+                for _, child in pairs(children) do
+                    if child:is_closing() then error(child:wait().stderr) end
+                end
+                return #vim.fn.glob(dir .. "/" .. name .. "*", false, true) == n
+            end))
+        end
+        local expected = {}
+        for i = 1, n do
+            local topic = "run" .. n .. "-" .. i
+            w.post(topic, "question")
+            expected["answer " .. topic] = topic
+            children[i] = vim.system({ vim.v.progpath, "--headless", "-u", "NONE", "-i", "NONE",
+                "-l", "tests/e2e/writer.lua", require("zulip.config").zuliprc, dir, topic })
+        end
+        barrier("ready")
+        w.net(false)
+        signal("go")
+        barrier("accepted")
+        local function kill(i)
+            vim.wait(math.random(5, 120))
+            children[i]:kill(9)
+            assert(children[i]:wait().signal == 9)
+        end
+        kill(1)
+        w.net(true)
+        signal("online")
+        if n == 3 then
+            assert(e2e.wait("server accepted before editor exit", function()
+                return #e2e.events("zulip", "post", function(p) return p.topic == vim.env.E2E_DELAY_ACK_TOPIC end) > 0
+            end))
+            kill(2)
+        end
+        local function complete()
+            local missing = vim.deepcopy(expected)
+            for _, post in ipairs(e2e.events("zulip", "post")) do missing[post.content] = nil end
+            return not next(missing) and not vim.uv.fs_stat(path)
+        end
+        e2e.wait("all " .. n .. " accepted drafts posted", complete, 35000)
+        signal("stop")
+        local result = children[n]:wait(3000)
+        e2e.ck("survivor exited", result.code == 0, result.stderr)
+        for text, topic in pairs(expected) do
+            local posts = e2e.events("zulip", "post", function(p) return p.content == text end)
+            e2e.ck(text .. " once to " .. topic, #posts == 1 and posts[1].topic == topic and posts[1].stream == "AMH", posts)
+        end
+    end
+    local ok, err = xpcall(function() run(2) run(3) end, debug.traceback)
+    for _, child in pairs(children) do
+        if not child:is_closing() then child:kill(9) child:wait() end
+    end
+    assert(ok, err)
+end
+
+local function refused_draft(e2e, restored)
+    local w = e2e.start()
+    require("zulip.config").voice.autoplay = false
+    w.post("alpha", "question")
+    if restored then
+        w.reject(true)
+        local path = queue_path(e2e)
+        vim.fn.mkdir(vim.fs.dirname(path), "p")
+        local rec = table.concat({ "legacy", "s:10:alpha", "0", (os.time() - 30) * 1000, "1", "reject" }, "\31")
+        vim.fn.writefile({ rec }, path, "b")
+    end
+    e2e.open("alpha")
+    local conv = require("zulip.conversation")
+    local function draft(text)
+        conv.compose(conv.current, { text })
+        return vim.api.nvim_get_current_buf()
+    end
+    local old
+    if not restored then
+        w.reject(true)
+        old = draft("reject")
+        vim.cmd.write()
+    end
+    e2e.wait("pending refusal", function()
+        return (not old or not vim.api.nvim_buf_is_valid(old)) and #e2e.events("zulip", "refusing") == 1
+    end)
+    local fresh = draft("new draft")
+    w.reject(false)
+    e2e.wait("server refused", function() return conv.outbox_count() == 0 end)
+    e2e.ck("new draft unchanged and focused", vim.api.nvim_get_current_buf() == fresh
+        and vim.deep_equal(vim.api.nvim_buf_get_lines(fresh, 0, -1, false), { "new draft" }))
+    local retry = vim.iter(vim.api.nvim_list_wins()):find(function(win)
+        return vim.deep_equal(vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(win), 0, -1, false), { "reject" })
+    end)
+    e2e.ck("refused draft visible separately", retry ~= nil)
+    if retry then
+        vim.api.nvim_win_call(retry, function() vim.cmd.write() end)
+        e2e.wait("resent", function() return #e2e.events("zulip", "post") > 0 end)
+        local post = e2e.events("zulip", "post")[1]
+        e2e.ck("original destination and text", post.topic == "alpha" and post.content == "reject")
+    end
+end
+
+function S.refused_draft(e2e) refused_draft(e2e, false) end
+function S.refused_restored(e2e) refused_draft(e2e, true) end
+
+function S.outbox_accounts(e2e)
+    local w = e2e.start()
+    require("zulip.config").voice.autoplay = false
+    w.post("alpha", "question")
+    e2e.open("alpha")
+    local api = require("zulip.api")
+    local id = api.account.user_id
+    local path = queue_path(e2e)
+    vim.fn.mkdir(vim.fs.dirname(path), "p")
+    local rec = table.concat({ "old", "s:10:alpha", "0", (os.time() - 30) * 1000, "1", "private" }, "\31")
+    vim.fn.writefile({ rec }, path, "b")
+    api.account.user_id = id + 1
+    require("zulip.outbox").shutdown()
+    package.loaded["zulip.outbox"] = nil
+    require("zulip.outbox").online()
+    vim.wait(500)
+    e2e.ck("another user cannot send this queue", #e2e.events("zulip", "post") == 0 and vim.uv.fs_stat(path))
+    require("zulip.outbox").shutdown()
+    package.loaded["zulip.outbox"] = nil
+    api.account.user_id = id
+    require("zulip.outbox").online()
+    e2e.wait("owner sent reply", function() return #e2e.events("zulip", "post") == 1 end)
+end
+
+function S.outbox_clock_jump(e2e)
+    vim.env.E2E_DELAY_ACK_TOPIC = "alpha"
+    local w = e2e.start()
+    require("zulip.config").voice.autoplay = false
+    w.post("alpha", "question")
+    e2e.open("alpha")
+    require("zulip.outbox").online()
+    local now = vim.uv.gettimeofday
+    vim.uv.gettimeofday = function()
+        local s, us = now()
+        return s + 120, us
+    end
+    vim.cmd("normal \r")
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, { "clock" })
+    vim.cmd.write()
+    vim.uv.gettimeofday = now
+    e2e.wait("accepted", function() return #e2e.events("zulip", "post") == 1 end)
+    require("zulip.outbox").shutdown()
+    package.loaded["zulip.outbox"] = nil
+    local box = require("zulip.outbox")
+    box.online()
+    e2e.wait("recovered", function() return box.count() == 0 end, 20000)
+    e2e.ck("clock jump does not duplicate", #e2e.events("zulip", "post") == 1)
+end
+
+function S.outbox_upgrade(e2e)
+    local w = e2e.start()
+    w.post("alpha", "question")
+    local path = vim.fs.joinpath(vim.fn.stdpath("state"), "zulip_outbox2.txt")
+    vim.fn.mkdir(vim.fs.dirname(path), "p")
+    local function reply(id, key, text)
+        return table.concat({ id, key, "0", "1000", "1", text }, "\31")
+    end
+    local lines = vim.split(table.concat({ reply("one", "s:10:alpha", "first\nline"),
+        reply("two", "d:42", "second"), "lost", "partial\31s:10:beta" }, "\29"), "\n")
+    vim.fn.writefile(lines, path, "b")
+    for i = 1, 3 do
+        local r = vim.system({ vim.v.progpath, "--headless", "-u", "NONE", "-i", "NONE",
+            "-l", "tests/e2e/upgrade.lua", require("zulip.config").zuliprc, tostring(i) }):wait(8000)
+        e2e.ck("upgrade run " .. i, r.code == 0, r.stderr)
+        e2e.ck("unchanged legacy file", vim.deep_equal(lines, vim.fn.readfile(path, "b")))
+        e2e.ck("nothing sent", #e2e.events("zulip", "post") == 0)
+    end
+end
+
+function S.outbox_legacy_writer(e2e)
+    local w = e2e.start()
+    require("zulip.config").voice.autoplay = false
+    w.post("alpha", "question")
+    e2e.open("alpha")
+    w.net(false)
+    vim.cmd("normal \r")
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, { "answer new" })
+    vim.cmd.write()
+    local path = queue_path(e2e)
+    -- The previous writer truncates its file to the first ID, ignoring locks.
+    vim.fn.writefile({ "old" }, vim.fs.joinpath(vim.fn.stdpath("state"), "zulip_outbox2.txt"), "b")
+    e2e.ck("new reply survives legacy send", vim.fn.readfile(path, "b")[1]:find("answer new", 1, true))
+    w.net(true)
+    require("zulip.outbox").online()
+end
+
+function S.outbox_damage(e2e)
+    local w = e2e.start()
+    require("zulip.config").voice.autoplay = false
+    w.post("alpha", "question")
+    e2e.open("alpha")
+    local path = queue_path(e2e)
+    local store = require("zulip.outbox_store")
+    vim.fn.mkdir(vim.fs.dirname(path), "p")
+    local rec = table.concat({ "old", "x:10:alpha", "0", (os.time() - 30) * 1000, "1", "private" }, "\31")
+    for _, blob in ipairs({ "old", rec, rec:gsub("x:", "s:") .. "\29broken" }) do
+        vim.fn.writefile({ blob }, path, "b")
+        local restored = false
+        local ok = pcall(store.restore, function() restored = true end)
+        e2e.ck("reject damaged queue before dispatch", not ok and not restored)
+        store.shutdown()
+        e2e.ck("never overwrite damaged queue", not pcall(store.persist, "")
+            and vim.fn.readfile(path, "b")[1] == blob)
+    end
+    vim.fn.delete(path)
+    vim.cmd("normal \r")
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, { "after repair" })
+    vim.cmd.write()
+    e2e.wait("sent after repair", function() return #e2e.events("zulip", "post") == 1 end)
+end
+
+function S.outbox_write_failure(e2e)
+    local w = e2e.start()
+    require("zulip.config").voice.autoplay = false
+    w.post("alpha", "question")
+    e2e.open("alpha")
+    vim.cmd("normal \r")
+    local buf = vim.api.nvim_get_current_buf()
+    local path = queue_path(e2e)
+    vim.fn.mkdir(vim.fs.dirname(path), "p")
+    for _, fault in ipairs({ "readonly", "full" }) do
+        vim.api.nvim_buf_set_lines(buf, 0, -1, false, { fault })
+        local write = vim.uv.fs_write
+        if fault == "readonly" then
+            assert(vim.uv.fs_chmod(vim.fs.dirname(path), 320))
+        else
+            vim.uv.fs_write = function() return nil, "ENOSPC" end
+        end
+        local ok = pcall(vim.cmd.write)
+        vim.uv.fs_write = write
+        assert(vim.uv.fs_chmod(vim.fs.dirname(path), 448))
+        e2e.ck(fault .. " leaves editable draft", ok and not vim.b[buf].zulip_sending
+            and vim.api.nvim_buf_get_lines(buf, 0, -1, false)[1] == fault)
+        e2e.ck(fault .. " leaves no pending send", require("zulip.outbox").count() == 0)
+        e2e.ck(fault .. " leaves no temporary files", #vim.fn.glob(path .. ".*", false, true) <= 1)
+    end
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "retry" })
+    vim.cmd.write()
+    e2e.wait("retry sent", function() return #e2e.events("zulip", "post") > 0 end, 2000)
+    local posts = e2e.events("zulip", "post")
+    e2e.ck("only retry sent", #posts == 1 and posts[1].content == "retry")
+end
+
+function S.outbox_separators(e2e)
+    local w = e2e.start()
+    require("zulip.config").voice.autoplay = false
+    w.post("alpha", "question")
+    e2e.open("alpha")
+    vim.cmd("normal \r")
+    local buf = vim.api.nvim_get_current_buf()
+    for code = 31, 29, -1 do
+        local text = "first" .. string.char(code) .. "end"
+        vim.api.nvim_buf_set_lines(buf, 0, -1, false, { text })
+        vim.cmd.write()
+        local settled = false
+        vim.schedule(function() settled = true end)
+        e2e.wait("scheduled compose cleanup", function() return settled end)
+        e2e.ck("draft with ASCII " .. code .. " stays editable", vim.api.nvim_buf_is_valid(buf)
+            and vim.api.nvim_buf_get_lines(buf, 0, -1, false)[1] == text)
+        if not vim.api.nvim_buf_is_valid(buf) then return end
+    end
+    e2e.ck("no partial post", #e2e.events("zulip", "post") == 0)
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "corrected" })
+    vim.cmd.write()
+    e2e.wait("corrected draft posts", function() return #e2e.events("zulip", "post") > 0 end)
+    local posts = e2e.events("zulip", "post")
+    e2e.ck("only corrected text posted", #posts == 1 and posts[1].content == "corrected")
+end
+
+function S.delete_unread(e2e)
+    local w = e2e.start()
+    require("zulip.config").voice.autoplay = false
+    w.post("alpha", "keep")
+    local id = w.post("alpha", "remove")
+    e2e.open("alpha")
+    local sidebar = require("zulip.sidebar")
+    sidebar.schedule_refresh()
+    w.delete(id)
+    e2e.wait("deleted message disappears", function() return not w.shown():find("remove") end)
+    e2e.wait("sidebar drops the deleted unread before the normal 30 s refresh", function()
+        return sidebar.rows[1].n_unread == 1
+    end, 2000)
+end
+
 --- A report of `n` paragraphs, each a sentence long enough to be a chunk of its own.
 local function report(title, n)
     local out = { "[" .. title .. "] Report" }

@@ -1,6 +1,10 @@
 # Resource usage
 (authored by agents unless marked 🧑)
 
+2026-12-26 review at 2ad6a0e, Linux, isolated Neovim and fake HTTP server. GNU time for outbox_write_failure reported 0.17 s, 19,968 KiB maximum RSS and 40 filesystem output blocks. No builds or live traffic.
+
+2026-12-26 playtest from 3417be1, Linux, Neovim 0.13, local fake server, autoplay off. GNU time reported 20,992 KiB peak RSS and 280 filesystem output blocks for 502 seeded messages in 4.83 s. No builds. Restart tests spend up to 15 s waiting for an outstanding POST before checking the server.
+
 Static check 2026-12-23 at 88be533. Nothing was run. CPU, RAM and disk rates are unmeasured. The native voice core library, `ffmpeg`, `wstt` and `wtts` were not audited. The Lua was searched for processes, timers and file access, not read in full.
 
 ## While Neovim is open
@@ -12,6 +16,8 @@ Static check 2026-12-23 at 88be533. Nothing was run. CPU, RAM and disk rates are
 - Local speech (`local_stt`, `local_tts`) is off by default. If set, it runs speech models on this machine and is likely the largest CPU and RAM cost.
 
 ## Disk
+
+- As of 2026-12-26, each active outbox checks for a saved queue every 2 s. A missing queue costs 1 stat. With pending replies, each writer rereads the queue under a lock and atomically replaces it on changes. Each owned reply holds 1 file descriptor. The shared lock file stays in the state directory.
 
 - No heavy write loop was found. These locations grow because no code here deletes old files:
     - downloaded uploads and PDF previews in the cache directory `zulip`

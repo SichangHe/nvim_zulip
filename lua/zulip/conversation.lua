@@ -840,6 +840,9 @@ local function send(buf)
     if content == "" then
         return fail("nothing to send")
     end
+    if content:find("[\29-\31]") or (conversation.topic or ""):find("[\29-\31]") then
+        return fail("cannot send ASCII 29–31 (outbox separators) in the message or topic")
+    end
     if vim.b[buf].zulip_sending then
         return fail("still sending")
     end
@@ -884,7 +887,7 @@ local function send(buf)
             require("zulip.outbox").cancel(it.id)
             -- a voice reply never comes back as text in the box: the next reply would start with it (`reply.base`) and send it again
             if not (require("zulip.handsfree").reply or voice.session) then
-                M.compose(conversation, vim.split(content, "\n"))
+                M.compose(conversation, vim.split(content, "\n"), true)
             end
             fail(it.err or "not sent")
         end
@@ -892,9 +895,10 @@ local function send(buf)
     vim.b[buf].zulip_sending = true
     -- never refused as a repeat: the same short answer to two questions was reported as sent and never posted (playtest 2026-12-23); a reply goes once by the core's ledger,
     -- a typed message by `zulip_sending` and the emptied box
-    require("zulip.outbox").submit(item, false)
-    if rejected then
+    local err = require("zulip.outbox").submit(item, false)
+    if rejected or err then
         vim.b[buf].zulip_sending = nil
+        if err then return fail("cannot save reply: " .. tostring(err)) end
         return
     end
     echo.shown = true
@@ -926,7 +930,8 @@ function M.outbox_flush() require("zulip.outbox").online() end
 --- Queues a ready message `{ params, name }` without a compose box (tests and tools); the same text to the same thread within 120 s is queued once.
 function M.outbox_add(item)
     local outbox = require("zulip.outbox")
-    outbox.submit({ id = tostring(os.time()) .. "-" .. tostring(vim.uv.hrtime()), params = item.params, name = item.name, on_state = outbox.on_restored }, true)
+    local err = outbox.submit({ id = tostring(os.time()) .. "-" .. tostring(vim.uv.hrtime()), params = item.params, name = item.name, on_state = outbox.on_restored }, true)
+    if err then return fail("cannot save reply: " .. tostring(err)) end
 end
 --- How many messages wait in the outbox.
 function M.outbox_count() return require("zulip.outbox").count() end
@@ -934,12 +939,16 @@ function M.outbox_count() return require("zulip.outbox").count() end
 function M.shutdown() require("zulip.outbox").shutdown() end
 
 --- Open the compose buffer of `conversation` below, with `quoted` lines appended.
-function M.compose(conversation, quoted)
+function M.compose(conversation, quoted, refused, separate)
     local buf = M.composes[conversation.key]
+    separate = separate or (refused and valid(buf))
+    local previous = vim.api.nvim_get_current_win()
+    if separate then buf = nil end
     if not valid(buf) then
         buf = vim.api.nvim_create_buf(false, false)
-        M.composes[conversation.key] = buf
-        vim.api.nvim_buf_set_name(buf, "zulip-compose://" .. conversation.key .. " " .. conversation.name)
+        if not separate then M.composes[conversation.key] = buf end
+        local suffix = separate and (" (not sent " .. buf .. ")") or ""
+        vim.api.nvim_buf_set_name(buf, "zulip-compose://" .. conversation.key .. " " .. conversation.name .. suffix)
         vim.bo[buf].buftype = "acwrite"
         vim.bo[buf].filetype = "markdown"
         vim.b[buf].zulip_conversation = conversation
@@ -987,6 +996,9 @@ function M.compose(conversation, quoted)
         vim.api.nvim_buf_set_lines(buf, empty and 0 or -1, -1, false, quoted)
     end
     vim.api.nvim_win_set_cursor(0, { vim.api.nvim_buf_line_count(buf), 0 })
+    if refused and M.compose_of[vim.api.nvim_win_get_buf(previous)] then
+        vim.api.nvim_set_current_win(previous)
+    end
 end
 
 --- 🧑 (web) "web interface cannot do uploads", and parity: upload the file `path` and put its link in the compose buffer `buf` at the end.

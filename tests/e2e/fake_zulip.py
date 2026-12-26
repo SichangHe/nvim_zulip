@@ -16,6 +16,8 @@ LOG = os.environ.get("E2E_LOG")
 LONGPOLL_S = float(os.environ.get("E2E_LONGPOLL_S", "25"))
 lock = threading.Condition()
 messages, events, next_id, next_event = [], [], [100], [0]
+reject = threading.Event()
+reject.set()
 queues = {"q1": 0}
 net_up = [True]   # `/_ctl/net`: down, every call of the plugin is dropped, the open event polls too
 relay_mode = ["up"]   # `/_ctl/relay`: `refuse` drops the connection of every call that concerns the voice relay, `hang` never answers it (the voice service or the machine behind it is down)
@@ -124,6 +126,12 @@ def concerns_relay(method, path, q):
 
 
 def control(op, a):
+    if op == "reject":
+        if a["hold"]:
+            reject.clear()
+        else:
+            reject.set()
+        return {"result": "success"}
     if op == "net":
         net_up[0] = a["up"]
         lock.notify_all()
@@ -170,10 +178,19 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             return
         control_call = "/_ctl/" in url.path
+        if url.path == "/api/v1/messages" and self.command == "POST" and not reject.is_set():
+            log(ev="refusing")
+            reject.wait(10)
+            self.send_response(400)
+            self.end_headers()
+            self.wfile.write(b'{"result":"error","code":"BAD_REQUEST","msg":"refused"}')
+            return
         out = json.dumps(handle(self.command, url.path.removeprefix("/api/v1"), q, body)).encode() if net_up[0] or control_call else b""
         if not net_up[0] and not control_call:
             self.close_connection = True
             return
+        if url.path == "/api/v1/messages" and self.command == "POST" and q.get("topic") == [os.getenv("E2E_DELAY_ACK_TOPIC")]:
+            time.sleep(2)
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(out)))

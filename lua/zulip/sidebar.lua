@@ -516,11 +516,15 @@ local full_timer
 
 --- A full refresh soon, but never more often than every `M.full_refresh_ms`.
 function M.schedule_refresh()
-    if full_timer or not window() then
+    if not window() then
         return
     end
-    full_timer = vim.uv.new_timer()
-    full_timer:start(math.max(200, M.last_full + M.full_refresh_ms - vim.uv.now()), 0, vim.schedule_wrap(function()
+    local delay_ms = math.max(200, M.last_full + M.full_refresh_ms - vim.uv.now())
+    if full_timer and full_timer:get_due_in() <= delay_ms then
+        return
+    end
+    full_timer = full_timer or vim.uv.new_timer()
+    full_timer:start(delay_ms, 0, vim.schedule_wrap(function()
         full_timer:close()
         full_timer = nil
         if window() then
