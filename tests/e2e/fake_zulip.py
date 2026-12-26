@@ -5,6 +5,7 @@ Serves the calls of the plugin (`/users/me`, `/users/me/subscriptions`, `/get_st
 and the test's control calls under `/_ctl/` (`post`, `delete`, `edit`, `state`). Everything that changes the world is appended as a JSON line to the file `$E2E_LOG`.
 The human is user 1 (email `human@test`), the agent user 2; the channels are `AMH` (id 10) and `urgent` (id 11).
 """
+import socket
 import json, os, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -212,6 +213,7 @@ def end_with(parent):
 
 if len(sys.argv) > 2:
     threading.Thread(target=end_with, args=(int(sys.argv[2]),), daemon=True).start()
+socket.getfqdn = lambda *_: "localhost"   # the server looks its own name up at the start: over 5 s on a macOS without a name for 127.0.0.1
 server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
 server.daemon_threads = True
 with open(sys.argv[1], "w") as f:
