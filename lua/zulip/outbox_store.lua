@@ -23,8 +23,17 @@ local function records(blob)
     return result
 end
 
+local function mkdir(dir)
+    local ok, err, code = uv.fs_mkdir(dir, 448)
+    if code == "ENOENT" then
+        mkdir(vim.fs.dirname(dir))
+        ok, err, code = uv.fs_mkdir(dir, 448)
+    end
+    assert(ok or code == "EEXIST", err)
+end
+
 local function locked(fn)
-    vim.fn.mkdir(vim.fs.dirname(path), "p")
+    mkdir(vim.fs.dirname(path))
     local fd = assert(lock(path .. ".lock", LOCK_EX))
     local ok, result = pcall(function()
         local f, err, code = io.open(path, "r")

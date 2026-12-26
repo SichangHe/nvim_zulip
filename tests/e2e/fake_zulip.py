@@ -189,6 +189,8 @@ class Handler(BaseHTTPRequestHandler):
         if not net_up[0] and not control_call:
             self.close_connection = True
             return
+        if url.path == "/api/v1/messages" and self.command == "POST" and q.get("topic") == [os.getenv("E2E_DELAY_ACK_TOPIC")]:
+            time.sleep(2)
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(out)))

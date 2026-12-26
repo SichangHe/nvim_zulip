@@ -4,6 +4,7 @@
 local S = {}
 
 function S.writer_takeover(e2e)
+    vim.env.E2E_DELAY_ACK_TOPIC = "run3-2"
     local w = e2e.start()
     math.randomseed(20261226)
     local children = {}
@@ -12,7 +13,12 @@ function S.writer_takeover(e2e)
         vim.fn.mkdir(dir, "p")
         local function signal(name) vim.fn.writefile({}, dir .. "/" .. name) end
         local function barrier(name)
-            assert(e2e.wait(name, function() return #vim.fn.glob(dir .. "/" .. name .. "*", false, true) == n end))
+            assert(e2e.wait(name, function()
+                for _, child in pairs(children) do
+                    if child:is_closing() then error(child:wait().stderr) end
+                end
+                return #vim.fn.glob(dir .. "/" .. name .. "*", false, true) == n
+            end))
         end
         local expected = {}
         for i = 1, n do
@@ -34,7 +40,12 @@ function S.writer_takeover(e2e)
         kill(1)
         w.net(true)
         signal("online")
-        if n == 3 then kill(2) end
+        if n == 3 then
+            assert(e2e.wait("server accepted before editor exit", function()
+                return #e2e.events("zulip", "post", function(p) return p.topic == vim.env.E2E_DELAY_ACK_TOPIC end) > 0
+            end))
+            kill(2)
+        end
         local function complete()
             local missing = vim.deepcopy(expected)
             for _, post in ipairs(e2e.events("zulip", "post")) do missing[post.content] = nil end
