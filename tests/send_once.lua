@@ -83,7 +83,7 @@ ck("restart while accepted late does not repost", posts == before and conv.outbo
 server[#server + 1] = { id = 500, sender_id = 1, content = "stale one", timestamp = os.time(), flags = { "read" } }
 -- an entry saved by an earlier run (the core's record: id, key, voice, sent_ms, attempt, text), twice with the same id: restored once
 local rec = table.concat({ "old-1", "s:1:t", "0", tostring((os.time() - 30) * 1000), "1", "stale one" }, "\31")
-local f = io.open(vim.fs.joinpath(vim.fn.stdpath("state"), "zulip_outbox3.txt"), "w") f:write(rec .. "\29" .. rec) f:close()
+local f = io.open(require("zulip.outbox_store").path(), "w") f:write(rec .. "\29" .. rec) f:close()
 package.loaded["zulip.outbox"] = nil
 ck("a duplicate entry is not added", conv.outbox_count() == 1, conv.outbox_count())
 before = posts

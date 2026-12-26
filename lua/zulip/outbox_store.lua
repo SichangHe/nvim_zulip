@@ -4,7 +4,17 @@ local ffi = require("ffi")
 ffi.cdef("int flock(int fd, int operation);")
 local uv = vim.uv
 local M = {}
-local path = vim.fs.joinpath(vim.fn.stdpath("state"), "zulip_outbox3.txt")
+function M.path()
+    local account = require("zulip.api").account
+    local key = vim.fn.sha256(account.site .. "\n" .. account.user_id)
+    return vim.fs.joinpath(vim.fn.stdpath("state"), "zulip_outbox3-" .. key .. ".txt")
+end
+local path
+local function bind_account()
+    local current = M.path()
+    assert(not path or path == current, "Zulip account changed, reload before sending")
+    path = current
+end
 local owners = {}
 local LOCK_EX, LOCK_NB = 2, 4
 
@@ -62,6 +72,7 @@ local function owner_path(id)
 end
 
 function M.restore(accept)
+    bind_account()
     if not uv.fs_stat(path) then return end
     local batch = {}
     local ok, err = pcall(function()
@@ -93,6 +104,7 @@ local function release(id)
 end
 
 function M.persist(blob)
+    bind_account()
     local mine, merged, seen = {}, {}, {}
     local acquired = {}
     locked(function(saved)
@@ -139,6 +151,7 @@ end
 function M.shutdown()
     for _, fd in pairs(owners) do uv.fs_close(fd) end
     owners = {}
+    path = nil
 end
 
 return M
