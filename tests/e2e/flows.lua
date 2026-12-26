@@ -3,6 +3,39 @@
 --- `plugin` earcon (the tone's name), `wstt` record_start/record_died. `at` is in ms since the start.
 local S = {}
 
+function S.refused_draft(e2e)
+    local w = e2e.start()
+    require("zulip.config").voice.autoplay = false
+    w.post("alpha", "question")
+    e2e.open("alpha")
+    local conv = require("zulip.conversation")
+    local function draft(text)
+        conv.compose(conv.current, { text })
+        return vim.api.nvim_get_current_buf()
+    end
+    w.reject(true)
+    local old = draft("reject")
+    vim.cmd.write()
+    e2e.wait("pending refusal", function()
+        return not vim.api.nvim_buf_is_valid(old) and #e2e.events("zulip", "refusing") == 1
+    end)
+    local fresh = draft("new draft")
+    w.reject(false)
+    e2e.wait("server refused", function() return conv.outbox_count() == 0 end)
+    e2e.ck("new draft unchanged and focused", vim.api.nvim_get_current_buf() == fresh
+        and vim.deep_equal(vim.api.nvim_buf_get_lines(fresh, 0, -1, false), { "new draft" }))
+    local retry = vim.iter(vim.api.nvim_list_wins()):find(function(win)
+        return vim.deep_equal(vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(win), 0, -1, false), { "reject" })
+    end)
+    e2e.ck("refused draft visible separately", retry ~= nil)
+    if retry then
+        vim.api.nvim_win_call(retry, function() vim.cmd.write() end)
+        e2e.wait("resent", function() return #e2e.events("zulip", "post") > 0 end)
+        local post = e2e.events("zulip", "post")[1]
+        e2e.ck("original destination and text", post.topic == "alpha" and post.content == "reject")
+    end
+end
+
 function S.outbox_separators(e2e)
     local w = e2e.start()
     require("zulip.config").voice.autoplay = false
