@@ -45,10 +45,5 @@ ck("a 16-bit clip stays", tts.to_16bit(speech) == speech)
 local t = vim.uv.hrtime(); tts.defuse(tts.to_16bit(float_clip(24000 * 20, function() return 0.1 end)), "e"); ck("20 s of float speech too", (vim.uv.hrtime() - t) / 1e6 < 400)
 t = vim.uv.hrtime(); tts.defuse(clip(24000 * 20, function() return 5 end), "d"); local ms = (vim.uv.hrtime() - t) / 1e6
 ck("20 s of speech are looked at in well under a frame", ms < 300, ms)
--- 🧑 2026-12-25: "==" was read as x and the minus of `n - 1` was not read
-for text, want in pairs({
-    ["if a == b"] = "if a equals b", ["a !== b"] = "a not equal to b", ["a => b"] = "a => b", ["`n - 1` items"] = "`n minus 1` items", ["n-1"] = "n minus 1", ["12 \194\181s"] = "12 microseconds",
-    ["two are done - 3 agents"] = "two are done - 3 agents", ["option B - a better one"] = "option B - a better one", ["pages 3 - 5, F-16, 2026-12-25"] = "pages 3 - 5, F-16, 2026-12-25",
-}) do ck("sayable " .. text, tts.sayable(text) == want, tts.sayable(text)) end
 print(fails == 0 and "speech_guard ok" or ("FAILED " .. fails))
 vim.cmd(fails == 0 and "qa!" or "cq")

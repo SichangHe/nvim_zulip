@@ -156,22 +156,6 @@ vim.api.nvim_create_autocmd("VimLeavePre", { group = vim.api.nvim_create_augroup
 
 local trace = require("zulip.trace")
 
---- Stopgap for wtts up to v0.4.8, which has no words for these (🧑 2026-12-25 "The double equal sign ... is still pronounced as x", "`n - 1` does not have the minus sign pronounced").
---- The full rules are the shared library's (agent_manager zulip-voice/wtts-config.default.toml), in wtts from the next release on: remove this then. Text already in words passes unchanged.
-function M.sayable(text)
-    local t = text:gsub("%s*====+%s*", " ")
-    t = t:gsub("%s*!==?%s*", " not equal to "):gsub("%s*===?%s*", " equals "):gsub("%s*<=%s*", " at most "):gsub("%s*>=%s*", " at least ")
-    t = t:gsub("%s*%+=%s*", " plus equals "):gsub("%s*%-=%s*", " minus equals ")
-    t = t:gsub("%s*=%f[^=>]%s*", " equals ")
-    for _, mu in ipairs({ "\194\181", "\206\188" }) do t = t:gsub("(%d)%s*" .. mu .. "s%f[^%w]", "%1 microseconds"):gsub(mu .. "s%f[^%w]", "microseconds") end
-    t = t:gsub("%s*\226\136\146%s*", " minus ")
-    -- a hyphen with spaces is a minus after a single letter or a bracket and before a number, or between single letters ("a" and "I" are words)
-    t = t:gsub("%f[%w'](%d*%a) %- (%d)", "%1 minus %2"):gsub("(%w[%(%[][^%(%)%[%]]*[%)%]]) ?%- ?(%d)", "%1 minus %2")
-    t = t:gsub("%f[%w'](%d*%a) %- ([b-zB-HJ-Z])%f[^%w']", "%1 minus %2")
-    t = t:gsub("%f[%w'%-/%.]([a-uw-zN])%-(%d+)%f[^%w%-]", "%1 minus %2")
-    return t
-end
-
 --- Send the next waiting job to the engine when it is idle.
 local function pump(e)
     if e.inflight or not e.pending[1] or engine ~= e then
@@ -183,7 +167,7 @@ local function pump(e)
     if job.traced then
         trace.mark("started", "tts started", "job " .. job.n)
     end
-    e.proc:write(M.sayable(job.text:gsub("[\r\n]+", " ")) .. "\n")
+    e.proc:write(job.text:gsub("[\r\n]+", " ") .. "\n")
 end
 
 local function start()
