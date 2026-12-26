@@ -178,7 +178,7 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             return
         control_call = "/_ctl/" in url.path
-        if url.path == "/api/v1/messages" and self.command == "POST" and not reject.is_set():
+        if url.path == "/api/v1/messages" and self.command == "POST" and "read_by_sender" in q and not reject.is_set():   # a reply, not a request to the voice relay
             log(ev="refusing")
             reject.wait(10)
             self.send_response(400)
