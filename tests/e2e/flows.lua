@@ -113,6 +113,31 @@ end
 function S.refused_draft(e2e) refused_draft(e2e, false) end
 function S.refused_restored(e2e) refused_draft(e2e, true) end
 
+function S.outbox_damage(e2e)
+    local w = e2e.start()
+    require("zulip.config").voice.autoplay = false
+    w.post("alpha", "question")
+    e2e.open("alpha")
+    local path = vim.fs.joinpath(vim.fn.stdpath("state"), "zulip_outbox2.txt")
+    local store = require("zulip.outbox_store")
+    vim.fn.mkdir(vim.fs.dirname(path), "p")
+    local rec = table.concat({ "old", "x:10:alpha", "0", (os.time() - 30) * 1000, "1", "private" }, "\31")
+    for _, blob in ipairs({ "old", rec, rec:gsub("x:", "s:") .. "\29broken" }) do
+        vim.fn.writefile({ blob }, path, "b")
+        local restored = false
+        local ok = pcall(store.restore, function() restored = true end)
+        e2e.ck("reject damaged queue before dispatch", not ok and not restored)
+        store.shutdown()
+        e2e.ck("never overwrite damaged queue", not pcall(store.persist, "")
+            and vim.fn.readfile(path, "b")[1] == blob)
+    end
+    vim.fn.delete(path)
+    vim.cmd("normal \r")
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, { "after repair" })
+    vim.cmd.write()
+    e2e.wait("sent after repair", function() return #e2e.events("zulip", "post") == 1 end)
+end
+
 function S.outbox_write_failure(e2e)
     local w = e2e.start()
     require("zulip.config").voice.autoplay = false

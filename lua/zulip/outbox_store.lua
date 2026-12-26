@@ -15,10 +15,16 @@ local function lock(file, flags)
 end
 
 local function records(blob)
-    local result = {}
+    local result, seen = {}, {}
+    if blob == "" then return result end
     for rec in vim.gsplit(blob, "\29", { plain = true }) do
-        local id = rec:match("^([^\31]+)\31")
-        if id then result[#result + 1] = { id = id, text = rec } end
+        local id, key = rec:match("^([^\31]+)\31([^\31]+)\31[01]\31%d+\31%d+\31[^\31]+$")
+        local dm = key and key:match("^d:(%d[%d,]*)$")
+        assert(id and not rec:find("\30") and (not seen[id] or seen[id] == rec)
+            and (key:match("^s:%d+:") or (dm and not dm:find(",,") and not dm:find(",$"))),
+            "damaged Zulip outbox, inspect " .. path)
+        seen[id] = rec
+        result[#result + 1] = { id = id, text = rec }
     end
     return result
 end

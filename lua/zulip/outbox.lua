@@ -136,7 +136,9 @@ function M.on_restored(it, name)
 end
 
 local function recover()
-    if not stopped then store.restore(function(rec) step(8, rec) end) end
+    if stopped then return end
+    local ok, err = pcall(store.restore, function(rec) step(8, rec) end)
+    if not ok then vim.notify_once(tostring(err), vim.log.levels.ERROR) end
 end
 
 local function ensure()
@@ -149,8 +151,7 @@ end
 --- Queues `it` (`{ id, params, name, on_state(it, name) }`); `guard`: refuse the same text to the same thread within 120 s.
 --- States: sending, queued, sent, failed (`it.fatal`: the server refused it for good; `M.cancel` forgets it), cancelled, duplicate, refused-duplicate.
 function M.submit(it, guard)
-    local ok, err = pcall(ensure)
-    if not ok then return err end
+    ensure()
     items[it.id] = it
     return step(0, table.concat({ it.id, M.key_of(it.params), it.params.content }, US), guard and 2 or 0, 1)
 end
