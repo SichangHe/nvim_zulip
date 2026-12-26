@@ -840,8 +840,8 @@ local function send(buf)
     if content == "" then
         return fail("nothing to send")
     end
-    if content:find("\31") or (conversation.topic or ""):find("\31") then
-        return fail("cannot send ASCII 31 (outbox field separator) in the message or topic")
+    if content:find("[\29-\31]") or (conversation.topic or ""):find("[\29-\31]") then
+        return fail("cannot send ASCII 29–31 (outbox separators) in the message or topic")
     end
     if vim.b[buf].zulip_sending then
         return fail("still sending")

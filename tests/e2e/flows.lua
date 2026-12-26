@@ -10,22 +10,23 @@ function S.outbox_separators(e2e)
     e2e.open("alpha")
     vim.cmd("normal \r")
     local buf = vim.api.nvim_get_current_buf()
-    local text = "first\31end"
-    vim.api.nvim_buf_set_lines(buf, 0, -1, false, { text })
-    vim.cmd.write()
-    local settled = false
-    vim.schedule(function() settled = true end)
-    e2e.wait("scheduled compose cleanup", function() return settled end)
-    e2e.ck("unencodable draft stays editable", vim.api.nvim_buf_is_valid(buf)
-        and vim.api.nvim_buf_get_lines(buf, 0, -1, false)[1] == text)
-    e2e.ck("no partial post", #e2e.events("zulip", "post") == 0)
-    if vim.api.nvim_buf_is_valid(buf) then
-        vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "corrected" })
+    for code = 31, 29, -1 do
+        local text = "first" .. string.char(code) .. "end"
+        vim.api.nvim_buf_set_lines(buf, 0, -1, false, { text })
         vim.cmd.write()
-        e2e.wait("corrected draft posts", function() return #e2e.events("zulip", "post") > 0 end)
-        local posts = e2e.events("zulip", "post")
-        e2e.ck("only corrected text posted", #posts == 1 and posts[1].content == "corrected")
+        local settled = false
+        vim.schedule(function() settled = true end)
+        e2e.wait("scheduled compose cleanup", function() return settled end)
+        e2e.ck("draft with ASCII " .. code .. " stays editable", vim.api.nvim_buf_is_valid(buf)
+            and vim.api.nvim_buf_get_lines(buf, 0, -1, false)[1] == text)
+        if not vim.api.nvim_buf_is_valid(buf) then return end
     end
+    e2e.ck("no partial post", #e2e.events("zulip", "post") == 0)
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "corrected" })
+    vim.cmd.write()
+    e2e.wait("corrected draft posts", function() return #e2e.events("zulip", "post") > 0 end)
+    local posts = e2e.events("zulip", "post")
+    e2e.ck("only corrected text posted", #posts == 1 and posts[1].content == "corrected")
 end
 
 function S.delete_unread(e2e)
