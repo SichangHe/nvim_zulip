@@ -15,6 +15,8 @@ Static check 2026-12-23 at 88be533. Nothing was run. CPU, RAM and disk rates are
 
 ## Disk
 
+- As of 2026-12-26, each active outbox checks for a saved queue every 2 s. A missing queue costs 1 stat. With pending replies, each writer rereads the queue under a lock and atomically replaces it on changes. Each owned reply holds 1 file descriptor. The shared lock file stays in the state directory.
+
 - No heavy write loop was found. These locations grow because no code here deletes old files:
     - downloaded uploads and PDF previews in the cache directory `zulip`
     - old versions of the voice core library in the data directory
