@@ -32,7 +32,7 @@ local function mkdir(dir)
     assert(ok or code == "EEXIST", err)
 end
 
-local function locked(fn)
+local function locked(fn, rollback)
     mkdir(vim.fs.dirname(path))
     local fd = assert(lock(path .. ".lock", LOCK_EX))
     local ok, result = pcall(function()
@@ -45,6 +45,7 @@ local function locked(fn)
         f:close()
         return fn(records(blob))
     end)
+    if not ok and rollback then rollback() end
     uv.fs_close(fd)
     if not ok then error(result) end
     return result
@@ -79,12 +80,22 @@ function M.restore(accept)
     end
 end
 
+local function release(id)
+    uv.fs_unlink(owner_path(id))
+    uv.fs_close(owners[id])
+    owners[id] = nil
+end
+
 function M.persist(blob)
     local mine, merged, seen = {}, {}, {}
+    local acquired = {}
     locked(function(saved)
         for _, rec in ipairs(records(blob)) do
             local id = rec.id
-            owners[id] = owners[id] or assert(lock(owner_path(id), LOCK_EX + LOCK_NB))
+            if not owners[id] then
+                owners[id] = assert(lock(owner_path(id), LOCK_EX + LOCK_NB))
+                acquired[id] = true
+            end
             mine[id] = rec.text
             saved[#saved + 1] = rec
         end
@@ -99,21 +110,23 @@ function M.persist(blob)
             local tmp = path .. ".new"
             local fd = assert(uv.fs_open(tmp, "w", 384))
             local data = table.concat(merged, "\29")
-            local n = uv.fs_write(fd, data, 0)
-            uv.fs_close(fd)
-            assert(n == #data)
-            assert(uv.fs_rename(tmp, path))
+            local n, err = uv.fs_write(fd, data, 0)
+            local closed, close_err = uv.fs_close(fd)
+            if n ~= #data or not closed then
+                uv.fs_unlink(tmp)
+                error(err or close_err or "short outbox write")
+            end
+            local renamed, rename_err = uv.fs_rename(tmp, path)
+            if not renamed then uv.fs_unlink(tmp) error(rename_err) end
         else
             local removed, err, code = uv.fs_unlink(path)
             assert(removed or code == "ENOENT", err)
         end
-        for id, fd in pairs(owners) do
-            if not mine[id] then
-                uv.fs_unlink(owner_path(id))
-                uv.fs_close(fd)
-                owners[id] = nil
-            end
+        for id in pairs(owners) do
+            if not mine[id] then release(id) end
         end
+    end, function()
+        for id in pairs(acquired) do release(id) end
     end)
 end
 

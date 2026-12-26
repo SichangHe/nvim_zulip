@@ -895,9 +895,10 @@ local function send(buf)
     vim.b[buf].zulip_sending = true
     -- never refused as a repeat: the same short answer to two questions was reported as sent and never posted (playtest 2026-12-23); a reply goes once by the core's ledger,
     -- a typed message by `zulip_sending` and the emptied box
-    require("zulip.outbox").submit(item, false)
-    if rejected then
+    local err = require("zulip.outbox").submit(item, false)
+    if rejected or err then
         vim.b[buf].zulip_sending = nil
+        if err then return fail("cannot save reply: " .. tostring(err)) end
         return
     end
     echo.shown = true
@@ -929,7 +930,8 @@ function M.outbox_flush() require("zulip.outbox").online() end
 --- Queues a ready message `{ params, name }` without a compose box (tests and tools); the same text to the same thread within 120 s is queued once.
 function M.outbox_add(item)
     local outbox = require("zulip.outbox")
-    outbox.submit({ id = tostring(os.time()) .. "-" .. tostring(vim.uv.hrtime()), params = item.params, name = item.name, on_state = outbox.on_restored }, true)
+    local err = outbox.submit({ id = tostring(os.time()) .. "-" .. tostring(vim.uv.hrtime()), params = item.params, name = item.name, on_state = outbox.on_restored }, true)
+    if err then return fail("cannot save reply: " .. tostring(err)) end
 end
 --- How many messages wait in the outbox.
 function M.outbox_count() return require("zulip.outbox").count() end

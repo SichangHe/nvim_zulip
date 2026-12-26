@@ -113,6 +113,38 @@ end
 function S.refused_draft(e2e) refused_draft(e2e, false) end
 function S.refused_restored(e2e) refused_draft(e2e, true) end
 
+function S.outbox_write_failure(e2e)
+    local w = e2e.start()
+    require("zulip.config").voice.autoplay = false
+    w.post("alpha", "question")
+    e2e.open("alpha")
+    vim.cmd("normal \r")
+    local buf = vim.api.nvim_get_current_buf()
+    local path = vim.fs.joinpath(vim.fn.stdpath("state"), "zulip_outbox2.txt")
+    vim.fn.mkdir(vim.fs.dirname(path), "p")
+    for _, fault in ipairs({ "readonly", "full" }) do
+        vim.api.nvim_buf_set_lines(buf, 0, -1, false, { fault })
+        local write = vim.uv.fs_write
+        if fault == "readonly" then
+            assert(vim.uv.fs_chmod(vim.fs.dirname(path), 320))
+        else
+            vim.uv.fs_write = function() return nil, "ENOSPC" end
+        end
+        local ok = pcall(vim.cmd.write)
+        vim.uv.fs_write = write
+        assert(vim.uv.fs_chmod(vim.fs.dirname(path), 448))
+        e2e.ck(fault .. " leaves editable draft", ok and not vim.b[buf].zulip_sending
+            and vim.api.nvim_buf_get_lines(buf, 0, -1, false)[1] == fault)
+        e2e.ck(fault .. " leaves no pending send", require("zulip.outbox").count() == 0)
+        e2e.ck(fault .. " leaves no temporary files", #vim.fn.glob(path .. ".*", false, true) <= 1)
+    end
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "retry" })
+    vim.cmd.write()
+    e2e.wait("retry sent", function() return #e2e.events("zulip", "post") > 0 end, 2000)
+    local posts = e2e.events("zulip", "post")
+    e2e.ck("only retry sent", #posts == 1 and posts[1].content == "retry")
+end
+
 function S.outbox_separators(e2e)
     local w = e2e.start()
     require("zulip.config").voice.autoplay = false

@@ -90,7 +90,17 @@ function step(tag, text, a, b)
     local actions = vim.split(n > 0 and ffi.string(lib.snd_out(), n) or "", RS, { plain = true })
     local prefix = "persist" .. US
     for _, rec in ipairs(actions) do
-        if vim.startswith(rec, prefix) then store.persist(rec:sub(#prefix + 1)) end
+        if vim.startswith(rec, prefix) then
+            local ok, err = pcall(store.persist, rec:sub(#prefix + 1))
+            if not ok then
+                if tag ~= 0 then error(err) end
+                -- The core has already queued this submission, but no POST has started.
+                local id = text:match("^[^\31]+")
+                lib.snd_step(handle, 6, id, #id, 0, 0, wall())
+                items[id] = nil
+                return err
+            end
+        end
     end
     for _, rec in ipairs(actions) do
         local f = vim.split(rec, US, { plain = true })
@@ -139,9 +149,10 @@ end
 --- Queues `it` (`{ id, params, name, on_state(it, name) }`); `guard`: refuse the same text to the same thread within 120 s.
 --- States: sending, queued, sent, failed (`it.fatal`: the server refused it for good; `M.cancel` forgets it), cancelled, duplicate, refused-duplicate.
 function M.submit(it, guard)
-    ensure()
+    local ok, err = pcall(ensure)
+    if not ok then return err end
     items[it.id] = it
-    step(0, table.concat({ it.id, M.key_of(it.params), it.params.content }, US), guard and 2 or 0, 1)
+    return step(0, table.concat({ it.id, M.key_of(it.params), it.params.content }, US), guard and 2 or 0, 1)
 end
 function M.cancel(id) step(6, id) end
 function M.retry(id) step(5, id) end
